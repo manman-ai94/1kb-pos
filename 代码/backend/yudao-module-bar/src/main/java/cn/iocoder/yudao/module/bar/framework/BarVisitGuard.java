@@ -71,7 +71,9 @@ public class BarVisitGuard implements HandlerInterceptor {
             "/admin-api/bar/agent/platform/**",
             "/admin-api/bar/module/shop-list",
             "/admin-api/bar/module/set",
-            "/admin-api/bar/ledger/fee-set");
+            "/admin-api/bar/ledger/fee-set",
+            "/admin-api/bar/mcp",
+            "/admin-api/bar/mcp/**");
 
     private static final AntPathMatcher MATCHER = new AntPathMatcher();
 

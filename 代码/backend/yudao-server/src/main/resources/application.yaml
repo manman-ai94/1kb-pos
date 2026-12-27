@@ -399,6 +399,7 @@ yudao:
     enable: true
     ignore-urls:
       - /jmreport/* # 积木报表，无法携带租户编号
+      - /admin-api/bar/mcp # 1.2.1 MCP 协议网关由 BarMcpAuthService 自行按令牌强制绑定租户并置位 ignore=false
     ignore-visit-urls:
       - /admin-api/system/user/profile/**
       - /admin-api/system/auth/**
@@ -414,6 +415,7 @@ yudao:
       - bar_onboarding_draft
       - bar_merchant_apply
       - bar_sensitive_file
+      - bar_mcp_token
     ignore-caches:
       - user_role_ids
       - permission_menu_ids

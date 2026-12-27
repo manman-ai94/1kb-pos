@@ -49,7 +49,7 @@ export interface McpLivePluginCard {
 export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
   // ---------- 一、只读汇报类（供微信 / 个人 Agent 随时查账与汇总） ----------
   {
-    name: '1kb.platform.list_shops',
+    name: '1kb_platform_list_shops',
     title: '查全平台门店总览',
     description: '按关键词/冻结状态分页查各店近 7 日通道实收、防跳码占比、订阅到期与孤儿单数',
     scope: 'platform',
@@ -59,7 +59,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.platform.get_channel_risks',
+    name: '1kb_platform_get_channel_risks',
     title: '查跳码预警与待退孤儿单',
     description: '拉取通道占比连续偏低门店及全平台未退回孤儿单，用于主动风控汇报',
     scope: 'platform',
@@ -69,7 +69,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.platform.list_kyc',
+    name: '1kb_platform_list_kyc',
     title: '查特约商户进件审批进度',
     description: '查询待审、待法人扫码签约及已驳回进件单（仅返回脱敏摘要，绝不透传敏感原图与明文证件）',
     scope: 'platform',
@@ -79,7 +79,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.platform.security_check',
+    name: '1kb_platform_security_check',
     title: '运行生产安全体检',
     description: '检查模拟到账开关、默认演示账号与弱口令风险，输出待加固清单',
     scope: 'platform',
@@ -89,7 +89,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.shop.get_daily_brief',
+    name: '1kb_shop_get_daily_brief',
     title: '查单店经营简报与漏水体检',
     description: '获取本店今日退单、赠酒、未结桌台、待验收盲盘、签单待回及结构化结论',
     scope: 'shop',
@@ -99,7 +99,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.shop.ask_ledger',
+    name: '1kb_shop_ask_ledger',
     title: '自然语言查本店实时账本',
     description: '支持问实收、各渠道占比、员工排名、退单赠酒、库存预警等实时营业数',
     scope: 'shop',
@@ -109,7 +109,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.shop.get_finance_summary',
+    name: '1kb_shop_get_finance_summary',
     title: '查门店营业实收与交班盲盘',
     description: '汇总今日/本周/按月实收、渠道拆解、交班现金差额与月度开支结余',
     scope: 'shop',
@@ -119,7 +119,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.shop.get_inventory_alerts',
+    name: '1kb_shop_get_inventory_alerts',
     title: '查负库存与预警缺口',
     description: '列出本店当前负库存及低于预警阈值的酒水清单，便于提醒老板补货',
     scope: 'shop',
@@ -131,7 +131,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
 
   // ---------- 二、授权操控类（老板在微信指挥 Agent 执行，强制鉴权 + 审计 + 确认闸门） ----------
   {
-    name: '1kb.platform.set_shop_freeze',
+    name: '1kb_platform_set_shop_freeze',
     title: '软冻结或解冻门店业务写入',
     description: '暂停或恢复指定门店的开台、结账与修改操作（始终保留查账与导出），全程写入审计日志',
     scope: 'platform',
@@ -141,7 +141,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: false
   },
   {
-    name: '1kb.platform.set_shop_module',
+    name: '1kb_platform_set_shop_module',
     title: '开关门店增值模块',
     description: '为指定门店开通或关闭存酒、业绩、会员、记账、经营助手等模块',
     scope: 'platform',
@@ -151,7 +151,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.platform.set_shop_fee_rate',
+    name: '1kb_platform_set_shop_fee_rate',
     title: '调整门店记账支付手续费率',
     description: '设置指定门店经营记账自动估算的扫码手续费万分比',
     scope: 'platform',
@@ -161,7 +161,7 @@ export const ONEKB_MCP_TOOLS: readonly McpToolSpec[] = [
     idempotent: true
   },
   {
-    name: '1kb.platform.refund_orphan',
+    name: '1kb_platform_refund_orphan',
     title: '通道孤儿单原路退回',
     description: '将客人已扣款但未落单的异常通道流水原路退回（资金高危，强制二次确认 + requestId 防重）',
     scope: 'platform',

@@ -28,7 +28,8 @@ export const PLATFORM_MENUS: MenuItemDef[] = [
   { path: '/platform/pay', name: 'PlatformPay', title: '支付路由与孤儿单', icon: 'pay', group: 'platform' },
   { path: '/platform/subscription', name: 'PlatformSub', title: 'SaaS 订阅与免单', icon: 'sub', group: 'platform' },
   { path: '/platform/agents', name: 'PlatformAgents', title: '渠道代理与分润', icon: 'agent', group: 'platform' },
-  { path: '/platform/security', name: 'PlatformSecurity', title: '安全体检与封禁', icon: 'shield', group: 'platform' }
+  { path: '/platform/security', name: 'PlatformSecurity', title: '安全体检与封禁', icon: 'shield', group: 'platform' },
+  { path: '/platform/mcp', name: 'PlatformMcp', title: 'Agent / MCP 接入', icon: 'mcp', group: 'platform' }
 ]
 
 export const SHOP_MENUS: MenuItemDef[] = [
@@ -37,17 +38,19 @@ export const SHOP_MENUS: MenuItemDef[] = [
   { path: '/shop/catalog', name: 'ShopCatalog', title: '商品与套餐档案', icon: 'catalog', group: 'shop', need: 'admin' },
   { path: '/shop/inventory', name: 'ShopInventory', title: '进销存与盘点', icon: 'stock', group: 'shop', need: 'admin' },
   { path: '/shop/members', name: 'ShopMembers', title: '会员储值台账', icon: 'member', group: 'shop', need: 'admin' },
-  { path: '/shop/staff-perf', name: 'ShopStaffPerf', title: '员工提成与审计', icon: 'staff', group: 'shop', need: 'admin' }
+  { path: '/shop/staff-perf', name: 'ShopStaffPerf', title: '员工提成与审计', icon: 'staff', group: 'shop', need: 'admin' },
+  { path: '/shop/mcp', name: 'ShopMcp', title: 'Agent / MCP 接入', icon: 'mcp', group: 'shop', need: 'owner' }
 ]
 
 export function allowShopMenu(me: MeResp | null, item: MenuItemDef): boolean {
   if (!me) return false
+  if (item.need === 'owner') {
+    return !me.readOnly && !!me.owner
+  }
   if (me.readOnly || me.owner) return true
   const p = me.perms
   if (!p) return false
   switch (item.need) {
-    case 'owner':
-      return false
     case 'admin':
       return !!p.canAdmin
     case 'books':

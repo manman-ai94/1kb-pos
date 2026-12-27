@@ -38,6 +38,8 @@ public class BarShopFreezeGuard implements HandlerInterceptor {
             "/admin-api/bar/agent/**",
             "/admin-api/bar/module/**",
             "/admin-api/bar/ledger/fee-set",
+            "/admin-api/bar/mcp",
+            "/admin-api/bar/mcp/tokens/revoke",
             "/admin-api/bar/onboarding/sms-send",
             "/admin-api/bar/onboarding/register"
     );

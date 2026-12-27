@@ -100,6 +100,8 @@ public class BarPayChannelService implements BarPayChannelHook {
     private BarPayChannelRouteService routeService;
     @Resource
     private BarPayChannelTxnMapper txnMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BarMcpWebhookService mcpWebhookService;
     @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
@@ -884,6 +886,20 @@ public class BarPayChannelService implements BarPayChannelHook {
             if (rows == 1) {
                 log.error("[支付通道 {}] 流水 {}（收款 {}）通道到账 {} 分，本地入不了账：{}。已标孤儿单并触发门店与平台告警",
                         ch.code(), txnId, txn.getPaymentId(), txn.getAmount(), e.getMessage());
+                if (mcpWebhookService != null) {
+                    Long shopTid = TenantContextHolder.getTenantId();
+                    Map<String, Object> ev = new LinkedHashMap<>();
+                    ev.put("payTxnId", txnId);
+                    ev.put("txnNo", txn.getTxnNo());
+                    ev.put("shopTenantId", shopTid);
+                    ev.put("channel", ch.code());
+                    ev.put("amountFen", txn.getAmount());
+                    ev.put("reason", e.getMessage());
+                    mcpWebhookService.dispatchEventAfterCommit(1L, "platform", "risk.orphan_payment", ev);
+                    if (shopTid != null && shopTid > 1L) {
+                        mcpWebhookService.dispatchEventAfterCommit(shopTid, "shop", "risk.orphan_payment", ev);
+                    }
+                }
             }
         }
     }

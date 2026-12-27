@@ -70,6 +70,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/platform/SecurityView.vue'),
         meta: { title: '安全体检与封禁', group: 'platform' }
       },
+      {
+        path: 'platform/mcp',
+        name: 'PlatformMcp',
+        component: () => import('@/views/common/McpAccessView.vue'),
+        meta: { title: 'Agent / MCP 接入', group: 'platform' }
+      },
       // ====== 商家后台 6 大模块 ======
       {
         path: 'shop/finance',
@@ -106,6 +112,12 @@ const routes: RouteRecordRaw[] = [
         name: 'ShopStaffPerf',
         component: () => import('@/views/shop/StaffPerfView.vue'),
         meta: { title: '员工提成与审计', group: 'shop' }
+      },
+      {
+        path: 'shop/mcp',
+        name: 'ShopMcp',
+        component: () => import('@/views/common/McpAccessView.vue'),
+        meta: { title: 'Agent / MCP 接入', group: 'shop' }
       }
     ]
   },

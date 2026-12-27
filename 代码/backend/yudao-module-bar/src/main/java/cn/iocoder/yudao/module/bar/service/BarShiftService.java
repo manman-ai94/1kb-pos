@@ -127,6 +127,8 @@ public class BarShiftService {
     private ApplicationContext applicationContext;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BarMcpWebhookService mcpWebhookService;
 
     /** 现在进行中的班，没有就是空 */
     public BarShiftDO getOpen() {
@@ -456,6 +458,17 @@ public class BarShiftService {
             shiftMapper.updateById(update);
             // 1.1.0 Batch 3：日结事务内原子生成 XS 销售出库 / CJ 存酒入库（需开开关）/ HS 剩余回收统一入库
             stockService.onShiftClosedInTx(shift);
+            if (mcpWebhookService != null) {
+                Long tid = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
+                Map<String, Object> ev = new java.util.LinkedHashMap<>();
+                ev.put("shiftId", shift.getId());
+                ev.put("bizDate", shift.getBizDate() == null ? null : shift.getBizDate().toString());
+                ev.put("receivedAmountFen", report.getReceived());
+                ev.put("cashExpectedFen", report.getCashExpected());
+                ev.put("cashCountedFen", cashCounted);
+                ev.put("cashDiffFen", cashCounted - report.getCashExpected());
+                mcpWebhookService.dispatchEventAfterCommit(tid, "shop", "daily.close_digest", ev);
+            }
             return shift.getId();
         });
     }
@@ -474,7 +487,16 @@ public class BarShiftService {
                     .eq(BarShiftDO::getId, shiftId)
                     .set(BarShiftDO::getBlind, true)
                     .set(BarShiftDO::getAcceptPending, true));
-            return nz(shiftMapper.selectById(shiftId).getCashDiff());
+            int d = nz(shiftMapper.selectById(shiftId).getCashDiff());
+            if (mcpWebhookService != null) {
+                Long tid = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
+                Map<String, Object> ev = new java.util.LinkedHashMap<>();
+                ev.put("shiftId", shiftId);
+                ev.put("cashCountedFen", cashCounted);
+                ev.put("cashDiffFen", d);
+                mcpWebhookService.dispatchEventAfterCommit(tid, "shop", "shift.blind_pending_accept", ev);
+            }
+            return d;
         });
         return diff == null ? 0 : diff;
     }

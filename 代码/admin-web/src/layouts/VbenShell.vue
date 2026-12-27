@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ApiOutlined,
   AuditOutlined,
   BarChartOutlined,
   BgColorsOutlined,
@@ -63,7 +64,8 @@ const ICON_MAP: Record<string, unknown> = {
   catalog: ShoppingOutlined,
   stock: DatabaseOutlined,
   member: TeamOutlined,
-  staff: AuditOutlined
+  staff: AuditOutlined,
+  mcp: ApiOutlined
 }
 
 const currentMenus = computed<MenuItemDef[]>(() => auth.visibleMenus)

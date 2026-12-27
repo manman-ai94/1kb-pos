@@ -625,4 +625,12 @@ public interface ErrorCodeConstants {
     ErrorCode EXCEL_COMMIT_HAS_ERRORS = new ErrorCode(1_100_057_013, "存在 {} 条校验未通过记录，请先修正后再提交导入");
     ErrorCode EXCEL_COMMIT_EMPTY = new ErrorCode(1_100_057_014, "没有可导入的有效数据行");
 
+    // ========== 1.2.1 MCP / 个人 Agent 双向接入网关 1_100_058_xxx ==========
+    ErrorCode MCP_TOKEN_INVALID = new ErrorCode(1_100_058_001, "MCP 接入密钥无效、已吊销或已过期");
+    ErrorCode MCP_TOKEN_FORBIDDEN = new ErrorCode(1_100_058_002, "当前 MCP 密钥权限不足：{}");
+    ErrorCode MCP_QUOTA_EXCEEDED = new ErrorCode(1_100_058_003, "今日 MCP 调用配额已用完，请明日再试或调高配额");
+    ErrorCode MCP_CONFIRM_INVALID = new ErrorCode(1_100_058_004, "高危操作确认码无效、已过期或参数不匹配，请重新发起预演确认");
+    ErrorCode MCP_WEBHOOK_URL_INVALID = new ErrorCode(1_100_058_005, "Webhook 地址不合规（仅允许公网 HTTPS 地址，禁止内网/本机地址）：{}");
+    ErrorCode MCP_TOKEN_NOT_EXISTS = new ErrorCode(1_100_058_006, "MCP 接入密钥不存在");
+
 }
