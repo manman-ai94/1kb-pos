@@ -7,8 +7,9 @@
 |---|---|---|
 | 需求对齐 / 大架构 | `Gemini 4 Neon (High)` | **独立规划会话**；大项先 `/grill-me` → 1 页 `SPEC` → 单窗垂直切片票据 |
 | 日常全栈编码 | `Gemini 4 Neon (Medium)` 或 `Orchestrator (Neon)` | **独立执行会话**；**严禁同会话中途切 `thinking_level`**（会 100% 击穿前缀缓存） |
-| 常规 / 深度红队审计 | Antigravity 内置 `research` 只读子代理（`Gemini Helium`） | **首选方案（0 额外 API 费）**：按改动风险选 `Medium`（L1）/ `High`（L2）/ `XHigh`（L3），零上下文只读审 `git diff` + 源码；`helium-audit.py` 仅作 AI Studio 命令行备选 |
-| L3 终极异构红队 | Antigravity 内置 `research` 只读子代理（`Gemini Carbon (High)`） | 仅 L3 发版前 1 轮只读 `git diff`；**背对背不看 Helium 报告**；单模型独报高危项先写测/`grep` 证伪（禁私自调高扣费第三方模型） |
+| L1/L2 一审红队 | 内置 `research` 只读子代理（`Gemini Helium`） | **0 额外 API 费**：L1 微改 `Medium`、L2 常规 `High`；`helium-audit.py` 仅作命令行备选 |
+| L3 核心双审+灰度 | `Helium (XHigh)` + `Carbon (High)` + **`DeepSeek`（灰度）** | 一审 `Helium XHigh`；零上下文 `Carbon High` 背对背终审 + `DeepSeek` 灰度跨厂商异构副审；**谁检出谁复验**，单模型独报高危先写测/`grep` 证伪 |
+| L3+ 封板特批终审 | `Opus 5.5`（**仅老板/Nova 点名特批**） | 仅大版本封板/钱袋子命根子由老板或 Nova 点名启动 1 轮背对背精准生产 diff 守门（**平时禁私自调用**） |
 | 自我递进与同步 | 活规程 + Google Drive 原地覆盖 | 每次复盘固化进脚本/门禁；发版或改规程必跑 `sync-notebooklm-drive.py`（固定 File ID 不建副本） |
 
 ## 2. 目录与真相源地图
@@ -19,7 +20,7 @@
 
 ## 3. 必跑门禁与常用命令
 - **开发快检（0-Token 静音）**：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe [--mp] <测试简称|all>`
-- **独立红队审计（0 额外 API 费）**：先将 `git diff` 写入 scratch，派发 Antigravity 内置 `research` 只读子代理（`Model: "Gemini Helium (High/XHigh)"`；L3 背对背终审用 `"Gemini Carbon (High)"`）；若 AI Studio 另有余额亦可选跑 `python3 代码/scripts/helium-audit.py`
+- **四档红队审计（0 额外费为主）**：L1 `Helium (Medium)`｜L2 `Helium (High)`｜L3 `Helium (XHigh)` 一审 + 零上下文 `Carbon (High)` 背对背终审 + `DeepSeek` 灰度异构副审（**谁检出谁复验**）｜L3+ 封板 `Opus 5.5` 仅老板/Nova 点名特批（`helium-audit.py` 作命令行备选）
 - **改库前置**：`bash 代码/scripts/backup-db.sh && bash 代码/scripts/restore-check.sh`
 - **预览与发版（点头发版即默认授权完整 5 步闭环）**：`sync-preview.sh` → `deploy-tiyan.sh` → `upload-mp-tiyan.sh <版本> "<备注>"` → 刷总账 + `sync-notebooklm-drive.py --version <v版本>` → `git push` + 打 tag（少一步不算发完，必跑 `1kb-release-tiyan` 末尾核对命令）
 - **提交前 4 道机械锁**：① 核对 `edit_file` 替换次数；② 改写接口/弹窗/权限全仓 `grep` 同类入口；③ 改资金/统计核对全链路消费端；④ 全量测试 + `--fe` + 小程序包 0 错（单包 ≤ 2 MB）。
