@@ -1386,13 +1386,13 @@ export async function shopCreateMember(body: { phone: string; name?: string; car
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 
-export async function shopTopupMemberCard(body: { cardId: number; principalYuan: number; giftYuan?: number; payMethod: number }, q?: string) {
+export async function shopTopupMemberCard(body: { cardId: number; principalYuan: number; giftYuan?: number; payMethod: number; payMethodId?: number }, q?: string) {
   if (live.busy || !shopCan()) return false
   if (!(body.principalYuan >= 1)) { showToast('充值本金至少 1 元', true); return false }
   if (body.giftYuan != null && body.giftYuan < 0) { showToast('赠送金额不能为负数', true); return false }
   const pFen = fen(body.principalYuan)
   const gFen = body.giftYuan && body.giftYuan > 0 ? fen(body.giftYuan) : 0
-  const key = `${body.cardId}:${pFen}:${gFen}:${body.payMethod}`
+  const key = `${body.cardId}:${pFen}:${gFen}:${body.payMethod}:${body.payMethodId || 0}`
   if (key !== lastShopTopupKey) { shopMemberTopupRid.done(); lastShopTopupKey = key }
   live.busy = true
   try {
@@ -1401,6 +1401,7 @@ export async function shopTopupMemberCard(body: { cardId: number; principalYuan:
       principal: pFen,
       gift: gFen > 0 ? gFen : undefined,
       payMethod: body.payMethod,
+      payMethodId: body.payMethodId || undefined,
       requestId: shopMemberTopupRid.get(),
     })
     shopMemberTopupRid.done()

@@ -68,6 +68,8 @@ public class BarSettleService {
     @Resource
     private BarPayCommissionService payCommissionService;
     @Resource
+    private BarPayMethodService payMethodService;
+    @Resource
     private BarProductMapper productMapper;
     @Resource
     private BarStockService stockService;
@@ -141,6 +143,7 @@ public class BarSettleService {
         s.setMemberGiftPaid(freeze.gift());
         s.setPayCommissionJson(freeze.rules().toJson());
         s.setPayNocommAmount(freeze.nocomm());
+        s.setPayMethodSnapshotJson(BarEffectivePerf.PaymentSnap.toJson(freeze.snaps()));
         // 四个位置各记是谁给的（discount_by 不再写）
         s.setRateBy(order.getRateBy());
         s.setReduceBy(order.getReduceBy());
@@ -248,31 +251,142 @@ public class BarSettleService {
     }
 
     /**
-     * 0.9.3 结清那一刻冻结的收款样子：会员卡扣的（总、本金、赠送），门店现在的计提开关，不计提的方式收的钱 M不（见 BarEffectivePerf）。
-     * 本金、赠送从会员卡流水按单取（BarMemberHook），加起来跟会员卡扣的对不上（照理不会有）时，以会员卡扣的为准、赠送不超过它
+     * 1.3.0 Slice 3：原位改收款方式后（仅限本班未交班、未退款单），在订单锁事务内同步刷新该单最新未冲掉结清快照的支付方式冻结数据，
+     * 确保实收渠道、交班单与业绩扣减三方口径 100% 闭合。
      */
-    private PayFreeze payFreeze(Long orderId, int pay) {
-        Map<Integer, Integer> net = new HashMap<>();
-        for (BarPaymentDO p : paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED))) {
-            net.merge(p.getMethod(), nz(p.getAmount()) - nz(p.getRefundedAmount()), Integer::sum);
-        }
-        int member = (int) Math.max(0, Math.min((long) net.getOrDefault(BarPaymentDO.METHOD_MEMBER, 0), Math.max(pay, 0)));
-        int gift = 0;
-        for (BarMemberHook h : applicationContext.getBeansOfType(BarMemberHook.class).values()) {
-            int[] split = h.spendSplitOf(orderId);
-            if (split != null && split.length > 1) {
-                gift += Math.max(0, split[1]);
-            }
-        }
-        gift = Math.min(gift, member);
-        int principal = member - gift;
-        BarEffectivePerf.Rules rules = payCommissionService.current();
-        int nocomm = BarEffectivePerf.nocommOf(rules, net, principal, gift, pay);
-        return new PayFreeze(member, principal, gift, rules, nocomm);
+    public void refreshPayFreezeInTx(Long orderId) {
+        refreshPayFreezeInTx(orderId, null);
     }
 
-    private record PayFreeze(int memberPaid, int principal, int gift, BarEffectivePerf.Rules rules, int nocomm) {
+    /**
+     * 1.3.0 Slice 3（Helium P1-1 / Carbon P1-1）：原位改收款方式后（仅限本班未交班、未退款单），
+     * 在订单锁事务内精准刷新该笔被修改收款在最新结清快照中的 PaymentSnap，绝不覆盖同单其余已结清收款的冻结占比。
+     */
+    public void refreshPayFreezeInTx(Long orderId, Long changedPaymentId) {
+        BarOrderSettleDO latest = latestSettle(orderId);
+        if (latest == null) {
+            return;
+        }
+        int pay = nz(latest.getPayAmount());
+        List<BarEffectivePerf.PaymentSnap> existing = BarEffectivePerf.PaymentSnap.parseList(latest.getPayMethodSnapshotJson());
+        if (changedPaymentId != null && !existing.isEmpty()) {
+            BarPaymentDO changed = paymentMapper.selectById(changedPaymentId);
+            if (changed != null && Integer.valueOf(BarPaymentDO.STATUS_RECEIVED).equals(changed.getStatus())) {
+                BarMemberHook memberHook = applicationContext.getBeansOfType(BarMemberHook.class).values().stream().findFirst().orElse(null);
+                BarEffectivePerf.Rules rules = payCommissionService.current();
+                BarEffectivePerf.PaymentSnap refreshed = buildPaymentSnap(changed, rules, memberHook);
+                List<BarEffectivePerf.PaymentSnap> next = new ArrayList<>(existing.size());
+                boolean replaced = false;
+                for (BarEffectivePerf.PaymentSnap s : existing) {
+                    if (changedPaymentId.equals(s.paymentId())) {
+                        if (refreshed != null) {
+                            next.add(refreshed);
+                        }
+                        replaced = true;
+                    } else {
+                        next.add(s);
+                    }
+                }
+                if (!replaced && refreshed != null) {
+                    next.add(refreshed);
+                }
+                int nocomm = BarEffectivePerf.nocommOfSnaps(next, pay);
+                settleMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderSettleDO>()
+                        .eq(BarOrderSettleDO::getId, latest.getId())
+                        .set(BarOrderSettleDO::getPayNocommAmount, nocomm)
+                        .set(BarOrderSettleDO::getPayMethodSnapshotJson, BarEffectivePerf.PaymentSnap.toJson(next)));
+                return;
+            }
+        }
+        PayFreeze freeze = payFreeze(orderId, pay);
+        settleMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getId, latest.getId())
+                .set(BarOrderSettleDO::getPayCommissionJson, freeze.rules().toJson())
+                .set(BarOrderSettleDO::getPayNocommAmount, freeze.nocomm())
+                .set(BarOrderSettleDO::getPayMethodSnapshotJson, BarEffectivePerf.PaymentSnap.toJson(freeze.snaps())));
+    }
+
+    /**
+     * 0.9.3 → 1.3.0 Slice 3（Helium P0-2 / P1-1 / Carbon P1-1）：结清那一刻逐笔冻结收款快照。
+     * 1.3.0+ 收款单（payMethodId != null && perfRatio != null）严格以收款入账瞬间冻结的 p.getPerfRatio() 为准，
+     * 杜绝改配置倒算预收款或反结账连坐历史已收笔；仅历史老未结单（payMethodId == null）回退查当前配置/旧规则。
+     */
+    private PayFreeze payFreeze(Long orderId, int pay) {
+        List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .orderByAsc(BarPaymentDO::getId));
+        BarMemberHook memberHook = applicationContext.getBeansOfType(BarMemberHook.class).values().stream().findFirst().orElse(null);
+        BarEffectivePerf.Rules rules = payCommissionService.current();
+        int memberSum = 0;
+        int principalSum = 0;
+        int giftSum = 0;
+        List<BarEffectivePerf.PaymentSnap> snaps = new ArrayList<>();
+        for (BarPaymentDO p : pays) {
+            BarEffectivePerf.PaymentSnap snap = buildPaymentSnap(p, rules, memberHook);
+            if (snap == null) {
+                continue;
+            }
+            if (snap.legacyMethod() == BarPaymentDO.METHOD_MEMBER) {
+                memberSum += snap.netAmt();
+                principalSum += snap.memberPrincipal();
+                giftSum += snap.memberGift();
+            }
+            snaps.add(snap);
+        }
+        int member = (int) Math.max(0, Math.min((long) memberSum, Math.max(pay, 0)));
+        int gift = Math.min(giftSum, member);
+        int principal = member - gift;
+        int nocomm = BarEffectivePerf.nocommOfSnaps(snaps, pay);
+        return new PayFreeze(member, principal, gift, rules, nocomm, snaps);
+    }
+
+    private BarEffectivePerf.PaymentSnap buildPaymentSnap(BarPaymentDO p, BarEffectivePerf.Rules rules, BarMemberHook memberHook) {
+        int netAmt = Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount()));
+        if (netAmt <= 0) {
+            return null;
+        }
+        int legacyMethod = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO pm = p.getPayMethodId() != null
+                ? payMethodService.getIncludeDeleted(p.getPayMethodId())
+                : payMethodService.findByLegacy(legacyMethod, p.getGrouponPlatform());
+        int perfRatio;
+        if (p.getPayMethodId() != null && p.getPerfRatio() != null) {
+            perfRatio = p.getPerfRatio();
+        } else if (pm != null && pm.getPerfRatio() != null) {
+            perfRatio = pm.getPerfRatio();
+        } else {
+            perfRatio = p.getPerfRatio() != null ? p.getPerfRatio() : (rules.comm(legacyMethod) ? 100 : 0);
+        }
+        int giftRatio = legacyMethod == BarPaymentDO.METHOD_MEMBER
+                ? (pm != null && pm.getMemberGiftPerfRatio() != null ? pm.getMemberGiftPerfRatio() : (rules.memberGift() ? 100 : 0))
+                : 0;
+        String name = BarPayMethodService.displayName(
+                p.getPayMethodName() != null ? p.getPayMethodName() : (pm == null ? null : pm.getName()),
+                legacyMethod, p.getGrouponPlatform());
+        boolean countInRev = p.countsInRevenue();
+        int mp = 0;
+        int mg = 0;
+        if (legacyMethod == BarPaymentDO.METHOD_MEMBER) {
+            if (memberHook != null && p.getId() != null) {
+                int[] sp = memberHook.spendSplitOfPayments(List.of(p.getId()));
+                if (sp != null && sp.length >= 2 && sp[0] + sp[1] == netAmt) {
+                    mp = Math.max(0, sp[0]);
+                    mg = Math.max(0, sp[1]);
+                } else {
+                    mp = netAmt;
+                }
+            } else {
+                mp = netAmt;
+            }
+        }
+        return new BarEffectivePerf.PaymentSnap(
+                p.getId(), legacyMethod, p.getGrouponPlatform(), p.getPayMethodId(),
+                name, netAmt, countInRev, perfRatio, giftRatio, mp, mg);
+    }
+
+    private record PayFreeze(int memberPaid, int principal, int gift, BarEffectivePerf.Rules rules, int nocomm,
+                             List<BarEffectivePerf.PaymentSnap> snaps) {
     }
 
     /**

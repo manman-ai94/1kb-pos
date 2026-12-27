@@ -82,6 +82,8 @@ public class BarOrderSettleDO extends BaseDO {
     private String payCommissionJson;
     /** 0.9.3 结清那一刻按冻结的开关算出的"不计提的支付方式收的钱"（分，M不），夹在 0 和应收之间。空 = 老记录（当 memberPaid） */
     private Integer payNocommAmount;
+    /** 1.3.0 Slice 3（Helium P0-2）：结清那一刻按逐笔收款冻结的支付方式快照 JSON，空 = 老记录自动回退旧 Frozen.of 逻辑 */
+    private String payMethodSnapshotJson;
     /** 6.2 低消补差：结清时合计不到低消、补上的那一截。已经含在应收里 */
     private Integer minDiff;
     /** 6.2 签单那一刻记的、钱还没回来：不算单数、业绩、提成。回款时另记一条不带这个标记的（见 BarSettleService） */

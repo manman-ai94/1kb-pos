@@ -268,6 +268,8 @@ public class BarPayService {
     @Resource
     private BarShopSettingService shopSettingService;
     @Resource
+    private BarPayMethodService payMethodService;
+    @Resource
     private BarSmsDispatchService smsDispatchService;
     @Resource
     @org.springframework.context.annotation.Lazy
@@ -888,7 +890,13 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId) {
-        return pay(orderId, method, amount, remark, clearTable, requestId, null);
+        return pay(orderId, method, null, amount, remark, clearTable, requestId, null, null);
+    }
+
+    /** 1.3.0 Slice 3：支持显式传入 payMethodId（含自定义线下方式 legacyMethod=90） */
+    @Transactional(rollbackFor = Exception.class)
+    public Long pay(Long orderId, Integer method, Long payMethodId, Integer amount, String remark, boolean clearTable, String requestId) {
+        return pay(orderId, method, payMethodId, amount, remark, clearTable, requestId, null, null);
     }
 
     /** 1.1.0 L3 rc3 P1-1：金额遮罩模式下微信/支付宝全额亮码收款，在订单锁内直接读取服务端 quote.normalDue，客户端零接触真实金额 */
@@ -934,7 +942,7 @@ public class BarPayService {
         if (cardId == null) {
             throw exception(PAY_METHOD_INVALID);
         }
-        return pay(orderId, BarPaymentDO.METHOD_MEMBER, amount, null, clearTable, requestId, cardId, verifyBeforeNewPay);
+        return pay(orderId, BarPaymentDO.METHOD_MEMBER, null, amount, null, clearTable, requestId, cardId, verifyBeforeNewPay);
     }
 
     /**
@@ -1034,7 +1042,7 @@ public class BarPayService {
         PRE_HELD_SHIFT.set(held);
         ITEM_MEMBER_SPLIT.set(new int[]{selPlan.fromPrincipal(), selPlan.fromGift()});
         try {
-            paymentId = pay(orderId, BarPaymentDO.METHOD_MEMBER, payAmt, null, false, rid, cardId, verifyBeforeNewPay);
+            paymentId = pay(orderId, BarPaymentDO.METHOD_MEMBER, null, payAmt, null, false, rid, cardId, verifyBeforeNewPay);
         } finally {
             ITEM_MEMBER_SPLIT.remove();
             PRE_HELD_SHIFT.remove();
@@ -1062,20 +1070,22 @@ public class BarPayService {
     }
 
     private Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId) {
-        return pay(orderId, method, amount, remark, clearTable, requestId, memberCardId, null);
+        return pay(orderId, method, null, amount, remark, clearTable, requestId, memberCardId, null);
     }
 
-    private Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId, Runnable verifyBeforeNewPay) {
+    private Long pay(Long orderId, Integer method, Long payMethodId, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId, Runnable verifyBeforeNewPay) {
         String rid = normRid(requestId);
         // 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
         BarOrderDO order = lockOrder(orderId);
         if (rid != null) {
             BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
             if (done != null) {
-                boolean cardOk = !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method)
+                boolean cardOk = !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(done.getMethod())
                         || Objects.equals(done.getMemberCardId(), memberCardId);
-                if (done.getOrderId().equals(orderId) && done.getAmount().equals(amount)
-                        && sameMethod(done.getMethod(), method) && cardOk) {
+                boolean pmOk = (payMethodId != null || Integer.valueOf(BarPaymentDO.METHOD_CUSTOM).equals(done.getMethod()))
+                        ? Objects.equals(done.getPayMethodId(), payMethodId)
+                        : sameMethod(done.getMethod(), method);
+                if (done.getOrderId().equals(orderId) && done.getAmount().equals(amount) && pmOk && cardOk) {
                     return done.getId();
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -1089,8 +1099,21 @@ public class BarPayService {
         if (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(method)) {
             throw exception(GROUPON_USE_PANEL);
         }
-        boolean member = memberCardId != null && Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method);
-        if (!member && (method == null || method < BarPaymentDO.METHOD_WECHAT || method > BarPaymentDO.METHOD_CASH)) {
+        // 1.3.0 Slice 3：解除硬编码 method∈[1,3]，按当前端（真通道已扣款回调 vs 客人扫码端 vs 收银台）解析 bar_pay_method
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO pm;
+        if (Boolean.TRUE.equals(CHANNEL_PAID_CTX.get())) {
+            pm = payMethodService.findByLegacy(method, null);
+            if (pm == null) {
+                throw exception(PAY_METHOD_INVALID);
+            }
+        } else if (Boolean.TRUE.equals(SCAN_ORDER_CTX.get())) {
+            pm = payMethodService.resolveForScanOrder(method, payMethodId);
+        } else {
+            pm = payMethodService.resolveForPosOrder(method, payMethodId);
+        }
+        int resolvedMethod = pm.getLegacyMethod() == null ? BarPaymentDO.METHOD_CUSTOM : pm.getLegacyMethod();
+        boolean member = resolvedMethod == BarPaymentDO.METHOD_MEMBER;
+        if (member && memberCardId == null) {
             throw exception(PAY_METHOD_INVALID);
         }
         BarMemberHook memberHook = member ? memberHook() : null;
@@ -1107,8 +1130,8 @@ public class BarPayService {
         if (amount == null || amount <= 0 || amount > q.getNormalDue()) {
             throw normalTooMuch(order, q);
         }
-        boolean scan = isScan(method);
-        // Carbon P0-6：钱当场到账（含会员卡/现金）必须先按住班次（bar_shift FOR SHARE），再锁 bar_member_card（FOR UPDATE），
+        boolean scan = isScan(resolvedMethod);
+        // Carbon P0-6：钱当场到账（含会员卡/现金/自定义线下方式）必须先按住班次（bar_shift FOR SHARE），再锁 bar_member_card（FOR UPDATE），
         // 最后核销一次性短信验证码，严守全仓 bar_order -> bar_shift -> bar_member_card 锁序，防死锁重试烧毁验证码
         BarShiftLock.Held held = null;
         if (!scan) {
@@ -1152,7 +1175,11 @@ public class BarPayService {
         }
         BarPaymentDO payment = new BarPaymentDO();
         payment.setOrderId(orderId);
-        payment.setMethod(method);
+        payment.setMethod(resolvedMethod);
+        payment.setPayMethodId(pm.getId());
+        payment.setPayMethodName(pm.getName());
+        payment.setCountInRev(member ? Boolean.FALSE : !Boolean.FALSE.equals(pm.getCountInRev()));
+        payment.setPerfRatio(pm.getPerfRatio() == null ? 100 : pm.getPerfRatio());
         payment.setAmount(amount);
         payment.setStatus(scan ? BarPaymentDO.STATUS_PENDING : BarPaymentDO.STATUS_RECEIVED);
         String cleanRemark = remark == null || remark.isBlank() ? null : remark.trim();
@@ -1160,7 +1187,7 @@ public class BarPayService {
             cleanRemark = "收款";
         }
         payment.setRemark(cleanRemark);
-        // 扫码的"结清并清台"只管这一笔，记在这一笔上；现金当场就办了，不用记
+        // 扫码的"结清并清台"只管这一笔，记在这一笔上；现金/自定义当场就办了，不用记
         payment.setClearTable(scan && clearTable);
         payment.setReceivedBy(SecurityFrameworkUtils.getLoginUserId());
         payment.setRequestId(rid);
@@ -1237,6 +1264,8 @@ public class BarPayService {
         } else {
             throw exception(GROUPON_INVALID, "没有这种记法");
         }
+        // 1.3.0 Slice 3：按平台（1 美团券 / 2 抖音券）强校验独立开关并冻结支付方式快照
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO grouponPm = payMethodService.resolveForGroupon(plan.platform());
         // 5. 券码：洗过、查过重复，按字排好（两张桌同时记同一批码时插的先后一样，不会互相卡死）
         List<String> clean = cleanCodes(codes, n);
         for (String code : clean) {
@@ -1257,6 +1286,10 @@ public class BarPayService {
             BarPaymentDO p = new BarPaymentDO();
             p.setOrderId(orderId);
             p.setMethod(BarPaymentDO.METHOD_GROUPON);
+            p.setPayMethodId(grouponPm.getId());
+            p.setPayMethodName(grouponPm.getName());
+            p.setCountInRev(!Boolean.FALSE.equals(grouponPm.getCountInRev()));
+            p.setPerfRatio(grouponPm.getPerfRatio() == null ? 100 : grouponPm.getPerfRatio());
             p.setGrouponType(plan.type());
             p.setGrouponPlatform(plan.platform());
             p.setGrouponId(plan.grouponId());
@@ -1374,6 +1407,15 @@ public class BarPayService {
             update.setBizDate(held.bizDate());
             if (method != null && isScan(method)) {
                 update.setMethod(method);
+                if (!method.equals(payment.getMethod())) {
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO switchedPm = payMethodService.findByLegacy(method, null);
+                    if (switchedPm != null) {
+                        update.setPayMethodId(switchedPm.getId());
+                        update.setPayMethodName(switchedPm.getName());
+                        update.setCountInRev(!Boolean.FALSE.equals(switchedPm.getCountInRev()));
+                        update.setPerfRatio(switchedPm.getPerfRatio() == null ? 100 : switchedPm.getPerfRatio());
+                    }
+                }
             }
             paymentMapper.updateById(update);
             // 6.2 按品分账：到账了，把这一笔付的那几行标成已付
@@ -1645,6 +1687,10 @@ public class BarPayService {
                 refund.setOrderId(orderId);
                 refund.setPaymentId(paymentId);
                 refund.setMethod(payment.getMethod());
+                refund.setPayMethodId(payment.getPayMethodId());
+                refund.setPayMethodName(payment.getPayMethodName());
+                refund.setCountInRev(payment.getCountInRev() == null ? Boolean.TRUE : payment.getCountInRev());
+                refund.setPerfRatio(payment.getPerfRatio() == null ? 100 : payment.getPerfRatio());
                 refund.setAmount(amount);
                 refund.setReason(reason.trim());
                 refund.setAfterSettle(settled);
@@ -1781,9 +1827,14 @@ public class BarPayService {
         if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
             throw exception(REFUND_PAYMENT_NOT_RECEIVED);
         }
-        // 1.1.0 Batch 1 + Helium P1-3：仅在通道出款前校验门店原路退款开关；外部真钱已退（channelAlreadyRefunded=true）严禁回滚本地入账
-        if (!channelAlreadyRefunded && isScan(payment.getMethod()) && !shopSettingService.allowChannelRefund()) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭微信/支付宝原路退款");
+        // 1.1.0 Batch 1 + 1.3.0 Slice 3（Helium P0-3 / P1-6）：仅在通道出款前校验门店退款开关与单支付方式 allow_refund；
+        // 外部真钱已退（channelAlreadyRefunded=true 或 refundAllLocal 设置的 SKIP_WINE_CHECK_AFTER_CHANNEL）严禁回滚本地入账
+        boolean skipRefundSwitch = channelAlreadyRefunded || Boolean.TRUE.equals(SKIP_WINE_CHECK_AFTER_CHANNEL.get());
+        if (!skipRefundSwitch) {
+            payMethodService.requireRefundAllowed(payment);
+            if (isScan(payment.getMethod()) && !shopSettingService.allowChannelRefund()) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭微信/支付宝原路退款");
+            }
         }
         // 扫码收的钱：通道收的由通道那一步去退；不是通道收的，只有开着模拟到账的环境能退（钱只是本地记一笔）
         if (isScan(payment.getMethod()) && !fakePay && !viaChannel) {
@@ -2528,6 +2579,10 @@ public class BarPayService {
 
     /** 这一次收款收齐了也先不结清（按品分账、客人扫码自己付）。只在当前这一次调用里有效 */
     private static final ThreadLocal<Boolean> KEEP_OPEN = new ThreadLocal<>();
+    /** 1.3.0 Slice 3：客人扫码点单支付上下文标志，用于严格区分 scanOrderOn 与 posOrderOn 开关 */
+    private static final ThreadLocal<Boolean> SCAN_ORDER_CTX = new ThreadLocal<>();
+    /** 1.3.0 Slice 3 (Carbon P0-2)：真通道已扣款回调履约上下文标志，放行入账防事后关开关造成回调死循环 */
+    private static final ThreadLocal<Boolean> CHANNEL_PAID_CTX = new ThreadLocal<>();
     /** 1.0.5 Batch 4A：按品扣卡向内部 pay() 传递已校验的 (fromPrincipal, fromGift) */
     private static final ThreadLocal<int[]> ITEM_MEMBER_SPLIT = new ThreadLocal<>();
     private static final ThreadLocal<BarShiftLock.Held> PRE_HELD_SHIFT = new ThreadLocal<>();
@@ -3062,6 +3117,11 @@ public class BarPayService {
      * （交了的班的应有现金不能被悄悄改掉）；接上真支付通道以后，通道收的钱、要改成通道收的都不行（钱真的从通道走了）。
      */
     public void changeMethod(Long paymentId, Integer method, String requestId) {
+        changeMethod(paymentId, method, null, requestId);
+    }
+
+    /** 1.3.0 Slice 3（Helium P0-3）：支持现金与自定义线下方式原位修改，同步刷新冻结字段、日志与当前结清快照 */
+    public void changeMethod(Long paymentId, Integer method, Long payMethodId, String requestId) {
         Long orderId = requirePayment(paymentId).getOrderId();
         transactionTemplate.executeWithoutResult(tx -> {
             BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
@@ -3072,7 +3132,10 @@ public class BarPayService {
             if (requestId != null) {
                 BarPayMethodLogDO done = methodLogMapper.selectOne(BarPayMethodLogDO::getRequestId, requestId);
                 if (done != null) {
-                    if (done.getPaymentId().equals(paymentId) && done.getToMethod().equals(method)) {
+                    boolean targetMatch = payMethodId != null
+                            ? Objects.equals(done.getToPayMethodId(), payMethodId)
+                            : Objects.equals(done.getToMethod(), method);
+                    if (done.getPaymentId().equals(paymentId) && targetMatch) {
                         return;
                     }
                     throw exception(REQUEST_ID_REUSED);
@@ -3095,48 +3158,63 @@ public class BarPayService {
             if (isScan(payment.getMethod())) {
                 throw exception(INPLACE_METHOD_CHANNEL);
             }
-            if (!Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(payment.getMethod()) || !changeable(method)) {
+            if (!isOfflineChangeableSource(payment.getMethod())) {
                 throw exception(INPLACE_METHOD_INVALID);
             }
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO target = payMethodService.resolveForChangeMethod(method, payMethodId);
+            int targetLegacy = target.getLegacyMethod() == null ? BarPaymentDO.METHOD_CUSTOM : target.getLegacyMethod();
             List<BarPaymentDO> orderReceived = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                     .eq(BarPaymentDO::getOrderId, orderId)
                     .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
-            if (orderReceived.isEmpty() || orderReceived.stream().anyMatch(p -> !Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(p.getMethod()))) {
+            if (orderReceived.isEmpty() || orderReceived.stream().anyMatch(p -> !isOfflineChangeableSource(p.getMethod()))) {
                 throw exception(INPLACE_METHOD_INVALID);
             }
-            if (payment.getMethod().equals(method)) {
+            boolean sameTarget = payment.getPayMethodId() != null
+                    ? payment.getPayMethodId().equals(target.getId())
+                    : Objects.equals(payment.getMethod(), targetLegacy);
+            if (sameTarget) {
                 throw exception(INPLACE_METHOD_SAME);
             }
             if (nz(payment.getRefundedAmount()) != 0) {
                 throw exception(INPLACE_METHOD_REFUNDED);
             }
-            if (!fakePay && isScan(method)) {
+            if (!fakePay && isScan(targetLegacy)) {
                 throw exception(INPLACE_METHOD_CHANNEL);
             }
             BarShiftLock.Held held = shiftLock.holdIfOpen();
             if (held == null || !held.id().equals(payment.getShiftId())) {
                 throw exception(INPLACE_METHOD_SHIFT);
             }
+            String fromName = BarPayMethodService.displayName(payment.getPayMethodName(), payment.getMethod(), payment.getGrouponPlatform());
             BarPayMethodLogDO log = new BarPayMethodLogDO();
             log.setOrderId(orderId);
             log.setPaymentId(paymentId);
             log.setFromMethod(payment.getMethod());
-            log.setToMethod(method);
+            log.setToMethod(targetLegacy);
+            log.setFromPayMethodId(payment.getPayMethodId());
+            log.setToPayMethodId(target.getId());
+            log.setFromPayMethodName(fromName);
+            log.setToPayMethodName(target.getName());
             log.setAmount(payment.getAmount());
             log.setChangedBy(SecurityFrameworkUtils.getLoginUserId());
             log.setChangedAt(LocalDateTime.now());
             log.setShiftId(held.id());
             log.setRequestId(requestId);
             methodLogMapper.insert(log);
-            BarPaymentDO upd = new BarPaymentDO();
-            upd.setId(paymentId);
-            upd.setMethod(method);
-            paymentMapper.updateById(upd);
+            paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
+                    .eq(BarPaymentDO::getId, paymentId)
+                    .set(BarPaymentDO::getMethod, targetLegacy)
+                    .set(BarPaymentDO::getPayMethodId, target.getId())
+                    .set(BarPaymentDO::getPayMethodName, target.getName())
+                    .set(BarPaymentDO::getCountInRev, !Boolean.FALSE.equals(target.getCountInRev()))
+                    .set(BarPaymentDO::getPerfRatio, target.getPerfRatio() == null ? 100 : target.getPerfRatio()));
+            // 同步刷新最新未冲掉结清快照的支付方式与扣减业绩，确保交班/报表/业绩三方闭合
+            settleService.refreshPayFreezeInTx(orderId, paymentId);
         });
     }
 
-    private static boolean changeable(Integer method) {
-        return method != null && (method == BarPaymentDO.METHOD_CASH || isScan(method));
+    private static boolean isOfflineChangeableSource(Integer method) {
+        return method != null && (method == BarPaymentDO.METHOD_CASH || method == BarPaymentDO.METHOD_CUSTOM);
     }
 
     /** 6.2 低消补差怎么算只在这一处（搭台的按整桌算） */
@@ -3162,6 +3240,16 @@ public class BarPayService {
         BarPaymentDO payment = new BarPaymentDO();
         payment.setOrderId(orderId);
         payment.setMethod(method);
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO depPm = payMethodService.findByLegacy(method, null);
+        if (depPm != null) {
+            payment.setPayMethodId(depPm.getId());
+            payment.setPayMethodName(depPm.getName());
+            payment.setCountInRev(!Boolean.FALSE.equals(depPm.getCountInRev()));
+            payment.setPerfRatio(depPm.getPerfRatio() == null ? 100 : depPm.getPerfRatio());
+        } else {
+            payment.setCountInRev(Boolean.TRUE);
+            payment.setPerfRatio(100);
+        }
         payment.setAmount(amount);
         payment.setStatus(BarPaymentDO.STATUS_RECEIVED);
         payment.setRemark(DEPOSIT_REMARK);
@@ -3308,6 +3396,33 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long payItems(Long orderId, Integer method, List<Long> itemIds, String requestId) {
+        return payItems(orderId, method, null, itemIds, requestId);
+    }
+
+    /** 1.3.0 Slice 3：客人扫码端按品自付入口，强制校验 scanOrderOn 与禁止自定义线下方式逃单 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payItemsForGuest(Long orderId, Integer method, Long payMethodId, List<Long> itemIds, String requestId) {
+        SCAN_ORDER_CTX.set(Boolean.TRUE);
+        try {
+            return payItems(orderId, method, payMethodId, itemIds, requestId);
+        } finally {
+            SCAN_ORDER_CTX.remove();
+        }
+    }
+
+    /** 1.3.0 Slice 3 (Carbon P0-2)：外部支付通道已扣真钱回调履约入口，放行入账防事后关开关造成回调死循环 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payItemsAfterChannelPaid(Long orderId, Integer method, List<Long> itemIds, String requestId) {
+        CHANNEL_PAID_CTX.set(Boolean.TRUE);
+        try {
+            return payItems(orderId, method, null, itemIds, requestId);
+        } finally {
+            CHANNEL_PAID_CTX.remove();
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long payItems(Long orderId, Integer method, Long payMethodId, List<Long> itemIds, String requestId) {
         BarOrderDO order = lockOrder(orderId);
         if (itemIds == null || itemIds.isEmpty()) {
             throw exception(SPLIT_ITEMS_EMPTY);
@@ -3321,7 +3436,10 @@ public class BarPayService {
         if (rid != null) {
             BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
             if (done != null) {
-                if (done.getOrderId().equals(orderId) && mark.equals(done.getMarkItems()) && sameMethod(done.getMethod(), method)) {
+                boolean pmOk = (payMethodId != null || Integer.valueOf(BarPaymentDO.METHOD_CUSTOM).equals(done.getMethod()))
+                        ? Objects.equals(done.getPayMethodId(), payMethodId)
+                        : sameMethod(done.getMethod(), method);
+                if (done.getOrderId().equals(orderId) && mark.equals(done.getMarkItems()) && pmOk) {
                     return done.getId();
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -3352,15 +3470,16 @@ public class BarPayService {
         Long paymentId;
         KEEP_OPEN.set(true);
         try {
-            paymentId = pay(orderId, method, amount, null, false, requestId);
+            paymentId = pay(orderId, method, payMethodId, amount, null, false, requestId, null, null);
         } finally {
             KEEP_OPEN.remove();
         }
+        BarPaymentDO inserted = paymentMapper.selectById(paymentId);
         BarPaymentDO upd = new BarPaymentDO();
         upd.setId(paymentId);
         upd.setMarkItems(mark);
         paymentMapper.updateById(upd);
-        if (!isScan(method)) {
+        if (inserted != null && !isScan(inserted.getMethod())) {
             markPaidItems(mark);
         }
         return paymentId;
@@ -3545,34 +3664,35 @@ public class BarPayService {
                 .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                 .isNotNull(BarPaymentDO::getMarkItems)
                 .orderByAsc(BarPaymentDO::getId));
-        Map<Long, LinkedHashSet<Integer>> byItem = new HashMap<>();
+        Map<Long, LinkedHashSet<String>> byItem = new HashMap<>();
         for (BarPaymentDO p : pays) {
             if (p.getMarkItems() == null || p.getMarkItems().isBlank() || p.getMethod() == null) {
                 continue;
             }
+            String token = p.getMethod() == BarPaymentDO.METHOD_CASH ? "cash"
+                    : p.getMethod() == BarPaymentDO.METHOD_ALIPAY ? "ali"
+                    : p.getMethod() == BarPaymentDO.METHOD_MEMBER ? "card"
+                    : p.getMethod() == BarPaymentDO.METHOD_WECHAT ? "wx"
+                    : BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
             for (String s : p.getMarkItems().split(",")) {
                 if (s == null || s.isBlank()) {
                     continue;
                 }
                 try {
                     long iid = Long.parseLong(s.trim());
-                    byItem.computeIfAbsent(iid, k -> new LinkedHashSet<>()).add(p.getMethod());
+                    byItem.computeIfAbsent(iid, k -> new LinkedHashSet<>()).add(token);
                 } catch (NumberFormatException ignored) {
                 }
             }
         }
         Map<Long, String> res = new HashMap<>();
-        for (Map.Entry<Long, LinkedHashSet<Integer>> e : byItem.entrySet()) {
-            Set<Integer> ms = e.getValue();
+        for (Map.Entry<Long, LinkedHashSet<String>> e : byItem.entrySet()) {
+            Set<String> ms = e.getValue();
             if (ms.size() == 1) {
-                int m = ms.iterator().next();
-                res.put(e.getKey(), m == BarPaymentDO.METHOD_CASH ? "cash"
-                        : m == BarPaymentDO.METHOD_ALIPAY ? "ali"
-                        : m == BarPaymentDO.METHOD_MEMBER ? "card"
-                        : "wx");
-            } else if (ms.size() == 2 && ms.contains(BarPaymentDO.METHOD_CASH) && ms.contains(BarPaymentDO.METHOD_WECHAT)) {
+                res.put(e.getKey(), ms.iterator().next());
+            } else if (ms.size() == 2 && ms.contains("cash") && ms.contains("wx")) {
                 res.put(e.getKey(), "cash+wx");
-            } else if (ms.size() == 2 && ms.contains(BarPaymentDO.METHOD_CASH) && ms.contains(BarPaymentDO.METHOD_ALIPAY)) {
+            } else if (ms.size() == 2 && ms.contains("cash") && ms.contains("ali")) {
                 res.put(e.getKey(), "cash+ali");
             } else if (ms.size() > 1) {
                 res.put(e.getKey(), "mix");
@@ -4062,6 +4182,12 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void repayCredit(Long tabId, Integer method, String requestId) {
+        repayCredit(tabId, method, null, requestId);
+    }
+
+    /** 1.3.0 Slice 3：签单回款支持自定义支付方式（保留 Slice 2 锁序与 credit_in_flight 原子释放） */
+    @Transactional(rollbackFor = Exception.class)
+    public void repayCredit(Long tabId, Integer method, Long payMethodId, String requestId) {
         BarCreditTabDO seen = tabId == null ? null : creditMapper.selectById(tabId);
         if (seen == null) {
             throw exception(CREDIT_NOT_EXISTS);
@@ -4085,19 +4211,22 @@ public class BarPayService {
         if (tab.getStatus() != BarCreditTabDO.STATUS_UNPAID) {
             throw exception(CREDIT_NOT_UNPAID);
         }
-        if (method == null || method < BarPaymentDO.METHOD_WECHAT || method > BarPaymentDO.METHOD_CASH) {
-            throw exception(PAY_METHOD_INVALID);
-        }
-        // 1.0.8 必改 16：正式真支付通道下（!fakePay）严禁微信/支付宝零资金直记实收核销签单，仅放行现金直核
-        if (!fakePay && !Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(method)) {
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO pm = payMethodService.resolveForCreditRepay(method, payMethodId);
+        int resolvedMethod = pm.getLegacyMethod() == null ? BarPaymentDO.METHOD_CUSTOM : pm.getLegacyMethod();
+        // 1.0.8 必改 16：正式真支付通道下（!fakePay）严禁微信/支付宝零资金直记实收核销签单，仅放行现金/自定义线下方式直核
+        if (!fakePay && isScan(resolvedMethod)) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException(
-                    "正式支付通道下签单回款仅支持现金直核，微信/支付宝回款请走通道收款");
+                    "正式支付通道下签单回款仅支持现金或线下方式直核，微信/支付宝回款请走通道收款");
         }
         BarShiftLock.Held held = shiftLock.hold("签单回款");
         LocalDateTime now = LocalDateTime.now();
         BarPaymentDO payment = new BarPaymentDO();
         payment.setOrderId(order.getId());
-        payment.setMethod(method);
+        payment.setMethod(resolvedMethod);
+        payment.setPayMethodId(pm.getId());
+        payment.setPayMethodName(pm.getName());
+        payment.setCountInRev(!Boolean.FALSE.equals(pm.getCountInRev()));
+        payment.setPerfRatio(pm.getPerfRatio() == null ? 100 : pm.getPerfRatio());
         payment.setAmount(tab.getAmount());
         payment.setStatus(BarPaymentDO.STATUS_RECEIVED);
         payment.setRemark("签单回款 · " + tab.getSigner());
@@ -4130,7 +4259,9 @@ public class BarPayService {
                 .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
                 .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_REPAID)
                 .set(BarCreditTabDO::getRepaidPaymentId, payment.getId())
-                .set(BarCreditTabDO::getRepaidMethod, method)
+                .set(BarCreditTabDO::getRepaidMethod, resolvedMethod)
+                .set(BarCreditTabDO::getRepaidPayMethodId, pm.getId())
+                .set(BarCreditTabDO::getRepaidPayMethodName, pm.getName())
                 .set(BarCreditTabDO::getRepaidBy, SecurityFrameworkUtils.getLoginUserId())
                 .set(BarCreditTabDO::getRepaidAt, now));
         if (affected != 1) {
@@ -4275,8 +4406,26 @@ public class BarPayService {
         return out;
     }
 
-    /** 1.0.2 #6 订单各支付方式可退明细（单位：分，精准区分真通道原路退/线下手工退/团购券/会员卡） */
-    public record MethodBreakdown(int method, String label, int paidAmount, int refundedAmount, int refundableAmount, boolean online) {}
+    /** 1.3.0 Slice 3：几张单各自收到的支付方式名称列表（金额多的在前，区分美团券/抖音券/自定义方式） */
+    public Map<Long, List<String>> methodNamesOf(Collection<Long> orderIds) {
+        Map<Long, List<String>> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .in(BarPaymentDO::getOrderId, orderIds).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+        Map<Long, Map<String, Integer>> sums = new HashMap<>();
+        for (BarPaymentDO p : list) {
+            String lbl = BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
+            sums.computeIfAbsent(p.getOrderId(), k -> new LinkedHashMap<>()).merge(lbl, nz(p.getAmount()), Integer::sum);
+        }
+        sums.forEach((orderId, byName) -> out.put(orderId, byName.entrySet().stream()
+                .sorted((a, b) -> b.getValue() - a.getValue()).map(Map.Entry::getKey).toList()));
+        return out;
+    }
+
+    /** 1.0.2 #6 → 1.3.0 Slice 3：订单各支付方式可退明细（单位：分，精准按 payMethodId/平台区分自定义方式与美团/抖音券） */
+    public record MethodBreakdown(int method, Long payMethodId, String label, int paidAmount, int refundedAmount, int refundableAmount, boolean online, boolean countInRev) {}
 
     public Map<Long, List<MethodBreakdown>> breakdownOf(Collection<Long> orderIds) {
         Map<Long, List<MethodBreakdown>> out = new HashMap<>();
@@ -4292,25 +4441,24 @@ public class BarPayService {
                 .filter(p -> isScan(p.getMethod()))
                 .map(BarPaymentDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
         Set<Long> channelIds = (hook == null || scanIds.isEmpty()) ? Set.of() : hook.viaChannelIds(scanIds);
-        // key: orderId -> (method + ":" + online) -> [paid, refunded]
-        Map<Long, Map<String, int[]>> agg = new HashMap<>();
+        Map<Long, Map<String, BreakdownAcc>> agg = new HashMap<>();
         for (BarPaymentDO p : list) {
             int m = p.getMethod() == null ? 0 : p.getMethod();
             boolean online = isScan(m) && channelIds.contains(p.getId());
-            String k = m + ":" + (online ? "1" : "0");
-            int[] pair = agg.computeIfAbsent(p.getOrderId(), x -> new LinkedHashMap<>())
-                    .computeIfAbsent(k, x -> new int[2]);
-            pair[0] += nz(p.getAmount());
-            pair[1] += nz(p.getRefundedAmount());
+            boolean countInRev = p.countsInRevenue();
+            String label = BarPayMethodService.displayName(p.getPayMethodName(), m, p.getGrouponPlatform());
+            String k = (p.getPayMethodId() != null ? "id:" + p.getPayMethodId() : "m:" + m + ":" + nz(p.getGrouponPlatform()))
+                    + ":" + (online ? "1" : "0") + ":" + (countInRev ? "1" : "0");
+            BreakdownAcc acc = agg.computeIfAbsent(p.getOrderId(), x -> new LinkedHashMap<>())
+                    .computeIfAbsent(k, x -> new BreakdownAcc(m, p.getPayMethodId(), label, online, countInRev));
+            acc.paid += nz(p.getAmount());
+            acc.refunded += nz(p.getRefundedAmount());
         }
         agg.forEach((oid, map) -> {
             List<MethodBreakdown> rows = new ArrayList<>();
-            map.forEach((k, pair) -> {
-                String[] sp = k.split(":");
-                int m = Integer.parseInt(sp[0]);
-                boolean online = "1".equals(sp[1]);
-                int refundable = Math.max(0, pair[0] - pair[1]);
-                rows.add(new MethodBreakdown(m, methodLabel(m), pair[0], pair[1], refundable, online));
+            map.values().forEach(acc -> {
+                int refundable = Math.max(0, acc.paid - acc.refunded);
+                rows.add(new MethodBreakdown(acc.method, acc.payMethodId, acc.label, acc.paid, acc.refunded, refundable, acc.online, acc.countInRev));
             });
             rows.sort((a, b) -> b.paidAmount() - a.paidAmount());
             out.put(oid, rows);
@@ -4318,15 +4466,22 @@ public class BarPayService {
         return out;
     }
 
-    private static String methodLabel(int m) {
-        return switch (m) {
-            case BarPaymentDO.METHOD_WECHAT -> "微信";
-            case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
-            case BarPaymentDO.METHOD_CASH -> "现金";
-            case BarPaymentDO.METHOD_GROUPON -> "团购券";
-            case BarPaymentDO.METHOD_MEMBER -> "会员卡";
-            default -> "其他";
-        };
+    private static final class BreakdownAcc {
+        final int method;
+        final Long payMethodId;
+        final String label;
+        final boolean online;
+        final boolean countInRev;
+        int paid;
+        int refunded;
+
+        BreakdownAcc(int method, Long payMethodId, String label, boolean online, boolean countInRev) {
+            this.method = method;
+            this.payMethodId = payMethodId;
+            this.label = label;
+            this.online = online;
+            this.countInRev = countInRev;
+        }
     }
 
     private boolean hasPending(Long orderId) {

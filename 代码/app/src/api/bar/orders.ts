@@ -29,8 +29,10 @@ export interface ClosedOrder {
   amount: number
   /** 这次结清后来被反结账了 */
   reopened: boolean
-  /** 6.2：这张单收到的钱是哪几种方式（1 微信 2 支付宝 3 现金 4 团购券），钱多的在前。是现在的样子 */
+  /** 6.2：这张单收到的钱是哪几种方式（1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 自定义），钱多的在前 */
   methods?: number[]
+  /** 1.3.0 Slice 3：对应各笔冻结后的真实方式名（去重，钱多的在前） */
+  methodNames?: string[]
   /** 6.2：这张单签单还没回款的（不在实收里）。没有是 0 */
   credit?: number
   /** 0.6.9：原位全退冲回时作废掉的签单金额（分）。没有是 0 */
@@ -54,6 +56,7 @@ export interface ClosedOrder {
   hasActiveWine?: boolean | null
   methodBreakdown?: {
     method: number
+    payMethodId?: number | null
     label: string
     paidAmount: number
     refundedAmount: number
@@ -61,6 +64,7 @@ export interface ClosedOrder {
     online?: boolean
     groupon?: boolean
     credit?: boolean
+    countInRev?: boolean
   }[] | null
 }
 /** 0.9.3 #13 订单详情「充值」栏的一行 */
@@ -87,8 +91,8 @@ export interface DayLog {
 /** 6.2 免低消、取消免低消。要岗位能退款 */
 export const waiveMinSpend = (orderId: number, waived: boolean) => request<boolean>('POST', '/bar/pay/min-waive', { orderId, waived })
 /** 6.2 按品分账：勾几样酒先付掉（method：1 微信 2 支付宝 3 现金），金额后端算。回这一笔收款的编号；扫码的是等待支付，要再 fakeConfirm */
-export const payItems = (orderId: number, method: number, itemIds: number[], requestId?: string) =>
-  request<number>('POST', '/bar/pay/pay-items', { orderId, method, itemIds, requestId: requestId || undefined })
+export const payItems = (orderId: number, method: number, itemIds: number[], requestId?: string, payMethodId?: number) =>
+  request<number>('POST', '/bar/pay/pay-items', { orderId, method, payMethodId: payMethodId || undefined, itemIds, requestId: requestId || undefined })
 /** 0.8.0 #6 按单/按品现金+微信/支付宝组合付款 */
 export const payItemsMixed = (orderId: number, itemIds: number[], cashAmount: number, otherMethod: number, requestId?: string) =>
   request<{ cashPaymentId: number; scanPaymentId: number; scanAmount: number }>('POST', '/bar/pay/pay-items-mixed', {
@@ -107,19 +111,21 @@ export interface CreditTab {
   signedByName: string
   signedAt: number
   repaidMethod?: number | null
+  repaidPayMethodId?: number | null
+  repaidPayMethodName?: string | null
   repaidAt?: number | null
 }
 /** 6.2 签单挂账：把这张单单点部分还差的钱全部签掉，就此结清。签单不算实收 */
 export const signCredit = (orderId: number, signer: string, note?: string, requestId?: string, clearTable?: boolean) =>
   request<number>('POST', '/bar/pay/credit-sign', { orderId, signer, note: note || undefined, requestId: requestId || undefined, clearTable: clearTable || undefined })
 /** 6.2 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）补一笔真的收款，并入今天的实收。要交班权限 */
-export const repayCredit = (id: number, method: number, requestId?: string) =>
-  request<boolean>('POST', '/bar/pay/credit-repay', { id, method, requestId: requestId || undefined })
+export const repayCredit = (id: number, method: number, requestId?: string, payMethodId?: number) =>
+  request<boolean>('POST', '/bar/pay/credit-repay', { id, method, payMethodId: payMethodId || undefined, requestId: requestId || undefined })
 export const getCreditList = () => request<CreditTab[]>('GET', '/bar/pay/credit-list')
 export const getCreditSigners = () => request<string[]>('GET', '/bar/pay/credit-signers')
 /** 6.2 订单里原位全退冲回：已结清的单收到的钱按原来的方式全部退回，单子仍是已结清。回这次退了多少分。要岗位能退款 */
 export const refundAll = (orderId: number, reason: string, requestId?: string) =>
   request<number>('POST', '/bar/pay/refund-all', { orderId, reason, requestId: requestId || undefined })
 /** 6.2 订单里原位改收款方式：已结清的单某一笔在现金、微信、支付宝之间改（method：1 微信 2 支付宝 3 现金）。要岗位能退款 */
-export const changePayMethod = (paymentId: number, method: number, requestId?: string) =>
-  request<boolean>('POST', '/bar/pay/change-method', { paymentId, method, requestId: requestId || undefined })
+export const changePayMethod = (paymentId: number, method: number, requestId?: string, payMethodId?: number) =>
+  request<boolean>('POST', '/bar/pay/change-method', { paymentId, method, payMethodId: payMethodId || undefined, requestId: requestId || undefined })

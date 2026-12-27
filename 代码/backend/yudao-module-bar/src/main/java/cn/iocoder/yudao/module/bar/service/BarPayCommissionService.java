@@ -25,14 +25,15 @@ public class BarPayCommissionService {
 
     @Resource
     private BarShopSettingMapper settingMapper;
+    @Resource
+    private BarPayMethodService payMethodService;
 
-    /** 这家店现在的开关。只读：没有门店设置那一行、没存过开关，都回默认 */
+    /** 这家店现在的开关。1.3.0 Slice 3 起以 bar_pay_method 为真相源（自动懒初始化并无损迁移历史 pay_commission_json） */
     public BarEffectivePerf.Rules current() {
-        BarShopSettingDO row = settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>());
-        return row == null ? BarEffectivePerf.Rules.DEFAULT : BarEffectivePerf.Rules.parse(row.getPayCommissionJson());
+        return payMethodService.currentLegacyRules();
     }
 
-    /** 店主保存六个开关。六项都要给（true / false），少一项报错。权限由接口管（只有店主） */
+    /** 店主保存六个开关。六项都要给（true / false），少一项报错。权限由接口管（只有店主）；同步更新 bar_pay_method 与历史列 */
     public BarEffectivePerf.Rules save(Boolean wx, Boolean ali, Boolean cash, Boolean groupon, Boolean memberPrincipal, Boolean memberGift) {
         if (wx == null || ali == null || cash == null || groupon == null || memberPrincipal == null || memberGift == null) {
             throw exception(PAY_COMMISSION_INVALID);
@@ -42,6 +43,7 @@ public class BarPayCommissionService {
         settingMapper.update(null, new LambdaUpdateWrapper<BarShopSettingDO>()
                 .eq(BarShopSettingDO::getId, row.getId())
                 .set(BarShopSettingDO::getPayCommissionJson, rules.toJson()));
+        payMethodService.syncFromLegacyRules(rules);
         return rules;
     }
 

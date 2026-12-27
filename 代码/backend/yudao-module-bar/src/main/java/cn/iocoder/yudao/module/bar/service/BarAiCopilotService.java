@@ -608,7 +608,8 @@ public class BarAiCopilotService {
             addRow(rows, "支付宝", r.getAlipay());
             addRow(rows, "现金", r.getCash());
             addRow(rows, "团购券", r.getGroupon());
-            // 交班单的实收 = 微信 + 支付宝 + 现金 + 团购券，本来就不含会员卡扣款：不放进 rows（几行加起来等于实收），只在话里另说一句
+            addRow(rows, "其他实收", r.getOtherRev());
+            // 交班单的实收 = 微信 + 支付宝 + 现金 + 团购券 + 其他实收，不含会员卡扣款与非实收方式：几行加起来严格等于实收
             a.setRows(rows);
             a.setAnswer("本班实收 " + yuan(r.getReceived()) + "，结了 " + r.getOrderCount() + " 单"
                     + (r.getMember() != 0 ? "（另有会员卡扣款 " + yuan(r.getMember()) + "，不算实收）" : "") + "。");
@@ -715,10 +716,22 @@ public class BarAiCopilotService {
         // 本金：充值是正、撤回是负，加起来就是看板上的"充值"（BarMemberService.topupOf 是同一批流水）
         int amount = sp.shift() != null ? list.stream().mapToInt(BarMemberHook.TopupPerf::principal).sum() : memberService.topupOf(sp.range());
         int count = list.stream().mapToInt(BarMemberHook.TopupPerf::sign).sum();
-        Map<Integer, Integer> byMethod = new TreeMap<>();
-        list.forEach(t -> byMethod.merge(t.payMethod() == null ? 0 : t.payMethod(), t.principal(), Integer::sum));
+        Map<String, Integer> byLabel = new LinkedHashMap<>();
+        byLabel.put("微信", 0);
+        byLabel.put("支付宝", 0);
+        byLabel.put("现金", 0);
+        list.forEach(t -> {
+            Integer pm = t.payMethod();
+            String lb;
+            if (pm != null && (pm == BarPaymentDO.METHOD_WECHAT || pm == BarPaymentDO.METHOD_ALIPAY || pm == BarPaymentDO.METHOD_CASH)) {
+                lb = methodName(pm);
+            } else {
+                lb = BarPayMethodService.displayName(t.payMethodName(), pm, null);
+            }
+            byLabel.merge(lb, t.principal(), Integer::sum);
+        });
         List<Row> rows = new ArrayList<>();
-        byMethod.forEach((m, v) -> addRow(rows, methodName(m), v));
+        byLabel.forEach((lb, v) -> addRow(rows, lb, v));
         a.setAmount(amount);
         a.setCount(count);
         a.setRows(rows);

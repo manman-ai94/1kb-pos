@@ -891,6 +891,17 @@ export function pendingScanPayments() {
   return list.filter((p: any) => p && p.status === 0)
 }
 
+/** 1.3.0 Slice 3：按场景拉取门店独立支付方式（网络异常返回 null，与合法空列表 [] 严格区分） */
+export async function fetchPayMethods(scene?: 'pos_order' | 'pos_topup' | 'scan_order' | 'scan_topup'): Promise<Api.PayMethodItem[] | null> {
+  if (!live.on) return null
+  try {
+    const res = await Api.getPayMethods(scene)
+    return Array.isArray(res) ? res : []
+  } catch (e) {
+    return null
+  }
+}
+
 /** 0.9.11 #14 & Bug#1 获取当前结账单（含已合并联台）上已入账的收款/核券记录，供结账页展示与撤销 */
 export function paidCheckoutPayments() {
   const out: any[] = []
@@ -908,7 +919,9 @@ export function paidCheckoutPayments() {
         orderId: Number(info.orderId || 0),
         tableNo: tblNo,
         method: Number(p.method || 0),
-        label: isDeposit ? '预订定金' : (LABEL[p.method] || '收款'),
+        payMethodId: p.payMethodId != null ? Number(p.payMethodId) : null,
+        countInRev: p.countInRev !== false,
+        label: isDeposit ? '预订定金' : (p.payMethodName || LABEL[p.method] || '收款'),
         netFen,
         netYuan: yuan(netFen),
         paidAt: p.paidAt ? hhmm(p.paidAt) : '',
@@ -1005,24 +1018,24 @@ export function isFakePayEnabled(): boolean {
 
 export const payRid = ridKeeper()
 // 收一笔。0.8.0 #14 clearTable 受门店开关 autoClearAfterPay 控制（默认 false 不自动清台）
-export async function collect(ch: string, amountYuan: number) {
+export async function collect(ch: string, amountYuan: number, payMethodId?: number) {
   const method = METHOD[ch]
   if (!method) throw new Error('这种收款方式后端还在做')
   const autoClear = !!(state as any).autoClearAfterPay
   const amtFen = fen(amountYuan)
-  const id = await Api.pay(P.orderId, method, amtFen, autoClear, payRid.get(`pay:${P.orderId}:${method}:${amtFen}:${autoClear ? 1 : 0}`))
+  const id = await Api.pay(P.orderId, method, amtFen, autoClear, payRid.get(`pay:${P.orderId}:${method}:${payMethodId || 0}:${amtFen}:${autoClear ? 1 : 0}`), undefined, payMethodId)
   payRid.done()
-  if (method !== METHOD.cash && isFakePayEnabled()) await Api.fakeConfirm(id, method)
+  if (method !== METHOD.cash && method !== METHOD.custom && isFakePayEnabled()) await Api.fakeConfirm(id, method)
   return id
 }
 export const linkRid = ridKeeper()
-export async function collectFor(orderId: number, ch: string, amountYuan: number) {
+export async function collectFor(orderId: number, ch: string, amountYuan: number, payMethodId?: number) {
   const method = METHOD[ch]
   const autoClear = !!(state as any).autoClearAfterPay
   const amtFen = fen(amountYuan)
-  const id = await Api.pay(orderId, method, amtFen, autoClear, linkRid.get(`link:${orderId}:${method}:${amtFen}:${autoClear ? 1 : 0}`))
+  const id = await Api.pay(orderId, method, amtFen, autoClear, linkRid.get(`link:${orderId}:${method}:${payMethodId || 0}:${amtFen}:${autoClear ? 1 : 0}`), undefined, payMethodId)
   linkRid.done()
-  if (method !== METHOD.cash && isFakePayEnabled()) await Api.fakeConfirm(id, method)
+  if (method !== METHOD.cash && method !== METHOD.custom && isFakePayEnabled()) await Api.fakeConfirm(id, method)
   return id
 }
 export async function afterMoney(tid: string, label: string, amount: number) {
@@ -1080,7 +1093,7 @@ export async function afterMoney(tid: string, label: string, amount: number) {
   }
 }
 // ---------- 订单页 ----------
-export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'group', 5: 'member', 6: 'credit' }
+export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'group', 5: 'member', 6: 'credit', 90: 'custom' }
 let ordersSeq = 0
 export async function refreshOrders() {
   const seq = ++ordersSeq
@@ -1110,8 +1123,12 @@ export async function refreshOrders() {
       reversed,
       _got: reversed ? 0 : yuan(r.amount - credit),
       total: yuan(reversed ? r.payAmount : r.amount),
-      pay: ms.length > 1 ? '混合支付' : ms[0] === 6 ? '签单挂账' : LABEL[ms[0]] || '未收款',
-      channel: ms.length > 1 ? 'mix' : CH[ms[0]] || '',
+      pay: ((Array.isArray(r.methodNames) && r.methodNames.length > 1) || ms.length > 1)
+        ? '混合支付'
+        : ms[0] === 6
+          ? '签单挂账'
+          : (Array.isArray(r.methodNames) && r.methodNames[0]) || LABEL[ms[0]] || '未收款',
+      channel: ((Array.isArray(r.methodNames) && r.methodNames.length > 1) || ms.length > 1) ? 'mix' : CH[ms[0]] || '',
       methods: ms,
       canReopenTable: !!r.canReopenTable,
       reopenBlockReason: r.reopenBlockReason || '',
@@ -1152,7 +1169,7 @@ const topupRowOf = (t: any) => ({
   // 金额只用后端给的：有 amount 用 amount，没有用本金（principal / principalDelta）
   amount: yuan(t.amount != null ? t.amount : t.principal != null ? t.principal : t.principalDelta || 0),
   gift: yuan(t.gift != null ? t.gift : t.giftDelta || 0),
-  pay: LABEL[t.payMethod] || '', staff: t.staffName || '', time: t.at ? hhmm(t.at) : t.operatedAt ? hhmm(t.operatedAt) : '', undone: !!t.undone,
+  pay: t.payMethodName || LABEL[t.payMethod] || '', staff: t.staffName || '', time: t.at ? hhmm(t.at) : t.operatedAt ? hhmm(t.operatedAt) : '', undone: !!t.undone,
 })
 const giftRowOf = (g: any) => ({
   name: g.name || '',
@@ -1292,15 +1309,17 @@ export async function loadOrderDetailExtra(oid: string) {
 }
 
 export const methodRid = ridKeeper()
-export async function changeOrderChannel(oid: string, newCh: string, newLabel: string) {
+export async function changeOrderChannel(oid: string, newCh: string, newLabel: string, payMethodId?: number) {
   const o: any = state.orders.find((x: any) => x.id === oid)
-  if (!o || o.reversed || o.channel === newCh || live.busy) return
+  if (!o || o.reversed || live.busy) return
+  if (!payMethodId && o.channel === newCh) return
   live.busy = true
   try {
     const info = await Api.getPayInfo(o._orderId)
     const got = (info.payments || []).filter((p: any) => p.status === 1 && p.method !== 4)
     if (got.length !== 1) return showToast('这张单分了几笔收，不能整单改收款方式', true)
-    await Api.changePayMethod(got[0].id, METHOD[newCh], methodRid.get())
+    const targetMethod = payMethodId ? (METHOD[newCh] || 90) : METHOD[newCh]
+    await Api.changePayMethod(got[0].id, targetMethod, methodRid.get(), payMethodId)
     methodRid.done()
     await refreshOrders()
     showToast(`已改为 ${newLabel} · 渠道与现金账同步修正`)
@@ -1411,13 +1430,17 @@ export async function settleCreditTab(cid: string) {
   if (!c || c.settled || live.busy) return
   live.busy = true
   try {
-    // 回款用什么收的：账本上选的（微信、支付宝、现金），默认微信
+    // 回款用什么收的：优先使用独立支付方式选择（支持自定义方式），兜底旧 wx/ali/cash
+    const opt: any = (state as any).creditRepayOpt
     const how = ['wx', 'ali', 'cash'].includes((state as any).creditRepayCh) ? (state as any).creditRepayCh : 'wx'
-    await Api.repayCredit(c._id, (METHOD as any)[how], repayRid.get())
+    const targetMethod = opt && opt.legacyMethod ? Number(opt.legacyMethod) : (METHOD as any)[how]
+    const targetPmId = opt && opt.id ? Number(opt.id) : undefined
+    const targetLabel = (opt && opt.name) || (how === 'cash' ? '现金' : how === 'ali' ? '支付宝' : '微信')
+    await Api.repayCredit(c._id, targetMethod, repayRid.get(), targetPmId)
     repayRid.done()
     markStale()
     await Promise.all([refreshCredit(), refreshBoard()])
-    showToast(`${c.signer} 签单 ${fmt(c.amt)} 已回款（${how === 'cash' ? '现金' : how === 'ali' ? '支付宝' : '微信'}）· 并入今日实收和业绩`)
+    showToast(`${c.signer} 签单 ${fmt(c.amt)} 已回款（${targetLabel}）· 并入今日账目`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) repayRid.done(); fail(e) } finally { live.busy = false }
 }
 

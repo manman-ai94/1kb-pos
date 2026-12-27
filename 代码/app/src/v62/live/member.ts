@@ -138,7 +138,7 @@ export async function unredeemVoucherNow(couponId: number): Promise<boolean> {
   }
 }
 export const topupRid = ridKeeper()
-export async function memberTopupNow(f: { cardId?: number; phone?: string; name: string; principal: number; gift: number; method: string; staff?: string; table?: string; presetId?: number }) {
+export async function memberTopupNow(f: { cardId?: number; phone?: string; name: string; principal: number; gift: number; method: string; payMethodId?: number; payMethodNum?: number; staff?: string; table?: string; presetId?: number }) {
   if (live.busy) return null
   const validPhone = f.phone && /^1\d{10}$/.test(f.phone) ? f.phone : ''
   if (!validPhone && !f.cardId) { showToast('请填完整的 11 位手机号', true); return null }
@@ -151,7 +151,8 @@ export async function memberTopupNow(f: { cardId?: number; phone?: string; name:
       name: f.name || undefined,
       principal: fen(f.principal),
       gift: f.gift > 0 ? fen(f.gift) : undefined,
-      payMethod: METHOD[f.method],
+      payMethod: f.payMethodNum || METHOD[f.method] || 1,
+      payMethodId: f.payMethodId || undefined,
       // 0.6.4：充值算业绩。算给谁（选的那位员工，没选是操作的人）、在哪一桌充的（没有就是无桌散充）
       staffId: (f.staff && K.staffByName[f.staff]) || undefined,
       tableNo: f.table || undefined,
@@ -176,7 +177,7 @@ export async function memberTopupNow(f: { cardId?: number; phone?: string; name:
 export async function memberTxns(cardId: number) {
   try {
     return (await Api.getMemberTxns(cardId)).filter((t) => t.type === 1 || t.type === 4).map((t) => ({
-      id: t.id, undo: t.type === 4, undone: !!t.undone, principal: yuan(t.principalDelta), gift: yuan(t.giftDelta), method: LABEL[t.payMethod as number] || '',
+      id: t.id, undo: t.type === 4, undone: !!t.undone, principal: yuan(t.principalDelta), gift: yuan(t.giftDelta), method: t.payMethodName || LABEL[t.payMethod as number] || '',
       at: t.operatedAt ? hhmmOn(t.operatedAt) : '', staff: t.staffName || t.who || '', table: t.tableNo || '',
     }))
   } catch (e) { fail(e); return [] }
@@ -543,7 +544,7 @@ export const keepOpenPayRid = ridKeeper()
 export const splitQrRid = ridKeeper()
 export const splitRid = ridKeeper()
 // 按品分账：勾的那几样付掉，付完回桌台详情（还有没付的）或者结清
-export async function paySplit(label: string, ch: string) {
+export async function paySplit(label: string, ch: string, payMethodId?: number) {
   if (live.busy) return
   // 0.6.9 正在结的单已经不在桌上了（别处结清、清台）：不往下读它的明细，收起结账页
   if (checkoutLost()) return leaveLostCheckout()
@@ -574,11 +575,12 @@ export async function paySplit(label: string, ch: string) {
   live.busy = true
   try {
     const method = METHOD[ch]
+    const isOffline = method === METHOD.cash || method === METHOD.custom
     const ids = picked.map((i: any) => i._id)
     const beforePaidFen = P.info ? Number(P.info.paid || 0) : 0
-    const id = await Api.payItems(P.orderId, method, ids, splitRid.get(`split:${P.orderId}:${method}:${ids.join(',')}`))
+    const id = await Api.payItems(P.orderId, method, ids, splitRid.get(`split:${P.orderId}:${method}:${payMethodId || 0}:${ids.join(',')}`), payMethodId)
     splitRid.done()
-    if (method !== METHOD.cash && !isFakePayEnabled()) {
+    if (!isOffline && !isFakePayEnabled()) {
       await loadPay()
       await refreshTables()
       const pRow = ((P.info && P.info.payments) || []).find((x: any) => x.id === id)
@@ -590,7 +592,7 @@ export async function paySplit(label: string, ch: string) {
       showToast(`已生成待付单 · 请客人扫码支付`)
       return
     }
-    if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
+    if (!isOffline) await Api.fakeConfirm(id, method)
     state.checkout.splitMode = false; state.checkout.splitSelected = []
     await loadPay()
     const deltaYuan = P.info ? Math.max(0, yuan(Number(P.info.paid || 0) - beforePaidFen)) : 0
@@ -605,12 +607,13 @@ export async function paySplit(label: string, ch: string) {
     syncCheckoutAfterFail()
   } finally { live.busy = false }
 }
-export async function payNormal(label: string, ch: string, due: number) {
+export async function payNormal(label: string, ch: string, due: number, payMethodId?: number) {
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
-  if (state.checkout.splitMode) return paySplit(label, ch)
+  if (state.checkout.splitMode) return paySplit(label, ch, payMethodId)
   const tid = state.activeTableId as any
   if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
+  const isOffline = ch === 'cash' || ch === 'custom'
   // 0.8.0 #14 门店关闭「付款后自动清台」时，纯单点全额付款走 payItems 标已付留桌（变消费红卡，不自动清台，可继续加单）
   if (due > 0 && shouldKeepOpenMarkPaid(tid)) {
     const ids = unpaidNormalItemIds(tid, false)
@@ -618,9 +621,9 @@ export async function payNormal(label: string, ch: string, due: number) {
       live.busy = true
       try {
         const method = METHOD[ch]
-        const id = await Api.payItems(P.orderId, method, ids, keepOpenPayRid.get(`keep:${P.orderId}:${method}:${ids.join(',')}`))
+        const id = await Api.payItems(P.orderId, method, ids, keepOpenPayRid.get(`keep:${P.orderId}:${method}:${payMethodId || 0}:${ids.join(',')}`), payMethodId)
         keepOpenPayRid.done()
-        if (method !== METHOD.cash && !isFakePayEnabled()) {
+        if (!isOffline && !isFakePayEnabled()) {
           await loadPay()
           await refreshTables()
           ;(tmp as any).pendingMixedScan = { paymentId: id, method, tid, cashYuan: 0, scanYuan: due, chLabel: label }
@@ -630,7 +633,7 @@ export async function payNormal(label: string, ch: string, due: number) {
           showToast(`已生成待付单 · 请客人扫码支付 ${fmt(due)}`)
           return
         }
-        if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
+        if (!isOffline) await Api.fakeConfirm(id, method)
         await loadPay()
         await refreshTables()
         closeOverlay()
@@ -655,17 +658,17 @@ export async function payNormal(label: string, ch: string, due: number) {
     if (P.link && state.checkout.includeLinked) {
       // 联台一起结：两张单各收各还差的（两笔，各记各的单）。先收联着的那一桌，再收这一桌
       const other = Math.max(0, yuan(P.link.normalDue)), mine = Math.max(0, yuan(P.info.normalDue))
-      if (ch !== 'cash' && !isFakePayEnabled() && (other > 0 || mine > 0)) {
+      if (!isOffline && !isFakePayEnabled() && (other > 0 || mine > 0)) {
         showToast('正式通道扫码请取消联台合并后逐桌扫码', true)
         return
       }
       if (P.link.setDue > 0) { live.busy = false; return showToast('联着的那一桌有团购套餐没核销，先到那一桌处理', true) }
       let back = 0
       if (overDeposit(P.link) > 0) back += yuan(await Api.settleDeposit(P.linkId, autoClear))
-      else if (other > 0) { onLink = true; await collectFor(P.linkId, ch, other); onLink = false }
+      else if (other > 0) { onLink = true; await collectFor(P.linkId, ch, other, payMethodId); onLink = false }
       else if (P.link.remaining === 0) await Api.settle(P.linkId, autoClear).catch(() => {})
       if (overDeposit(P.info) > 0) back += yuan(await Api.settleDeposit(P.orderId, autoClear))
-      else if (mine > 0) await collect(ch, mine)
+      else if (mine > 0) await collect(ch, mine, payMethodId)
       if (back > 0) showToast(`定金多出的 ${fmt(back)} 退还客人`)
     } else if (P.info.deposit > 0 && P.info.remaining < 0) {
       // 定金比消费多：结清，多的那一截退回去
@@ -675,8 +678,8 @@ export async function payNormal(label: string, ch: string, due: number) {
       live.busy = false
       return showToast(`${tid} 结清成功 · 定金多出的 ${fmt(back)} 退还客人`)
     } else if (due > 0) {
-      const id = await collect(ch, due)
-      if (ch !== 'cash' && !isFakePayEnabled()) {
+      const id = await collect(ch, due, payMethodId)
+      if (!isOffline && !isFakePayEnabled()) {
         ;(tmp as any).pendingMixedScan = { paymentId: id, method: METHOD[ch], tid, cashYuan: 0, scanYuan: due, chLabel: label }
         ;(tmp as any).qrChannel = label
         ;(tmp as any).qrKey = ch === 'ali' ? 'ali' : 'wx'
@@ -693,6 +696,22 @@ export async function payNormal(label: string, ch: string, due: number) {
     fail(e)
     syncCheckoutAfterFail()
   } finally { live.busy = false }
+}
+
+/** 1.3.0 Slice 3：结账页使用自定义线下支付方式收款（支持全额 / 部分分笔 / 按品分账） */
+export async function payCustomMethod(pm: Api.PayMethodItem, amountYuan: number, maxDue: number) {
+  if (!pm || !pm.id) return
+  if (maxDue <= 0) return payNormal(pm.name, 'custom', 0, pm.id)
+  if (state.checkout.splitMode) {
+    return paySplit(pm.name, 'custom', pm.id)
+  }
+  const v = Math.min(maxDue, Math.max(0, Number(amountYuan) || 0))
+  if (v <= 0) return showToast('请填写大于 0 的收款金额', true)
+  if (v >= maxDue - 0.001) {
+    return payNormal(pm.name, 'custom', maxDue, pm.id)
+  }
+  ;(tmp as any).splitTenderVal = v
+  return recordPartialTender(pm.name, 'custom', maxDue, pm.id)
 }
 
 // 0.8.0 #14 店主切换「付款后自动清台」开关
@@ -726,14 +745,14 @@ export async function saveUnpaidCancelMinutesNow(minutes: number) {
   } finally { live.busy = false }
 }
 // 分开收：先收一部分，落在后端这张单上（非现金改为弹出白底收款码，绝不绕过通道直调 fakeConfirm）
-export async function recordPartialTender(label: string, ch: string, maxDue: number) {
+export async function recordPartialTender(label: string, ch: string, maxDue: number, payMethodId?: number) {
   if (live.busy) return
   const v = Math.min(maxDue, Math.max(0, Number((tmp as any).splitTenderVal) || 0))
   if (v <= 0) return showToast('请输入大于 0 的收款金额', true)
   if (state.checkout.splitMode) return showToast('按品分账模式下请先退出分账或直接按品组合收款', true)
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
-  if (ch !== 'cash') {
+  if (ch !== 'cash' && ch !== 'custom') {
     const beforePaidFen = P.info ? Number(P.info.paid || 0) : 0
     ;(tmp as any).pendingMixedScan = null
     ;(tmp as any).pendingCashCall = null
@@ -765,7 +784,7 @@ export async function recordPartialTender(label: string, ch: string, maxDue: num
   }
   live.busy = true
   try {
-    await collect('cash', v)
+    await collect(ch === 'custom' ? 'custom' : 'cash', v, payMethodId)
     await afterMoney(tid, label, v)
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) payRid.done()

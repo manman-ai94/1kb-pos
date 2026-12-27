@@ -364,6 +364,7 @@ function itemPaidBadge(it: any): string {
   if (raw === 'cash+ali') return '现+支已付'
   if (raw === 'mix') return '组合已付'
   if (raw === 'credit' || raw === '签单') return '签单'
+  if (raw) return raw.endsWith('已付') ? raw : `${raw}已付`
   return '已付'
 }
 
@@ -432,6 +433,7 @@ function resolvePaidLabel(items: any[]): { label: string; cls: string; couponCod
     (m === 'card' || m === 'member' || m === '会员卡') ? { label: '会员卡已付', cls: 'k63-td-ch-card' } :
     (m === 'credit' || m === '签单') ? { label: '签单挂账', cls: 'k63-td-ch-cash' } :
     (m === 'wx' || m === '微信') ? { label: '微信已付', cls: 'k63-td-ch-wx' } :
+    m ? { label: m.endsWith('已付') ? m : `${m}已付`, cls: 'k63-td-ch-cash' } :
     { label: '已结清', cls: 'k63-td-ch-wx' }
   if (hasGroup) {
     return { label: '团购+' + base.label, cls: 'k63-td-ch-grp', couponCodes: codes }

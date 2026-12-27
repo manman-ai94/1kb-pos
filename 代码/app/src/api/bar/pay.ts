@@ -1,6 +1,54 @@
 // 【接口 · 收钱】团购项目、收款信息（PayInfo）、打折抹零、收款、团购券、结清、退单赠送退款、呼吧台收现金。
 import { request } from '@/utils/request'
 
+// ---------- 1.3.0 Slice 3：门店独立支付方式（#2、#3 a~e） ----------
+export interface PayMethodItem {
+  id: number
+  code: string
+  name: string
+  builtin: boolean
+  /** 1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 自定义线下 */
+  legacyMethod: number
+  /** 团购细分平台：1 美团 2 抖音 */
+  grouponPlatform?: number | null
+  /** 业绩占比 0~100 整数 % */
+  perfRatio: number
+  /** 仅会员卡：赠金业绩占比 0~100 整数 % */
+  memberGiftPerfRatio: number
+  allowRefund: boolean
+  countInRev: boolean
+  posOrderOn: boolean
+  posTopupOn: boolean
+  scanOrderOn: boolean
+  scanTopupOn: boolean
+  enabled: boolean
+  sort: number
+}
+export interface PayMethodSaveBody {
+  id?: number
+  name?: string
+  perfRatio?: number
+  memberGiftPerfRatio?: number
+  allowRefund?: boolean
+  countInRev?: boolean
+  posOrderOn?: boolean
+  posTopupOn?: boolean
+  scanOrderOn?: boolean
+  scanTopupOn?: boolean
+  enabled?: boolean
+  sort?: number
+}
+export const getPayMethods = (scene?: 'pos_order' | 'pos_topup' | 'scan_order' | 'scan_topup') =>
+  request<PayMethodItem[]>('GET', '/bar/pay-method/list', scene ? { scene } : {})
+export const createPayMethod = (body: PayMethodSaveBody) =>
+  request<number>('POST', '/bar/pay-method/create', body)
+export const updatePayMethod = (body: PayMethodSaveBody & { id: number }) =>
+  request<PayMethodItem>('POST', '/bar/pay-method/update', body)
+export const togglePayMethod = (id: number, enabled: boolean) =>
+  request<boolean>('POST', '/bar/pay-method/toggle', { id, enabled })
+export const deletePayMethod = (id: number) =>
+  request<boolean>('POST', '/bar/pay-method/delete', { id })
+
 // ---------- 团购项目（整改 C，免费核心） ----------
 /**
  * 团购套餐里的一组：几杯、哪几款酒。productIds 只有一款就是固定的；几款就是任选（点的时候店员挑够 qty 杯，可以重复挑同一款）
@@ -53,8 +101,12 @@ export const getGroupons = () => request<Groupon[]>('GET', '/bar/groupon/list')
  */
 export interface Payment {
   id: number
-  /** 1 微信 2 支付宝 3 现金 4 团购券 */
+  /** 1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 自定义线下 */
   method: number
+  payMethodId?: number | null
+  payMethodName?: string | null
+  countInRev?: boolean | null
+  perfRatio?: number | null
   amount: number
   /** 这一笔已经退回去多少 */
   refundedAmount: number
@@ -306,6 +358,10 @@ export interface Refund {
   id: number
   paymentId: number
   method: number
+  payMethodId?: number | null
+  payMethodName?: string | null
+  countInRev?: boolean | null
+  perfRatio?: number | null
   amount: number
   reason: string
   /** 结清之后才退的 */
@@ -432,8 +488,9 @@ export interface RefundLog {
   id: number
   orderId: number
   tableNo: string
-  /** 1 微信 2 支付宝 3 现金 4 团购券 */
+  /** 1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 自定义 */
   method: number
+  payMethodName?: string | null
   amount: number
   reason: string
   /** 结清后退的；不是就是结清前 */
@@ -483,8 +540,8 @@ export const setWipeAmount = (orderId: number, amount: number) => request<boolea
  * 团购券不走这里（传 4 会被拦，要从结账页的"团购券"面板记），走 payGroupon。
  * clearTable：这一笔正好收齐时顺手清台（结清并清台）。扫码的记在这一笔上，到账、正好收齐时才清
  */
-export const pay = (orderId: number, method: number, amount: number, clearTable?: boolean, requestId?: string, payFull?: boolean) =>
-  request<number>('POST', '/bar/pay/pay', { orderId, method, amount, clearTable: clearTable || undefined, requestId: requestId || undefined, payFull: payFull || undefined })
+export const pay = (orderId: number, method: number, amount: number, clearTable?: boolean, requestId?: string, payFull?: boolean, payMethodId?: number) =>
+  request<number>('POST', '/bar/pay/pay', { orderId, method, payMethodId: payMethodId || undefined, amount, clearTable: clearTable || undefined, requestId: requestId || undefined, payFull: payFull || undefined })
 /** 记团购券（结账页的"团购券"面板；系统只记下这张券，不去美团、抖音核销）要的东西。金额单位：分 */
 export interface PayGrouponBody {
   orderId: number

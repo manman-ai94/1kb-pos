@@ -85,7 +85,8 @@ public class BarPayChannelService implements BarPayChannelHook {
             ORDER_NOT_OPEN.getCode(),
             ORDER_NOT_EXISTS.getCode(),
             PAY_NOTHING_TO_PAY.getCode(),
-            PAY_AMOUNT_TOO_MUCH.getCode()
+            PAY_AMOUNT_TOO_MUCH.getCode(),
+            PAY_METHOD_DISABLED.getCode()
     );
 
     @Value("${BARPOS_PAY_CHANNEL:mock}")
@@ -962,6 +963,8 @@ public class BarPayChannelService implements BarPayChannelHook {
         Long operatorId = meta.has("operatorId") && !meta.get("operatorId").isNull() ? meta.get("operatorId").asLong() : staffId;
         String tableNo = textOf(meta, "tableNo");
         Long presetId = meta.has("presetId") && !meta.get("presetId").isNull() ? meta.get("presetId").asLong() : null;
+        Long payMethodId = meta.has("payMethodId") && !meta.get("payMethodId").isNull() ? meta.get("payMethodId").asLong() : null;
+        String payMethodName = textOf(meta, "payMethodName");
         Runnable work = () -> cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
             txTemplate.executeWithoutResult(tx -> {
                 BarPayChannelTxnDO cur = txnMapper.selectById(txnId);
@@ -984,7 +987,8 @@ public class BarPayChannelService implements BarPayChannelHook {
                         throw new IllegalStateException("会员扫码储值流水 " + txnId + " 状态变化");
                     }
                 };
-                memberService.confirmChannelTopup(phone, name, principal, gift, payMethod, staffId, operatorId, tableNo, cur.getTxnNo(), markPaid, presetId);
+                memberService.confirmChannelTopup(phone, name, principal, gift, payMethod, payMethodId, payMethodName,
+                        staffId, operatorId, tableNo, cur.getTxnNo(), markPaid, presetId);
             });
             return null;
         });
@@ -1067,7 +1071,8 @@ public class BarPayChannelService implements BarPayChannelHook {
                         .set(BarOrderItemDO::getOrderedBy, fromStaffId)
                         .set(BarOrderItemDO::getCrossFrom, fromLabel)
                         .set(BarOrderItemDO::getCrossNote, note));
-                Long payId = payService.payItems(row.getOrderId(), finalMethod, List.of(row.getId()), batchRid);
+                // 1.3.0 Slice 3 (Carbon P0-2)：真通道已扣款回调履约赠酒，严禁因事后关停开关拒收导致回调死循环
+                Long payId = payService.payItemsAfterChannelPaid(row.getOrderId(), finalMethod, List.of(row.getId()), batchRid);
                 BarPaymentDO payRow = paymentMapper.selectById(payId);
                 if (payRow == null || payRow.getAmount() == null || !payRow.getAmount().equals(txn.getAmount())) {
                     throw exception(PAY_CHANNEL_AMOUNT_MISMATCH);

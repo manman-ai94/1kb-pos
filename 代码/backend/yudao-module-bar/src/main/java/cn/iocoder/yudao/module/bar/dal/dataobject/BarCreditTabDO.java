@@ -38,6 +38,9 @@ public class BarCreditTabDO extends BaseDO {
     private LocalDate bizDate;
     private Long repaidPaymentId;
     private Integer repaidMethod;
+    /** 1.3.0 Slice 3：签单回款支付方式 ID 与名称 */
+    private Long repaidPayMethodId;
+    private String repaidPayMethodName;
     private Long repaidBy;
     private LocalDateTime repaidAt;
     private String requestId;

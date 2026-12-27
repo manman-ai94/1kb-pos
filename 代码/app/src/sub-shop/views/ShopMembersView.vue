@@ -44,7 +44,38 @@ const createDiscount = ref<string>('100')
 const activeCard = ref<any>(null)
 const topupPrincipal = ref<string>('')
 const topupGift = ref<string>('')
-const topupMethod = ref<number>(3) // 默认 3 现金；1 微信；2 支付宝
+const topupMethod = ref<number>(3) // 默认 3 现金；1 微信；2 支付宝；90 自定义
+const topupPayMethodId = ref<number | undefined>(undefined)
+const topupMethods = ref<{ key: string; id?: number; legacyMethod: number; label: string }[]>([
+  { key: 'cash', legacyMethod: 3, label: '现金' },
+  { key: 'wx', legacyMethod: 1, label: '微信' },
+  { key: 'ali', legacyMethod: 2, label: '支付宝' },
+])
+function pickTopupMethod(m: { key: string; id?: number; legacyMethod: number; label: string }) {
+  topupMethod.value = m.legacyMethod
+  topupPayMethodId.value = m.id
+}
+async function loadTopupPayMethods() {
+  if (!live.on) return
+  try {
+    const pms = await Api.getPayMethods('pos_topup')
+    if (Array.isArray(pms)) {
+      topupMethods.value = pms.map((pm) => ({
+        key: pm.builtin ? pm.code : ('pm_' + pm.id),
+        id: pm.id,
+        legacyMethod: pm.legacyMethod,
+        label: pm.name,
+      }))
+      if (topupMethods.value.length) {
+        const cur = topupMethods.value.find((x) => (topupPayMethodId.value ? x.id === topupPayMethodId.value : x.legacyMethod === topupMethod.value)) || topupMethods.value[0]
+        pickTopupMethod(cur)
+      } else {
+        topupPayMethodId.value = undefined
+        topupMethod.value = 0
+      }
+    }
+  } catch (_) {}
+}
 const consumeAmount = ref<string>('')
 const consumeReason = ref<string>('')
 const consumeAsk = ref(false)
@@ -147,6 +178,8 @@ function openCardEdit(c: any) {
   topupPrincipal.value = ''
   topupGift.value = ''
   topupMethod.value = 3
+  topupPayMethodId.value = undefined
+  loadTopupPayMethods()
   consumeAmount.value = ''
   consumeReason.value = ''
   consumeAsk.value = false
@@ -301,6 +334,7 @@ async function commitPoints(sign: number) {
 
 async function commitTopup() {
   if (!activeCard.value || live.busy) return
+  if (live.on && !topupMethods.value.length) return showToast('当前未开启任何会员充值收款方式，请先在支付方式中开启', true)
   if (activeCard.value.status === 1) return showToast('该会员卡已停用，请先恢复启用', true)
   const cardId = activeCard.value.id
   const p = Number(topupPrincipal.value)
@@ -308,7 +342,7 @@ async function commitTopup() {
   if (!Number.isFinite(p) || p < 1) return showToast('充值本金至少 1 元', true)
   if (!Number.isFinite(g) || g < 0) return showToast('赠送金额不能为负数', true)
   const ok = await shopTopupMemberCard(
-    { cardId, principalYuan: p, giftYuan: g, payMethod: topupMethod.value },
+    { cardId, principalYuan: p, giftYuan: g, payMethod: topupMethod.value, payMethodId: topupPayMethodId.value },
     searchQ.value.trim(),
   )
   if (ok) {
@@ -576,10 +610,17 @@ function upgradeModeText(m: number) {
                 <text class="text-[11px] font-medium text-[#E5E8F0]">会员充值</text>
                 <text class="text-[10px] text-[#8E95A8]">选择收款方式后充值</text>
               </view>
-              <view class="grid grid-cols-3 gap-2" data-qa="member-topup-methods">
-                <view class="as-btn py-2 rounded-xl text-xs text-center font-semibold" :class="topupMethod === 3 ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" data-qa="member-topup-m-cash" @click="topupMethod = 3">现金</view>
-                <view class="as-btn py-2 rounded-xl text-xs text-center font-semibold" :class="topupMethod === 1 ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" data-qa="member-topup-m-wx" @click="topupMethod = 1">微信</view>
-                <view class="as-btn py-2 rounded-xl text-xs text-center font-semibold" :class="topupMethod === 2 ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" data-qa="member-topup-m-ali" @click="topupMethod = 2">支付宝</view>
+              <view v-if="!topupMethods.length" class="text-[11px] text-[#E06478] py-1">当前未开启收银端会员充值收款方式</view>
+              <view v-else class="flex flex-wrap gap-2" data-qa="member-topup-methods">
+                <view
+                  v-for="tm in topupMethods"
+                  :key="tm.key"
+                  class="as-btn px-3 py-2 rounded-xl text-xs text-center font-semibold"
+                  style="min-width:74px;flex:1 0 28%;"
+                  :class="(topupPayMethodId ? topupPayMethodId === tm.id : topupMethod === tm.legacyMethod) ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'"
+                  :data-qa="'member-topup-m-' + tm.key"
+                  @click="pickTopupMethod(tm)"
+                >{{ tm.label }}</view>
               </view>
               <view class="flex items-center gap-1.5">
                 <input type="digit" :value="topupPrincipal" placeholder="本金(元)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-principal-inp" @input="topupPrincipal = val($event)" />

@@ -8,48 +8,111 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.*;
 
 /**
- * 0.9.3 有效业绩引擎（交接单 0.9.3 第 ④ 节第 1 条，#12）：商品 + 支付方式双维度计提。只有算式，不查数据库，算多少次结果都一样。
- * 摊到每一行、每个人还是在 BarShareService（它调这里），工作台、提成表、销售业绩排行都从 BarShareService 拿，所以三处还是同一个数。
+ * 0.9.3 → 1.3.0 Slice 3 泛化有效业绩引擎（K1 / Helium P0-2）：商品 + 支付方式占比（0–100%）双维度计提。
+ * 只有纯算式，不查数据库，算多少次结果都一样。
  *
- * 一张已结清的单（签单没回款的不算，回款那天另记的那一条才算），应收 T（分）拆两种看法：
- *   - 按商品：P计 = "是否计提"开着的商品分到的钱，P不 = 关着的（每行分到多少照旧是 BarShareService 的最大余数法，所以 P计 + P不 = T）；
- *   - 按支付方式：M不 = 被门店设成"不计提"的支付方式收的钱（结清那一刻算好、冻结在结清记录上），M计 = T − M不。
- *   扣减业绩 = max(0, M不 − P不)（等价于 max(0, P计 − M计)），有效业绩 = P计 − 扣减 = min(P计, M计)。
- *   交接单第 ④ 节的五种情况都是这一个式子：全商品不计提 → 0；全方式不计提 → 0；全商品计提 → M计；全方式计提 → P计；混合时取小的那个。
- *
- * 每一行怎么落（BarShareService.split 调 {@link #perfShares}）：
- *   - 不计提商品那几行：有效业绩 0；
- *   - 计提商品那几行：先等于它分到的，再把扣减 D 按"分到的"比例从这几行上剔掉（最大余数法，分毫不差）：
- *     先只从单点那几行剔，单点不够剔（照理不会有）再连套餐那一行一起剔。
- *   默认开关（会员本金、会员赠送不计提，别的计提）+ 全部商品计提时：P不 = 0，D = 会员卡扣的钱，剔法跟 0.6.4 原来的一模一样，
- *   所以每单、每人的业绩和提成跟 0.6.4 一分不差（老板 2026-12-16 拍板：充卡时已经算过充值业绩，扣卡消费默认不再算，免得算两遍；
- *   店主自己把"会员本金"打开，就是两头都算）。
- *
- * 多个员工（转单、拼台、几个人各点各的）之间怎么分：不另起规则。每一行先按 BarShareService 原来的归属（点单人）分到钱，
- * 有效业绩就是这几行的有效业绩加起来，所以扣减按各人计提商品分到的钱的比例摊开；不计提的商品记在谁名下，谁的那几行就是 0。
- *
- * 结清后的退款（BarShareService.replay 调 {@link Ledger}）：每退一笔，按退款之后还剩的 P计、P不、M不 重算有效业绩，
- * 少了多少（Δ）就从业绩账上扣多少：按杯退的先扣勾的那几行，扣不下的、按比例退的，按各行剩的业绩摊开（跟 0.6.4 的业绩账一个摊法）。
- *   - 退回会员卡的：先退赠送再退本金（跟 BarMemberService.giveBack 一样），各按冻结的开关算是计提还是不计提的钱；
- *   - 别的方式：按冻结的开关看这一路计不计提。
- *   默认开关下：退回卡里的 Δ = 0（不动业绩），退别的方式 X 元 Δ = X，跟 0.6.4 一样；全退完时有效业绩正好归 0。
- *   单上既没有不计提的商品、也没有不计提的方式收的钱（"普通单"），业绩账就是真金白银那本账，跟原来一样。
- *
- * 老记录（结清记录上没有冻结的开关，0.9.3 之前结的）：开关当默认（等于 0.6.4 口径），M不 当会员卡扣的钱，
- * 本金、赠送对不上时当全是本金（默认开关下两个都不计提，分不分都一样），一分不漂。
+ * 1.3.0 Slice 3 泛化规则：
+ * - 每笔收款在结清时按 PaymentSnap 逐笔冻结：netAmt、perfRatio（0~100）、memberGiftPerfRatio（仅会员卡）、countInRev、name。
+ * - 单笔计提部分：commPart = round(amt * ratio / 100) = (amt * ratio + 50) / 100；
+ * - 单笔不计提部分：nocommPart = amt - commPart；
+ * - 整单 M不 = clamp(0, pay, Σ nocommPart)；沿用 deduct = max(0, M不 − P不)，effective = P计 − deduct = min(P计, M计)；
+ * - 退款冲回（Ledger.delta）：有逐笔快照时按 paymentId 定位对应冻结笔，扣减该笔剩余金额并重算所有笔的累计 nocommLeft，
+ *   彻底消除非 0/100% 比例多次部分退款时的 ±1 分舍入尾差，全退归 0 分尾差；
+ * - 老记录（payMethodSnapshotJson 为空）原样回退旧 Rules + Frozen.of() 逻辑，历史账 0 分漂移。
  */
 public final class BarEffectivePerf {
 
     private BarEffectivePerf() {
     }
 
-    /** 门店"支付方式计提"六个开关。true 是计提 */
+    /** 1.3.0 K1 四舍五入计提部分：round(amt * ratio / 100)，ratio ∈ [0, 100] */
+    public static int commPart(int amount, int ratio) {
+        int a = Math.max(0, amount);
+        int r = Math.max(0, Math.min(100, ratio));
+        if (a == 0 || r == 0) {
+            return 0;
+        }
+        if (r == 100) {
+            return a;
+        }
+        return (int) (((long) a * r + 50L) / 100L);
+    }
+
+    /** 1.3.0 K1 单笔不计提部分 = amt - commPart(amt, ratio) */
+    public static int nocommPart(int amount, int ratio) {
+        int a = Math.max(0, amount);
+        return a - commPart(a, ratio);
+    }
+
+    /**
+     * 1.3.0 Slice 3（Helium P0-2）：结清那一刻逐笔冻结的收款快照。
+     * 严禁按 legacyMethod 合并压缩，保证同 legacyMethod=90 的多笔自定义方式与不同占比独立冻结、精准冲回。
+     */
+    public record PaymentSnap(
+            Long paymentId,
+            int legacyMethod,
+            Integer grouponPlatform,
+            Long payMethodId,
+            String name,
+            int netAmt,
+            boolean countInRev,
+            int perfRatio,
+            int memberGiftPerfRatio,
+            int memberPrincipal,
+            int memberGift
+    ) {
+        public int nocomm() {
+            if (legacyMethod == BarPaymentDO.METHOD_MEMBER) {
+                int p = Math.max(0, memberPrincipal);
+                int g = Math.max(0, memberGift);
+                if (p + g != Math.max(0, netAmt)) {
+                    p = Math.max(0, netAmt);
+                    g = 0;
+                }
+                return nocommPart(p, perfRatio) + nocommPart(g, memberGiftPerfRatio);
+            }
+            return nocommPart(netAmt, perfRatio);
+        }
+
+        public static List<PaymentSnap> parseList(String json) {
+            if (json == null || json.isBlank()) {
+                return List.of();
+            }
+            try {
+                List<PaymentSnap> list = JsonUtils.parseObject(json, new TypeReference<List<PaymentSnap>>() {
+                }.getType());
+                return list == null ? List.of() : list;
+            } catch (RuntimeException e) {
+                return List.of();
+            }
+        }
+
+        public static String toJson(List<PaymentSnap> snaps) {
+            return JsonUtils.toJsonString(snaps == null ? List.of() : snaps);
+        }
+    }
+
+    /** 按逐笔快照计算结清时的 M不（夹在 0 和应收之间） */
+    public static int nocommOfSnaps(List<PaymentSnap> snaps, int pay) {
+        if (snaps == null || snaps.isEmpty()) {
+            return 0;
+        }
+        long sum = 0;
+        for (PaymentSnap sn : snaps) {
+            if (sn != null && sn.netAmt() > 0) {
+                sum += sn.nocomm();
+            }
+        }
+        return (int) Math.max(0, Math.min(sum, Math.max(pay, 0)));
+    }
+
+    /** 门店"支付方式计提"六个开关（向下兼容 0.9.3 老记录与旧接口）。true 是计提 */
     public record Rules(boolean wx, boolean ali, boolean cash, boolean groupon, boolean memberPrincipal, boolean memberGift) {
 
-        /** 默认：微信、支付宝、现金、团购计提；会员本金、会员赠送不计提（老板 2026-12-16 拍板，覆盖交接单里"会员本金默认开"） */
+        /** 默认：微信、支付宝、现金、团购计提；会员本金、会员赠送不计提 */
         public static final Rules DEFAULT = new Rules(true, true, true, true, false, false);
 
-        /** 这一种收款方式（会员卡另算本金、赠送）计不计提。不认识的方式当计提（0.6.4 时也都算业绩） */
+        /** 这一种收款方式（会员卡另算本金、赠送）计不计提。不认识的方式当计提 */
         public boolean comm(Integer method) {
             if (method == null) {
                 return true;
@@ -59,7 +122,6 @@ public final class BarEffectivePerf {
                 case BarPaymentDO.METHOD_ALIPAY -> ali;
                 case BarPaymentDO.METHOD_CASH -> cash;
                 case BarPaymentDO.METHOD_GROUPON -> groupon;
-                // 会员卡整笔不分本金赠送时（照理不会走到这里）按本金的开关
                 case BarPaymentDO.METHOD_MEMBER -> memberPrincipal;
                 default -> true;
             };
@@ -106,8 +168,7 @@ public final class BarEffectivePerf {
     }
 
     /**
-     * 结清那一刻不计提的支付方式一共收了多少（M不）：netByMethod 是这张单每种方式到账的净额（收到的 − 结清前退掉的），
-     * 会员卡那一路另给本金、赠送。夹在 0 和应收之间
+     * 结清那一刻不计提的支付方式一共收了多少（M不，旧口径）
      */
     public static int nocommOf(Rules rules, Map<Integer, Integer> netByMethod, int principal, int gift, int pay) {
         long sum = 0;
@@ -129,34 +190,49 @@ public final class BarEffectivePerf {
     }
 
     /**
-     * 一条结清记录上冻结的东西：开关、是不是老记录、会员卡扣的（总、本金、赠送）、不计提方式收的钱 M不。
-     * 老记录（payCommissionJson 是空）按 0.6.4 口径：默认开关、M不 = 会员卡扣的
+     * 一条结清记录上冻结的东西：开关、是不是老记录、会员卡扣的（总、本金、赠送）、不计提方式收的钱 M不、逐笔快照（1.3.0+）。
+     * 老记录（payMethodSnapshotJson 和 payCommissionJson 均空）按 0.6.4 口径：默认开关、M不 = 会员卡扣的，一分不漂。
      */
-    public record Frozen(Rules rules, boolean legacy, int memberPaid, int principal, int gift, int nocomm) {
+    public record Frozen(Rules rules, boolean legacy, int memberPaid, int principal, int gift, int nocomm, List<PaymentSnap> snaps) {
+
+        public Frozen(Rules rules, boolean legacy, int memberPaid, int principal, int gift, int nocomm) {
+            this(rules, legacy, memberPaid, principal, gift, nocomm, List.of());
+        }
+
+        public boolean hasSnaps() {
+            return snaps != null && !snaps.isEmpty();
+        }
 
         public static Frozen of(BarOrderSettleDO s, int pay) {
             int cap = Math.max(pay, 0);
             int member = Math.max(0, Math.min(nz(s.getMemberPaid()), cap));
-            boolean legacy = s.getPayCommissionJson() == null || s.getPayCommissionJson().isBlank();
-            Rules rules = legacy ? Rules.DEFAULT : Rules.parse(s.getPayCommissionJson());
+            List<PaymentSnap> snaps = PaymentSnap.parseList(s.getPayMethodSnapshotJson());
+            boolean legacy = snaps.isEmpty() && (s.getPayCommissionJson() == null || s.getPayCommissionJson().isBlank());
+            Rules rules = (s.getPayCommissionJson() == null || s.getPayCommissionJson().isBlank())
+                    ? Rules.DEFAULT : Rules.parse(s.getPayCommissionJson());
             int p = nz(s.getMemberPrincipalPaid());
             int g = nz(s.getMemberGiftPaid());
             if (p < 0 || g < 0 || p + g != nz(s.getMemberPaid())) {
-                // 老记录（没拆过本金赠送）：当全是本金
                 p = member;
                 g = 0;
             } else {
                 g = Math.min(g, member);
                 p = member - g;
             }
-            int nocomm = legacy || s.getPayNocommAmount() == null ? member : Math.max(0, Math.min(s.getPayNocommAmount(), cap));
-            return new Frozen(rules, legacy, member, p, g, nocomm);
+            int nocomm;
+            if (!snaps.isEmpty()) {
+                nocomm = s.getPayNocommAmount() != null
+                        ? Math.max(0, Math.min(s.getPayNocommAmount(), cap))
+                        : nocommOfSnaps(snaps, cap);
+            } else {
+                nocomm = legacy || s.getPayNocommAmount() == null ? member : Math.max(0, Math.min(s.getPayNocommAmount(), cap));
+            }
+            return new Frozen(rules, legacy, member, p, g, nocomm, snaps);
         }
     }
 
     /**
-     * 每一行的有效业绩（见类开头"每一行怎么落"）。键是行。shares 是这条结清记录摊好的每一行；
-     * 回 {perf, D}：perf 是每一行算数的那一份，D 是按式子算出的扣减（max(0, M不 − P不)）
+     * 每一行的有效业绩：不计提商品那几行为 0；扣减 D = max(0, M不 − P不) 从计提商品按比例剔除。
      */
     static Result perfShares(List<BarShareService.ItemShare> shares, Frozen f) {
         Map<Long, Integer> perf = new HashMap<>();
@@ -194,11 +270,15 @@ public final class BarEffectivePerf {
     }
 
     /**
-     * 结清后的退款一笔一笔重算有效业绩（见类开头"结清后的退款"）。一条结清记录一个账本，按退款先后调 {@link #delta}
+     * 结清后的退款一笔一笔重算有效业绩。
+     * 1.3.0 Slice 3：有逐笔快照时按 paymentId 精准更新该笔剩余金额并重算累计 nocommLeft，消除非 0/100% 多次部分退款 1 分舍入尾差，全退归 0 分。
      */
     static final class Ledger {
         private final BarShareService.Split split;
         private final Rules rules;
+        private final boolean useSnaps;
+        private final List<SnapState> snapStates;
+        private final Map<Long, SnapState> snapByPaymentId;
         private int nocommLeft;
         private int giftLeft;
         private int principalLeft;
@@ -210,43 +290,94 @@ public final class BarEffectivePerf {
             this.nocommLeft = f.nocomm();
             this.giftLeft = f.gift();
             this.principalLeft = f.principal();
+            this.useSnaps = f.hasSnaps();
+            if (this.useSnaps) {
+                this.snapStates = new ArrayList<>(f.snaps().size());
+                this.snapByPaymentId = new HashMap<>();
+                for (PaymentSnap sn : f.snaps()) {
+                    if (sn == null || sn.netAmt() <= 0) {
+                        continue;
+                    }
+                    SnapState st = new SnapState(sn);
+                    this.snapStates.add(st);
+                    if (sn.paymentId() != null) {
+                        this.snapByPaymentId.put(sn.paymentId(), st);
+                    }
+                }
+            } else {
+                this.snapStates = List.of();
+                this.snapByPaymentId = Map.of();
+            }
         }
 
-        /**
-         * 这一笔退款让有效业绩少了多少。deductedBefore、deductedAfter 是真金白银那本账上每一行在这一笔之前、之后累计被退掉的
-         * （BarShareService.replay 里的 deducted）；method、amount 是这一笔怎么退的、退了多少
-         */
         int delta(Map<Long, Integer> deductedBefore, Map<Long, Integer> deductedAfter, Integer method, int amount) {
-            return delta(deductedBefore, deductedAfter, method, amount, null);
+            return delta(deductedBefore, deductedAfter, null, method, amount, null, null);
+        }
+
+        int delta(Map<Long, Integer> deductedBefore, Map<Long, Integer> deductedAfter, Integer method, int amount, int[] actualMemberBack) {
+            return delta(deductedBefore, deductedAfter, null, method, amount, null, actualMemberBack);
         }
 
         /**
-         * Carbon P1-6：支持按该笔会员卡退款真实退回的 actualMemberBack = {toPrincipal, toGift} 扣减 nocommLeft，
-         * 解决“同一单多笔异构会员卡收款（B2纯赠+B1纯本）结清后退纯本金笔时与 giveBack 失步”问题；老数据无流水时回退先赠后本。
+         * 1.3.0 Slice 3 逐笔快照精准冲回 + 向下兼容老记录：
+         * - 有逐笔快照：按 paymentId 扣减对应快照余额后，直接重算全部快照剩余 nocomm 之和（钳制在剩余应收内）；
+         * - 老记录：沿用原有 Carbon P1-6 逻辑，历史账 0 分漂移。
          */
-        int delta(Map<Long, Integer> deductedBefore, Map<Long, Integer> deductedAfter, Integer method, int amount, int[] actualMemberBack) {
+        int delta(Map<Long, Integer> deductedBefore, Map<Long, Integer> deductedAfter, Long paymentId, Integer method,
+                  int amount, Integer refundPerfRatio, int[] actualMemberBack) {
             int before = effective(deductedBefore, nocommLeft);
             int x = Math.max(0, amount);
-            int nocommX;
-            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method)) {
-                int p, g;
-                if (actualMemberBack != null && actualMemberBack.length >= 2 && actualMemberBack[0] + actualMemberBack[1] == x) {
-                    p = actualMemberBack[0];
-                    g = actualMemberBack[1];
-                } else {
-                    // 回退：先退赠送，再退本金（跟 BarMemberService.giveBack 默认一致）
-                    g = Math.min(x, Math.max(0, giftLeft));
-                    p = x - g;
+            if (useSnaps) {
+                SnapState hit = paymentId != null ? snapByPaymentId.get(paymentId) : null;
+                if (hit == null && method != null) {
+                    for (SnapState st : snapStates) {
+                        if (st.snap.legacyMethod() == method && st.leftAmt > 0) {
+                            hit = st;
+                            break;
+                        }
+                    }
                 }
-                giftLeft = Math.max(0, giftLeft - g);
-                principalLeft = Math.max(0, principalLeft - p);
-                nocommX = (rules.memberGift() ? 0 : g) + (rules.memberPrincipal() ? 0 : p);
+                if (hit != null) {
+                    hit.deduct(x, actualMemberBack);
+                    long remNocomm = 0;
+                    for (SnapState st : snapStates) {
+                        remNocomm += st.nocommLeft();
+                    }
+                    long remPay = remainingTotal(deductedAfter);
+                    nocommLeft = (int) Math.max(0L, Math.min(remNocomm, remPay));
+                } else {
+                    int ratio = refundPerfRatio == null ? (rules.comm(method) ? 100 : 0) : refundPerfRatio;
+                    nocommLeft = Math.max(0, nocommLeft - nocommPart(x, ratio));
+                }
             } else {
-                nocommX = rules.comm(method) ? 0 : x;
+                int nocommX;
+                if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method)) {
+                    int p, g;
+                    if (actualMemberBack != null && actualMemberBack.length >= 2 && actualMemberBack[0] + actualMemberBack[1] == x) {
+                        p = actualMemberBack[0];
+                        g = actualMemberBack[1];
+                    } else {
+                        g = Math.min(x, Math.max(0, giftLeft));
+                        p = x - g;
+                    }
+                    giftLeft = Math.max(0, giftLeft - g);
+                    principalLeft = Math.max(0, principalLeft - p);
+                    nocommX = (rules.memberGift() ? 0 : g) + (rules.memberPrincipal() ? 0 : p);
+                } else {
+                    nocommX = rules.comm(method) ? 0 : x;
+                }
+                nocommLeft = Math.max(0, nocommLeft - nocommX);
             }
-            nocommLeft = Math.max(0, nocommLeft - nocommX);
             int after = effective(deductedAfter, nocommLeft);
             return Math.max(0, before - after);
+        }
+
+        private long remainingTotal(Map<Long, Integer> deducted) {
+            long sum = 0;
+            for (BarShareService.ItemShare x : split.items()) {
+                sum += Math.max(0, x.share() - deducted.getOrDefault(x.key(), 0));
+            }
+            return sum;
         }
 
         /** 按还剩的算有效业绩：max(0, P计剩 − max(0, M不剩 − P不剩)) */
@@ -262,6 +393,63 @@ public final class BarEffectivePerf {
             }
             long d = Math.max(0, nocomm - noncomm);
             return (int) Math.max(0, comm - d);
+        }
+
+        private static final class SnapState {
+            final PaymentSnap snap;
+            int leftAmt;
+            int leftP;
+            int leftG;
+
+            SnapState(PaymentSnap snap) {
+                this.snap = snap;
+                this.leftAmt = Math.max(0, snap.netAmt());
+                if (snap.legacyMethod() == BarPaymentDO.METHOD_MEMBER) {
+                    int p = Math.max(0, snap.memberPrincipal());
+                    int g = Math.max(0, snap.memberGift());
+                    if (p + g != this.leftAmt) {
+                        p = this.leftAmt;
+                        g = 0;
+                    }
+                    this.leftP = p;
+                    this.leftG = g;
+                }
+            }
+
+            void deduct(int x, int[] actualMemberBack) {
+                int cut = Math.min(Math.max(0, x), leftAmt);
+                if (snap.legacyMethod() == BarPaymentDO.METHOD_MEMBER) {
+                    int p, g;
+                    if (actualMemberBack != null && actualMemberBack.length >= 2 && actualMemberBack[0] + actualMemberBack[1] == x) {
+                        p = Math.min(Math.max(0, actualMemberBack[0]), leftP);
+                        g = Math.min(Math.max(0, actualMemberBack[1]), leftG);
+                        int rem = cut - p - g;
+                        if (rem > 0) {
+                            int extraG = Math.min(rem, leftG - g);
+                            g += extraG;
+                            p += Math.min(rem - extraG, leftP - p);
+                        }
+                    } else {
+                        g = Math.min(cut, Math.max(0, leftG));
+                        p = Math.min(cut - g, Math.max(0, leftP));
+                    }
+                    leftG = Math.max(0, leftG - g);
+                    leftP = Math.max(0, leftP - p);
+                    leftAmt = leftP + leftG;
+                } else {
+                    leftAmt = Math.max(0, leftAmt - cut);
+                }
+            }
+
+            int nocommLeft() {
+                if (leftAmt <= 0) {
+                    return 0;
+                }
+                if (snap.legacyMethod() == BarPaymentDO.METHOD_MEMBER) {
+                    return nocommPart(leftP, snap.perfRatio()) + nocommPart(leftG, snap.memberGiftPerfRatio());
+                }
+                return nocommPart(leftAmt, snap.perfRatio());
+            }
         }
     }
 

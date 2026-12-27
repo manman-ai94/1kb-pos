@@ -275,7 +275,19 @@ export function pulseOf(p: any) {
     team: p.staff ? p.staff.map((x: any) => ({ name: x.name, short: String(x.name || '').slice(-1), amt: yuan(x.amount), effAmt: optYuan(x.effectiveAmount), orders: x.orderCount || 0 })) : undefined,
     // 今晚这一段才有：这一班跨了几天没交、营业过几个晚上、今晚最晚一张单几点结的（打烊战报用）
     staleDays: p.staleDays || 0, nights: p.nights || 0, lastSettleAt: p.lastSettleAt ? hhmm(p.lastSettleAt) : '',
-    wxRev: yuan(ms['1']), aliRev: yuan(ms['2']), cashRev: yuan(ms['3']), groupRev: yuan(ms['4']), points,
+    wxRev: yuan(ms['1']), aliRev: yuan(ms['2']), cashRev: yuan(ms['3']), groupRev: yuan(ms['4']),
+    otherRev: yuan(p.otherRev || 0),
+    nonRevAmount: yuan(p.nonRevAmount || 0),
+    methodItems: Array.isArray(p.methodItems)
+      ? p.methodItems.map((it: any) => ({
+          payMethodId: it.payMethodId != null ? Number(it.payMethodId) : null,
+          legacyMethod: Number(it.legacyMethod || 0),
+          name: String(it.name || ''),
+          countInRev: it.countInRev !== false,
+          amount: yuan(it.amount || 0),
+        }))
+      : [],
+    points,
   }
 }
 // 风控日志的每一行：退单、赠送、退款（log），加上改收款方式、签单、预订取消、盲盘交班（audit）。tm 是怎么写时刻：
@@ -290,17 +302,17 @@ export function riskLogs(log: any, audit: any[], tm: (ms: number) => string) {
     }))
     ;(log.refunds || []).forEach((r: any) => logs.push({
       at: r.refundedAt, type: 'void',
-      title: `${r.tableNo} 退款 · ${LABEL[r.method] || ''} ${fmt(yuan(r.amount))}`,
+      title: `${r.tableNo} 退款 · ${r.payMethodName || LABEL[r.method] || ''} ${fmt(yuan(r.amount))}`,
       sub: `原因：${r.reason || '没写'} · ${r.refundedByName} · ${tm(r.refundedAt)}`,
     }))
   }
   ;(audit || []).forEach((a: any) => {
     const at = a.at || 0, t = at ? tm(at) : ''
-    if (a.kind === 'method') logs.push({ at, type: 'void', title: `改收款方式 · ${fmt(yuan(a.amount))}`, sub: `${LABEL[a.fromMethod] || ''} → ${LABEL[a.toMethod] || ''} · ${a.who || ''} · ${t}` })
+    if (a.kind === 'method') logs.push({ at, type: 'void', title: `改收款方式 · ${fmt(yuan(a.amount))}`, sub: `${a.fromPayMethodName || LABEL[a.fromMethod] || ''} → ${a.toPayMethodName || LABEL[a.toMethod] || ''} · ${a.who || ''} · ${t}` })
     else if (a.kind === 'credit') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 签单挂账 · ${a.signer} ${fmt(yuan(a.amount))}`, sub: `${a.status === 1 ? '已回款' : a.status === 2 ? '已作废' : '未回款'} · 经手 ${a.who || ''} · ${t}` })
     else if (a.kind === 'reserve') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 预订${a.status === 3 ? '爽约 · 没收定金' : '取消 · 退回定金'} ${fmt(yuan(a.amount))}`, sub: `${a.signer || ''} · ${a.who || ''} · ${t}` })
-    else if (a.kind === 'topupUndo') logs.push({ at, type: 'void', title: `撤回会员充值 · ${a.signer || ''} ${fmt(yuan(a.amount))}`, sub: `${LABEL[a.fromMethod] || ''} · ${a.who || ''} · ${t}` })
-    else if (a.kind === 'topupGift') logs.push({ at, type: 'gift', title: `${a.tableNo ? a.tableNo + ' ' : ''}会员充卡赠金 · 送 ${fmt(yuan(a.amount))}`, sub: `充 ${fmt(yuan(a.cashCounted))}（${LABEL[a.fromMethod] || ''}）· ${a.signer || ''} · ${a.who || ''} · ${t}` })
+    else if (a.kind === 'topupUndo') logs.push({ at, type: 'void', title: `撤回会员充值 · ${a.signer || ''} ${fmt(yuan(a.amount))}`, sub: `${a.fromPayMethodName || LABEL[a.fromMethod] || ''} · ${a.who || ''} · ${t}` })
+    else if (a.kind === 'topupGift') logs.push({ at, type: 'gift', title: `${a.tableNo ? a.tableNo + ' ' : ''}会员充卡赠金 · 送 ${fmt(yuan(a.amount))}`, sub: `充 ${fmt(yuan(a.cashCounted))}（${a.fromPayMethodName || LABEL[a.fromMethod] || ''}）· ${a.signer || ''} · ${a.who || ''} · ${t}` })
     else if (a.kind === 'manualGroupon') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 手填团购券 · ${fmt(yuan(a.amount))}`, sub: `${a.signer || '未填券码'} · 经手 ${a.who || ''} · ${t}` })
     else if (a.kind === 'floatChange') logs.push({ at, type: 'shift', title: `开班备用金异动 · ${fmt(yuan(a.cashCounted))} → ${fmt(yuan(a.amount))}`, sub: `开班人 ${a.who || ''} · ${t}` })
     else if (a.kind === 'shift') logs.push({ at, type: 'shift', title: `交班盲盘${a.pending ? '（待验收）' : ''} · 现金差额 ${fmt(yuan(a.amount))}`, sub: `实点 ${fmt(yuan(a.cashCounted))} · ${a.who || ''} · ${t}` })

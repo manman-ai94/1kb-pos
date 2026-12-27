@@ -539,6 +539,29 @@ public class BarTeamRankService {
     private static List<PayMethod> payMethodsOf(BarOrderSettleDO s, Orders orders, boolean cardOnly) {
         BarEffectivePerf.Frozen f = BarEffectivePerf.Frozen.of(s, nz(s.getPayAmount()));
         List<PayMethod> out = new ArrayList<>();
+        if (f.hasSnaps()) {
+            // 1.3.0 Slice 3：优先按逐笔冻结快照汇总展示真实支付方式名称、业绩占比与计提状态
+            Map<String, PayMethod> merged = new LinkedHashMap<>();
+            for (BarEffectivePerf.PaymentSnap sn : f.snaps()) {
+                if (sn == null || sn.netAmt() <= 0) {
+                    continue;
+                }
+                if (sn.legacyMethod() == BarPaymentDO.METHOD_MEMBER) {
+                    if (sn.memberPrincipal() > 0) {
+                        mergeSnapPay(merged, "mp:" + sn.perfRatio(), METHOD_MEMBER_PRINCIPAL, "会员本金", sn.memberPrincipal(), sn.perfRatio());
+                    }
+                    if (sn.memberGift() > 0) {
+                        mergeSnapPay(merged, "mg:" + sn.memberGiftPerfRatio(), METHOD_MEMBER_GIFT, "会员赠送", sn.memberGift(), sn.memberGiftPerfRatio());
+                    }
+                } else if (!cardOnly) {
+                    String lbl = BarPayMethodService.displayName(sn.name(), sn.legacyMethod(), sn.grouponPlatform());
+                    String key = (sn.payMethodId() != null ? "id:" + sn.payMethodId() : "m:" + sn.legacyMethod() + ":" + lbl) + ":" + sn.perfRatio();
+                    mergeSnapPay(merged, key, sn.legacyMethod(), lbl, sn.netAmt(), sn.perfRatio());
+                }
+            }
+            out.addAll(merged.values());
+            return out;
+        }
         if (!cardOnly) {
             orders.paid.getOrDefault(s.getOrderId(), Map.of()).forEach((method, amount) -> {
                 if (amount != 0) {
@@ -553,6 +576,15 @@ public class BarTeamRankService {
             out.add(payMethod(METHOD_MEMBER_GIFT, "会员赠送", f.gift(), f.rules().memberGift()));
         }
         return out;
+    }
+
+    private static void mergeSnapPay(Map<String, PayMethod> merged, String key, int method, String label, int amount, int perfRatio) {
+        PayMethod pm = merged.computeIfAbsent(key, k -> {
+            PayMethod x = payMethod(method, label, 0, perfRatio > 0);
+            x.setPerfRatio(perfRatio);
+            return x;
+        });
+        pm.setAmount(pm.getAmount() + amount);
     }
 
     /** 会员卡拆开后的两路的方式码（交接单 0.9.4 第 ⑥ 项：5 会员本金、6 会员赠送） */
@@ -746,13 +778,15 @@ public class BarTeamRankService {
         private Boolean commissionable;
     }
 
-    /** 0.9.4 单上的一路收款。method：1 微信 2 支付宝 3 现金 4 团购券 5 会员本金 6 会员赠送；金额单位分 */
+    /** 0.9.4 → 1.3.0 单上的一路收款。method：1 微信 2 支付宝 3 现金 4 团购券 5 会员本金 6 会员赠送 90 自定义；金额单位分 */
     @Data
     public static class PayMethod {
         private int method;
         private String label;
         private int amount;
         private boolean commissionable;
+        /** 1.3.0 Slice 3：冻结的业绩占比 0~100（老单为 null，前端按 commissionable 回退 100/0） */
+        private Integer perfRatio;
     }
 
 }

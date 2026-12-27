@@ -64,6 +64,8 @@ public class BarPayController {
     @Resource
     private BarPayService payService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarPayMethodService payMethodService;
+    @Resource
     private cn.iocoder.yudao.module.bar.service.BarMemberPricingService memberPricingService;
     @Resource
     private BarOrderService orderService;
@@ -327,17 +329,32 @@ public class BarPayController {
     }
 
     @PostMapping("/pay")
-    @Operation(summary = "收一笔钱")
+    @Operation(summary = "收一笔钱（1.3.0 支持传 payMethodId 指定自定义支付方式）")
     public CommonResult<Long> pay(@Valid @RequestBody PayReqVO reqVO) {
-        if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CASH).equals(reqVO.getMethod())) {
-            permService.requireCash("收现金");
+        if (needsCashPerm(reqVO.getMethod(), reqVO.getPayMethodId())) {
+            permService.requireCash("收现金或线下收款");
         }
         if (Boolean.TRUE.equals(reqVO.getPayFull())) {
             return success(payService.payFullOnline(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getRemark(),
                     Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
         }
-        return success(payService.pay(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getAmount(), reqVO.getRemark(),
+        return success(payService.pay(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getPayMethodId(), reqVO.getAmount(), reqVO.getRemark(),
                 Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    private boolean needsCashPerm(Integer method, Long payMethodId) {
+        if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CASH).equals(method)
+                || Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CUSTOM).equals(method)) {
+            return true;
+        }
+        if (payMethodId != null) {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO pm = payMethodService.get(payMethodId);
+            if (pm != null && (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CASH).equals(pm.getLegacyMethod())
+                    || Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CUSTOM).equals(pm.getLegacyMethod()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @PostMapping("/groupon")
@@ -439,12 +456,12 @@ public class BarPayController {
     }
 
     @PostMapping("/pay-items")
-    @Operation(summary = "6.2 按品分账：勾几样酒先付掉（method：1 微信 2 支付宝 3 现金），金额后端算。回这一笔收款的编号；扫码的是等待支付")
+    @Operation(summary = "6.2 → 1.3.0 按品分账：勾几样酒先付掉（支持 method 或 payMethodId），金额后端算")
     public CommonResult<Long> payItems(@Valid @RequestBody PayItemsReqVO reqVO) {
-        if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CASH).equals(reqVO.getMethod())) {
-            permService.requireCash("收现金");
+        if (needsCashPerm(reqVO.getMethod(), reqVO.getPayMethodId())) {
+            permService.requireCash("收现金或线下收款");
         }
-        return success(payService.payItems(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId())));
+        return success(payService.payItems(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getPayMethodId(), reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 
     @PostMapping("/pay-items-mixed")
@@ -484,8 +501,8 @@ public class BarPayController {
     public static class PayItemsReqVO {
         @NotNull(message = "请选哪张单")
         private Long orderId;
-        @NotNull(message = "请选收款方式")
         private Integer method;
+        private Long payMethodId;
         private List<Long> itemIds;
         private String requestId;
     }
@@ -537,11 +554,11 @@ public class BarPayController {
     }
 
     @PostMapping("/credit-repay")
-    @Operation(summary = "6.2 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）补一笔真的收款，并入今天的实收。要交班权限")
+    @Operation(summary = "6.2 → 1.3.0 签单回款：按回款的方式（支持内置或自定义 payMethodId）补一笔真的收款，并入今天的实收。要交班权限")
     public CommonResult<Boolean> creditRepay(@Valid @RequestBody CreditRepayReqVO reqVO) {
         permService.requireShift();
         permService.requireCash("签单回款");
-        payService.repayCredit(reqVO.getId(), reqVO.getMethod(), BarOrderController.requestId(reqVO.getRequestId()));
+        payService.repayCredit(reqVO.getId(), reqVO.getMethod(), reqVO.getPayMethodId(), BarOrderController.requestId(reqVO.getRequestId()));
         return success(true);
     }
 
@@ -562,6 +579,8 @@ public class BarPayController {
             vo.setSignedByName(names.computeIfAbsent(t.getSignedBy(), staffNameService::getNickname));
             vo.setSignedAt(t.getSignedAt());
             vo.setRepaidMethod(t.getRepaidMethod());
+            vo.setRepaidPayMethodId(t.getRepaidPayMethodId());
+            vo.setRepaidPayMethodName(t.getRepaidPayMethodName());
             vo.setRepaidAt(t.getRepaidAt());
             return vo;
         }).toList());
@@ -588,8 +607,8 @@ public class BarPayController {
     public static class CreditRepayReqVO {
         @NotNull(message = "请选哪一笔签单")
         private Long id;
-        @NotNull(message = "请选回款的方式")
         private Integer method;
+        private Long payMethodId;
         private String requestId;
     }
 
@@ -607,6 +626,8 @@ public class BarPayController {
         private String signedByName;
         private LocalDateTime signedAt;
         private Integer repaidMethod;
+        private Long repaidPayMethodId;
+        private String repaidPayMethodName;
         private LocalDateTime repaidAt;
     }
 
@@ -619,10 +640,10 @@ public class BarPayController {
     }
 
     @PostMapping("/change-method")
-    @Operation(summary = "6.2 订单里原位改收款方式：已结清的单某一笔在现金、微信、支付宝之间改。要岗位有退款的权限")
+    @Operation(summary = "6.2 → 1.3.0 订单里原位改收款方式：支持现金及自定义线下方式原位改渠道。要岗位有退款的权限")
     public CommonResult<Boolean> changeMethod(@Valid @RequestBody ChangeMethodReqVO reqVO) {
         permService.requireRefund();
-        payService.changeMethod(reqVO.getPaymentId(), reqVO.getMethod(), BarOrderController.requestId(reqVO.getRequestId()));
+        payService.changeMethod(reqVO.getPaymentId(), reqVO.getMethod(), reqVO.getPayMethodId(), BarOrderController.requestId(reqVO.getRequestId()));
         return success(true);
     }
 
@@ -638,8 +659,8 @@ public class BarPayController {
     public static class ChangeMethodReqVO {
         @NotNull(message = "请选改哪一笔")
         private Long paymentId;
-        @NotNull(message = "请选改成哪种方式")
         private Integer method;
+        private Long payMethodId;
         private String requestId;
     }
 
@@ -747,9 +768,10 @@ public class BarPayController {
     public static class PayReqVO {
         @NotNull(message = "请选订单")
         private Long orderId;
-        /** 收款方式：1 微信 2 支付宝 3 现金。团购券（4）走 /groupon */
-        @NotNull(message = "请选收款方式")
+        /** 收款方式：1 微信 2 支付宝 3 现金 90 自定义（或直接传 payMethodId）。团购券（4）走 /groupon */
         private Integer method;
+        /** 1.3.0 Slice 3：指定支付方式 ID（bar_pay_method.id） */
+        private Long payMethodId;
         /** 这一次收多少，单位：分 */
         @NotNull(message = "请填金额")
         private Integer amount;
@@ -1004,6 +1026,10 @@ public class BarPayController {
         private Long id;
         private Long paymentId;
         private Integer method;
+        private Long payMethodId;
+        private String payMethodName;
+        private Boolean countInRev;
+        private Integer perfRatio;
         private Integer amount;
         private String reason;
         /** 结清之后才退的 */
@@ -1017,8 +1043,12 @@ public class BarPayController {
     @Data
     public static class PaymentRespVO {
         private Long id;
-        /** 1 微信 2 支付宝 3 现金 4 团购券 */
+        /** 1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 自定义 */
         private Integer method;
+        private Long payMethodId;
+        private String payMethodName;
+        private Boolean countInRev;
+        private Integer perfRatio;
         /** 金额。团购券一笔就是一张：套餐是团购价、代金券是售价、手填是分到这一张的钱 */
         private Integer amount;
         /** 这一笔已经退回去多少 */

@@ -28,6 +28,8 @@ public class BarPaymentDO extends BaseDO {
     public static final int METHOD_GROUPON = 4;
     /** 会员卡（0.6.0）：从储值卡里扣的。只走 BarPayService.payMember，退款原路退回卡里 */
     public static final int METHOD_MEMBER = 5;
+    /** 1.3.0 Slice 3：门店自定义线下支付方式（如 POS 刷卡、公户转账、免单券等，具体归属见 payMethodId） */
+    public static final int METHOD_CUSTOM = 90;
 
     /** 等待支付：出了收款码，客人还没付 */
     public static final int STATUS_PENDING = 0;
@@ -97,5 +99,18 @@ public class BarPaymentDO extends BaseDO {
     private String requestId;
     /** 6.2 按品分账：这一笔付的是哪几行明细（编号，逗号隔开）。到账以后把这几行标成已付 */
     private String markItems;
+    /** 1.3.0 Slice 3：收款时冻结的支付方式 ID（历史老单为 null） */
+    private Long payMethodId;
+    /** 1.3.0 Slice 3：收款时冻结的支付方式名称（历史老单为 null） */
+    private String payMethodName;
+    /** 1.3.0 Slice 3：收款时冻结的是否计入营业实收（历史老单默认 true；会员卡固定走独立消费桶） */
+    private Boolean countInRev;
+    /** 1.3.0 Slice 3：收款时冻结的业绩占比 0~100（历史老单默认 100） */
+    private Integer perfRatio;
+
+    /** 是否计入落袋营业实收（排除会员卡与显式 countInRev=false 的非实收方式） */
+    public boolean countsInRevenue() {
+        return !Integer.valueOf(METHOD_MEMBER).equals(method) && !Boolean.FALSE.equals(countInRev);
+    }
 
 }

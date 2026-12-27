@@ -8,7 +8,7 @@ import { computed, ref, watch } from 'vue'
 import { me } from '@/utils/session'
 import { state as coreState, fmt, openOverlay, closeOverlay } from '../core'
 import { itemUnitQty } from '../fmt'
-import { live, loadOrderDetailExtra, reopenClosedOrderFromDetail } from '../live'
+import { live, fetchPayMethods, loadOrderDetailExtra, reopenClosedOrderFromDetail } from '../live'
 import { changeOrderChannel, reverseOrderInPlace } from '../logic/orders'
 
 const props = defineProps<{ oid: string; prevOverlay?: { name: string; props?: any } | null }>()
@@ -27,15 +27,31 @@ const o = computed<any>(() => (state.orders || []).find((x: any) => x.id === pro
 const canSwitchChannel = computed(() =>
   !!o.value && !o.value.reversed && !(o.value._refunded > 0)
   && o.value.tag !== '签单' && o.value.tag !== '签单已作废' && o.value.tag !== '没收定金'
-  // 1.0.4 #2 (1B)：严格禁止直接修改微信、支付宝、团购、会员卡与混合支付，仅保留纯现金单可原位修正
-  && o.value.channel === 'cash'
+  // 1.0.4 #2 (1B) + 1.3.0 Slice 3 (Helium P1-8 / Carbon P1-3)：允许纯现金单与自定义线下单原位修正，微信/支付宝/团购/会员卡/混合支付不可直接改
+  && (o.value.channel === 'cash' || o.value.channel === 'custom')
   && (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund)),
 )
 const canRefundAll = computed(() =>
   (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
   && (!live.on || totalRefundableYuan.value > 0 || hasCreditVoidLine.value),
 )
-const channels = [{ k: 'wx', l: '微信支付' }, { k: 'ali', l: '支付宝' }, { k: 'cash', l: '现金' }]
+const channels = ref<{ k: string; l: string; id?: number }[]>([
+  { k: 'wx', l: '微信支付' },
+  { k: 'ali', l: '支付宝' },
+  { k: 'cash', l: '现金' },
+])
+async function loadSwitchChannels() {
+  if (!live.on) return
+  const pms = await fetchPayMethods('pos_order')
+  if (Array.isArray(pms)) {
+    const avail = pms.filter((x) => x.legacyMethod !== 4 && x.legacyMethod !== 5)
+    channels.value = avail.map((pm) => ({
+      k: pm.legacyMethod === 1 ? 'wx' : pm.legacyMethod === 2 ? 'ali' : pm.legacyMethod === 3 ? 'cash' : 'custom',
+      l: pm.name,
+      id: pm.id,
+    }))
+  }
+}
 
 const tab = ref(0)
 const refundStep = ref<0 | 1 | 2>(0)
@@ -46,7 +62,10 @@ watch(() => props.oid, (v) => {
   tab.value = 0
   refundStep.value = 0
   reopenAsk.value = false
-  if (live.on && v) loadOrderDetailExtra(v)
+  if (live.on && v) {
+    loadOrderDetailExtra(v)
+    loadSwitchChannels()
+  }
 }, { immediate: true })
 
 const extra = computed<any>(() => {
@@ -315,9 +334,10 @@ async function confirmRefundAllFinal() {
             </view>
 
             <view v-if="canSwitchChannel" class="space-y-1.5">
-              <view class="text-[10px] text-[#8E93A4]">纯现金单原位修正（微信 / 支付宝 / 团购 / 会员卡不可直接修改，需走复台或全退）</view>
-              <view class="grid grid-cols-3 gap-2 text-xs">
-                <view v-for="ch in channels" :key="ch.k" class="as-btn py-2 rounded-full text-center" :class="o.channel === ch.k ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l)">{{ ch.l }}</view>
+              <view class="text-[10px] text-[#8E93A4]">纯现金 / 自定义线下单原位修正（微信 / 支付宝 / 团购 / 会员卡不可直接修改，需走复台或全退）</view>
+              <view v-if="!channels.length" class="text-[10.5px] text-[#6A6E80] py-1">暂无可用目标支付方式</view>
+              <view v-else class="flex flex-wrap gap-2 text-xs">
+                <view v-for="ch in channels" :key="(ch.id || ch.k) + '-' + ch.l" class="as-btn px-3.5 py-2 rounded-full text-center" style="min-width:74px;flex:1 0 28%;" :class="o.pay === ch.l ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l, ch.id)">{{ ch.l }}</view>
               </view>
             </view>
 

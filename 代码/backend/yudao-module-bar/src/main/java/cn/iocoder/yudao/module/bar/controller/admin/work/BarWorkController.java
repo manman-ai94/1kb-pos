@@ -240,6 +240,8 @@ public class BarWorkController {
             vo.setAmount(l.getAmount());
             vo.setFromMethod(l.getFromMethod());
             vo.setToMethod(l.getToMethod());
+            vo.setFromPayMethodName(l.getFromPayMethodName());
+            vo.setToPayMethodName(l.getToPayMethodName());
             vo.setWho(name.apply(l.getChangedBy()));
             out.add(vo);
         });
@@ -283,6 +285,8 @@ public class BarWorkController {
             vo.setAt(u.getOperatedAt());
             vo.setAmount(-u.getPrincipalDelta());
             vo.setFromMethod(u.getPayMethod());
+            vo.setFromPayMethodName(cn.iocoder.yudao.module.bar.service.BarPayMethodService.displayName(
+                    u.getPayMethodName(), u.getPayMethod(), null));
             vo.setSigner(card == null ? null : (card.getName() == null || card.getName().isBlank() ? "尾号 " + card.getPhoneTail() : card.getName()));
             vo.setWho(name.apply(u.getOperatorId()));
             out.add(vo);
@@ -296,6 +300,8 @@ public class BarWorkController {
             vo.setAmount(t.getGiftDelta());
             vo.setCashCounted(t.getPrincipalDelta());
             vo.setFromMethod(t.getPayMethod());
+            vo.setFromPayMethodName(cn.iocoder.yudao.module.bar.service.BarPayMethodService.displayName(
+                    t.getPayMethodName(), t.getPayMethod(), null));
             vo.setTableNo(t.getTableNo());
             vo.setSigner(card == null ? null : (card.getName() == null || card.getName().isBlank() ? "尾号 " + card.getPhoneTail() : card.getName()));
             vo.setWho(name.apply(t.getOperatorId()));
@@ -343,6 +349,8 @@ public class BarWorkController {
         private Integer amount;
         private Integer fromMethod;
         private Integer toMethod;
+        private String fromPayMethodName;
+        private String toPayMethodName;
         private String signer;
         /** 签单：0 没回款 1 已回款 2 作废 */
         private Integer status;

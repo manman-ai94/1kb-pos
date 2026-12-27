@@ -36,6 +36,8 @@ public class BarGrouponScanService {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarPayMethodService payMethodService;
+    @Resource
     private BarOrderItemMapper itemMapper;
     @Resource
     private BarMemberCouponService memberCouponService;
@@ -119,8 +121,10 @@ public class BarGrouponScanService {
             String label = br.count() > 1 ? (first.productName() + " ×" + br.count() + "张") : first.productName();
             return new ScanResult(first.itemId(), first.couponId(), label, 0, 3, "member_coupon");
         }
+        // 1.3.0 Slice 3 (Carbon P1-4)：自动匹配套餐时同步按 bar_pay_method 过滤停用平台，确保单开美团或抖音时免手选直核
         List<BarGrouponDO> sets = grouponService.getList().stream()
                 .filter(g -> Integer.valueOf(BarGrouponDO.TYPE_SET).equals(g.getType()) && Boolean.TRUE.equals(g.getEnabled()))
+                .filter(g -> payMethodService.isGrouponEnabled(g.getPlatform()))
                 .toList();
         BarGrouponDO target = null;
         if (grouponId != null) {

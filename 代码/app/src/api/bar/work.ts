@@ -88,6 +88,10 @@ export interface Pulse {
   turnover?: number | null
   /** 0.9.3 #15 这一段的营业时段文案（如 12-16 06:00–次日06:00） */
   bizPeriodLabel?: string | null
+  /** 1.3.0 Slice 3：自定义（计入实收）通道合计、不计入实收合计、各支付方式细分列表 */
+  otherRev?: number | null
+  nonRevAmount?: number | null
+  methodItems?: { payMethodId: number | null; legacyMethod: number; name: string; countInRev: boolean; amount: number }[] | null
 }
 /** 6.2 风控日志里今天的另外几样：method 改收款方式、credit 签单、shift 盲盘交班（amount 是现金差额）。金额单位：分 */
 export interface AuditEntry {
@@ -99,6 +103,8 @@ export interface AuditEntry {
   amount?: number | null
   fromMethod?: number | null
   toMethod?: number | null
+  fromPayMethodName?: string | null
+  toPayMethodName?: string | null
   signer?: string | null
   status?: number | null
   cashCounted?: number | null

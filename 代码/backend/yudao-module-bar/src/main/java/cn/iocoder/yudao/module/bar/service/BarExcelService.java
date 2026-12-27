@@ -1117,12 +1117,19 @@ public class BarExcelService {
             DailyRev dr = daily.get(p.getBizDate());
             if (dr == null) continue;
             int amt = nz(p.getAmount());
-            switch (nz(p.getMethod())) {
-                case BarPaymentDO.METHOD_WECHAT -> dr.wechat += amt;
-                case BarPaymentDO.METHOD_ALIPAY -> dr.alipay += amt;
-                case BarPaymentDO.METHOD_CASH -> dr.cash += amt;
-                case BarPaymentDO.METHOD_GROUPON -> dr.groupon += amt;
-                case BarPaymentDO.METHOD_MEMBER -> dr.memberSpend += amt;
+            int m = nz(p.getMethod());
+            if (m == BarPaymentDO.METHOD_MEMBER) {
+                dr.memberSpend += amt;
+            } else if (!p.countsInRevenue()) {
+                dr.nonRev += amt;
+            } else {
+                switch (m) {
+                    case BarPaymentDO.METHOD_WECHAT -> dr.wechat += amt;
+                    case BarPaymentDO.METHOD_ALIPAY -> dr.alipay += amt;
+                    case BarPaymentDO.METHOD_CASH -> dr.cash += amt;
+                    case BarPaymentDO.METHOD_GROUPON -> dr.groupon += amt;
+                    default -> dr.otherRev += amt;
+                }
             }
         }
         for (BarRefundDO r : refunds) {
@@ -1131,12 +1138,19 @@ public class BarExcelService {
             int amt = nz(r.getAmount());
             dr.refundCount++;
             dr.refundTotal += amt;
-            switch (nz(r.getMethod())) {
-                case BarPaymentDO.METHOD_WECHAT -> dr.wechat -= amt;
-                case BarPaymentDO.METHOD_ALIPAY -> dr.alipay -= amt;
-                case BarPaymentDO.METHOD_CASH -> dr.cash -= amt;
-                case BarPaymentDO.METHOD_GROUPON -> dr.groupon -= amt;
-                case BarPaymentDO.METHOD_MEMBER -> dr.memberSpend -= amt;
+            int m = nz(r.getMethod());
+            if (m == BarPaymentDO.METHOD_MEMBER) {
+                dr.memberSpend -= amt;
+            } else if (!r.countsInRevenue()) {
+                dr.nonRev -= amt;
+            } else {
+                switch (m) {
+                    case BarPaymentDO.METHOD_WECHAT -> dr.wechat -= amt;
+                    case BarPaymentDO.METHOD_ALIPAY -> dr.alipay -= amt;
+                    case BarPaymentDO.METHOD_CASH -> dr.cash -= amt;
+                    case BarPaymentDO.METHOD_GROUPON -> dr.groupon -= amt;
+                    default -> dr.otherRev -= amt;
+                }
             }
         }
         for (BarMemberTxnDO t : topups) {
@@ -1145,7 +1159,7 @@ public class BarExcelService {
         }
 
         List<List<String>> h1 = heads("营业日", "结清订单数", "营业实收(元·不含扣卡)", "微信净收(元)", "支付宝净收(元)",
-                "现金净收(元)", "团购券净收(元)", "会员卡扣款(元·单列)", "退款笔数", "退款总额(元)", "会员实充本金(元·不含迁入)");
+                "现金净收(元)", "团购券净收(元)", "其他实收(元)", "非实收/优惠(元·单列)", "会员卡扣款(元·单列)", "退款笔数", "退款总额(元)", "会员实充本金(元·不含迁入)");
         List<List<Object>> r1 = new ArrayList<>();
         DailyRev sum = new DailyRev();
         for (Map.Entry<LocalDate, DailyRev> e : daily.entrySet()) {
@@ -1154,6 +1168,7 @@ public class BarExcelService {
             r1.add(Arrays.asList(e.getKey().toString(), dr.orders, BarExcelSecurity.fenToYuan(cashNet),
                     BarExcelSecurity.fenToYuan(dr.wechat), BarExcelSecurity.fenToYuan(dr.alipay),
                     BarExcelSecurity.fenToYuan(dr.cash), BarExcelSecurity.fenToYuan(dr.groupon),
+                    BarExcelSecurity.fenToYuan(dr.otherRev), BarExcelSecurity.fenToYuan(dr.nonRev),
                     BarExcelSecurity.fenToYuan(dr.memberSpend), dr.refundCount,
                     BarExcelSecurity.fenToYuan(dr.refundTotal), BarExcelSecurity.fenToYuan(dr.memberTopup)));
             sum.add(dr);
@@ -1161,6 +1176,7 @@ public class BarExcelService {
         r1.add(Arrays.asList("月度合计", sum.orders, BarExcelSecurity.fenToYuan(sum.netCashRev()),
                 BarExcelSecurity.fenToYuan(sum.wechat), BarExcelSecurity.fenToYuan(sum.alipay),
                 BarExcelSecurity.fenToYuan(sum.cash), BarExcelSecurity.fenToYuan(sum.groupon),
+                BarExcelSecurity.fenToYuan(sum.otherRev), BarExcelSecurity.fenToYuan(sum.nonRev),
                 BarExcelSecurity.fenToYuan(sum.memberSpend), sum.refundCount,
                 BarExcelSecurity.fenToYuan(sum.refundTotal), BarExcelSecurity.fenToYuan(sum.memberTopup)));
 
@@ -1172,7 +1188,7 @@ public class BarExcelService {
                     p.getBizDate() == null ? "" : p.getBizDate().toString(),
                     p.getPaidAt() == null ? "" : p.getPaidAt().format(DT_FMT),
                     p.getOrderId() == null ? "" : p.getOrderId(),
-                    payMethodLabel(p.getMethod()),
+                    BarExcelSecurity.escapeFormula(BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform())),
                     BarExcelSecurity.fenToYuan(p.getAmount()),
                     BarExcelSecurity.fenToYuan(p.getRefundedAmount()),
                     BarExcelSecurity.escapeFormula(StrUtil.nullToEmpty(p.getGrouponName())
@@ -1189,7 +1205,7 @@ public class BarExcelService {
                     r.getBizDate() == null ? "" : r.getBizDate().toString(),
                     r.getRefundedAt() == null ? "" : r.getRefundedAt().format(DT_FMT),
                     r.getOrderId() == null ? "" : r.getOrderId(),
-                    payMethodLabel(r.getMethod()),
+                    BarExcelSecurity.escapeFormula(BarPayMethodService.displayName(r.getPayMethodName(), r.getMethod(), null)),
                     BarExcelSecurity.fenToYuan(r.getAmount()),
                     Boolean.TRUE.equals(r.getAfterSettle()) ? "结清后" : "结清前",
                     BarExcelSecurity.escapeFormula(StrUtil.nullToEmpty(r.getReason())),
@@ -1772,13 +1788,15 @@ public class BarExcelService {
         long alipay;
         long cash;
         long groupon;
+        long otherRev;
+        long nonRev;
         long memberSpend;
         int refundCount;
         long refundTotal;
         long memberTopup;
 
         long netCashRev() {
-            return wechat + alipay + cash + groupon;
+            return wechat + alipay + cash + groupon + otherRev;
         }
 
         void add(DailyRev o) {
@@ -1787,6 +1805,8 @@ public class BarExcelService {
             alipay += o.alipay;
             cash += o.cash;
             groupon += o.groupon;
+            otherRev += o.otherRev;
+            nonRev += o.nonRev;
             memberSpend += o.memberSpend;
             refundCount += o.refundCount;
             refundTotal += o.refundTotal;

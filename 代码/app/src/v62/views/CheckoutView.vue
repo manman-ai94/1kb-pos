@@ -12,7 +12,8 @@ import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCred
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGrouponNow } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, fetchPayMethods, payCustomMethod, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import type { PayMethodItem } from '@/api/bar'
 import { yuan } from '../live/shared'
 import {
   type MergedCouponGroup,
@@ -54,7 +55,55 @@ function onCheckoutBack() {
     openTableDetail(m.value.t.id, { keepCashReturn: true, keepClearBoardReturn: true })
   }
 }
-const memberBtn = computed(() => (!live.on || (state.memberOn && state.canCash !== false)))
+// 1.3.0 Slice 3：动态拉取收银端点单支付方式（控制微信/支付宝/现金/会员卡显隐 + 自定义线下收款方式）
+const posPayMethods = ref<PayMethodItem[] | null>(null)
+let posPmSeq = 0
+async function loadPosPayMethods() {
+  if (!live.on) { posPayMethods.value = null; return }
+  const seq = ++posPmSeq
+  const list = await fetchPayMethods('pos_order')
+  if (seq !== posPmSeq) return
+  // Helium P1-7：弱网失败（list === null）绝不覆盖为 [] 吞掉收款按钮；仅成功拿到数组时收敛显隐
+  if (Array.isArray(list)) {
+    posPayMethods.value = list
+  }
+}
+watch(() => [live.on, state.subScreen === 'checkout', state.activeTableId], ([isLive, isCk]) => {
+  if (isLive && isCk) loadPosPayMethods()
+}, { immediate: true })
+const pmLoaded = computed(() => live.on && posPayMethods.value !== null)
+const pmHasCode = (code: string) => !pmLoaded.value || (posPayMethods.value || []).some((x) => x.code === code)
+const cashPmOn = computed(() => pmHasCode('cash'))
+const wxPmOn = computed(() => pmHasCode('wx'))
+const aliPmOn = computed(() => pmHasCode('ali'))
+const memberPmOn = computed(() => pmHasCode('member'))
+const customPosMethods = computed<PayMethodItem[]>(() =>
+  live.on && Array.isArray(posPayMethods.value) ? posPayMethods.value.filter((x) => !x.builtin) : [],
+)
+const customPayModal = ref<PayMethodItem | null>(null)
+const customPayInput = ref<string>('')
+function openCustomPayModal(pm: PayMethodItem) {
+  if (!m.value) return
+  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  customPayModal.value = pm
+  customPayInput.value = dueNum.value > 0 ? String(dueNum.value) : '0'
+}
+function onCustomPayInput(e: any) {
+  customPayInput.value = String((e && e.detail && e.detail.value) || '')
+}
+async function doConfirmCustomPay() {
+  const pm = customPayModal.value
+  if (!pm) return
+  const amt = (c.value && c.value.splitMode) || disableCashSplit.value
+    ? dueNum.value
+    : Math.min(dueNum.value, Math.max(0, Number(customPayInput.value) || 0))
+  if (dueNum.value > 0 && amt <= 0) return showToast('请填写大于 0 的收款金额', true)
+  customPayModal.value = null
+  await payCustomMethod(pm, amt, dueNum.value)
+}
+
+const memberBtn = computed(() => (!live.on || (state.memberOn && state.canCash !== false && memberPmOn.value)))
 // 0.9.3 #8 这个人能不能经手现金：不能的，点现金是推给吧台收（不算实收、不进钱箱），组合付先扫码、到账后再推剩下的现金；签单也要经手现金
 const cashier = computed(() => canCash())
 
@@ -223,6 +272,7 @@ watch(() => [m.value && m.value.t && m.value.t.id, m.value && m.value.normalDue]
   cashModal.value = false
   mixModal.value = null
   wipeModal.value = false
+  customPayModal.value = null
 })
 
 const dueNum = computed<number>(() => (m.value ? Math.max(0, Number(m.value.normalDue) || 0) : 0))
@@ -893,7 +943,7 @@ async function undoRedeemedVoucher(couponId: number) {
       </view>
 
       <!-- 现金行：左「现金」确认按钮 + 右金额填写框（联台合并或按单分账时隐藏拆笔输入框防卡死） -->
-      <view class="k63-pay-cash-row">
+      <view v-if="cashPmOn" class="k63-pay-cash-row">
         <view class="as-btn k63-pay-cash-btn" data-qa="checkout-cash-btn" @click="onTapCash()">{{ !cashier ? '现金·呼吧台' : dueNum <= 0 ? '现金结清' : '现金' }}</view>
         <view v-if="!disableCashSplit" class="k63-pay-cash-box">
           <text class="k63-pay-cash-pre font-mono-num">¥</text>
@@ -914,13 +964,27 @@ async function undoRedeemedVoucher(couponId: number) {
       </view>
 
       <!-- 微信 / 支付宝（填现金后自动显示减现后的剩余金额） -->
-      <view class="k63-pay-grid2">
-        <view class="as-btn k63-pay-wx font-mono-num" data-qa="checkout-wx-btn" @click="onTapChannel('wx')">微信 {{ fmt(remNum) }}</view>
-        <view class="as-btn k63-pay-ali font-mono-num" data-qa="checkout-ali-btn" @click="onTapChannel('ali')">支付宝 {{ fmt(remNum) }}</view>
+      <view v-if="wxPmOn || aliPmOn" :class="wxPmOn && aliPmOn ? 'k63-pay-grid2' : 'space-y-2'">
+        <view v-if="wxPmOn" class="as-btn k63-pay-wx font-mono-num" data-qa="checkout-wx-btn" @click="onTapChannel('wx')">微信 {{ fmt(remNum) }}</view>
+        <view v-if="aliPmOn" class="as-btn k63-pay-ali font-mono-num" data-qa="checkout-ali-btn" @click="onTapChannel('ali')">支付宝 {{ fmt(remNum) }}</view>
+      </view>
+
+      <!-- 1.3.0 Slice 3 (Carbon P1-5)：自定义线下支付方式仅对有经手现金权限员工展示 -->
+      <view v-if="cashier && customPosMethods.length" class="flex flex-wrap gap-2" data-qa="checkout-custom-methods">
+        <view
+          v-for="pm in customPosMethods"
+          :key="'cpm-' + pm.id"
+          class="as-btn px-3 py-2 rounded-full btn-dark border border-white/[0.12] text-[11px] text-[#E5E8F0] flex items-center gap-1"
+          :data-qa="'checkout-custom-pm-' + pm.id"
+          @click="openCustomPayModal(pm)"
+        >
+          <text>{{ pm.name }}</text>
+          <text v-if="!pm.countInRev" class="text-[9px] text-[#E06478]">非实收</text>
+        </view>
       </view>
 
       <!-- 会员卡（查余额+验证码扣款） / 签单 -->
-      <view v-if="memberBtn || cashier" class="k63-pay-grid2">
+      <view v-if="memberBtn || cashier" :class="memberBtn && cashier ? 'k63-pay-grid2' : 'space-y-2'">
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
         <view v-if="cashier" class="as-btn k63-pay-sub" @click="onTapCredit()">签单挂账</view>
       </view>
@@ -1005,6 +1069,38 @@ async function undoRedeemedVoucher(couponId: number) {
         <view class="k63-pay-grid2">
           <view class="as-btn k63-pay-sub" @click="wipeModal = false">取消</view>
           <view class="as-btn k63-pay-wx" data-qa="checkout-wipe-confirm" @click="confirmWipe()">确认抹零</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.3.0 Slice 3：自定义线下支付方式确认弹窗 -->
+    <view v-if="customPayModal" class="k63-cfm-mask">
+      <view class="absolute inset-0 bg-black/80" @click="customPayModal = null"></view>
+      <view class="k63-cfm-card" data-qa="checkout-custom-pay-modal">
+        <view class="flex items-center justify-between gap-2">
+          <view class="text-sm font-semibold text-[#F3F4F8]">{{ customPayModal.name }} · 收款确认</view>
+          <text v-if="!customPayModal.countInRev" class="px-2 py-0.5 rounded-full text-[9.5px] bg-[#C4253D]/20 text-[#E06478]">不计营业实收</text>
+        </view>
+        <view class="text-xs text-[#8E93A4]">
+          业绩占比 {{ customPayModal.perfRatio }}% · {{ customPayModal.allowRefund ? '允许后续退款' : '已配置禁止退款' }}
+        </view>
+        <view v-if="!c.splitMode && !disableCashSplit && dueNum > 0" class="k63-pay-cash-box">
+          <text class="k63-pay-cash-pre font-mono-num">¥</text>
+          <input
+            type="digit"
+            :value="customPayInput"
+            placeholder="本次收款金额"
+            placeholder-style="color:#5E667A"
+            class="k63-pay-cash-in font-mono-num"
+            data-qa="checkout-custom-pay-input"
+            @input="onCustomPayInput"
+          />
+          <text v-if="customPayInput" class="k63-pay-cash-clr" @click="customPayInput = ''">✕</text>
+        </view>
+        <view v-else class="text-xs text-[#CFD6E6] font-mono-num">本次收款金额：{{ fmt(dueNum) }}</view>
+        <view class="k63-pay-grid2">
+          <view class="as-btn k63-pay-sub" @click="customPayModal = null">取消</view>
+          <view class="as-btn k63-pay-wx" data-qa="checkout-custom-pay-confirm" @click="doConfirmCustomPay()">确认入账</view>
         </view>
       </view>
     </view>

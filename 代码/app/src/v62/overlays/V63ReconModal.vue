@@ -18,6 +18,12 @@ const totalReceived = computed(() => (d.value.totalReceived != null ? Number(d.v
 const hasMemberSplit = computed(() => d.value.memberPrincipalSpend != null && d.value.memberGiftSpend != null)
 const unpaidCredit = computed(() => (state.creditTabs || []).filter((c: any) => !c.settled).reduce((s: number, c: any) => s + c.amt, 0))
 const activeUnpaid = computed(() => totalActiveUnpaid())
+const customRevItems = computed<any[]>(() =>
+  (Array.isArray(d.value.methodItems) ? d.value.methodItems : []).filter((x: any) => x && x.countInRev && Number(x.legacyMethod) === 90 && Number(x.amount) !== 0),
+)
+const nonRevItems = computed<any[]>(() =>
+  (Array.isArray(d.value.methodItems) ? d.value.methodItems : []).filter((x: any) => x && !x.countInRev && Number(x.legacyMethod) !== 5 && Number(x.amount) !== 0),
+)
 </script>
 
 <template>
@@ -52,7 +58,15 @@ const activeUnpaid = computed(() => totalActiveUnpaid())
             <text class="font-mono-num text-sm font-medium text-[#E5687D]">−{{ fmt(d.cardSpend || 0) }}</text>
           </view>
           <view class="p-3.5 flex justify-between items-center bg-white/[0.03]">
-            <view><view class="text-[#F4F6FA] font-medium">= 营业实收（四渠道落袋）</view><view class="text-[10px] text-[#9298AA] font-mono-num mt-0.5">微信 {{ fmt(d.wxRev || 0) }} · 支付宝 {{ fmt(d.aliRev || 0) }} · 现金 {{ fmt(d.cashRev || 0) }} · 团购 {{ fmt(d.groupRev || 0) }}</view></view>
+            <view>
+              <view class="text-[#F4F6FA] font-medium">= 营业实收（各渠道落袋）</view>
+              <view class="text-[10px] text-[#9298AA] font-mono-num mt-0.5">
+                微信 {{ fmt(d.wxRev || 0) }} · 支付宝 {{ fmt(d.aliRev || 0) }} · 现金 {{ fmt(d.cashRev || 0) }} · 团购 {{ fmt(d.groupRev || 0) }}{{ (d.otherRev || 0) !== 0 ? (' · 其他 ' + fmt(d.otherRev)) : '' }}
+              </view>
+              <view v-if="customRevItems.length" class="text-[10px] text-[#CFD6E6] font-mono-num mt-0.5" data-qa="recon-custom-rev-items">
+                其他明细：{{ customRevItems.map((x: any) => x.name + ' ' + fmt(x.amount)).join(' · ') }}
+              </view>
+            </view>
             <text class="font-mono-num text-sm font-semibold text-[#F4F6FA]">{{ fmt(d.rev || 0) }}</text>
           </view>
           <view class="p-3.5 flex justify-between items-center">
@@ -81,8 +95,11 @@ const activeUnpaid = computed(() => totalActiveUnpaid())
               <text class="text-[#63697B]">›</text>
             </view>
           </view>
-          <view class="p-3 rounded-xl bg-white/[0.025] border border-white/[0.06] text-[10.5px] text-[#9298AA] leading-relaxed font-mono-num">
-            另计（不参与上方加减）：优惠让利 {{ fmt(d.disc || 0) }}（已在折后营业额扣掉）· 累计签单未回 <text class="text-[#E5687D]">{{ fmt(unpaidCredit) }}</text>
+          <view class="p-3 rounded-xl bg-white/[0.025] border border-white/[0.06] text-[10.5px] text-[#9298AA] leading-relaxed font-mono-num space-y-1">
+            <view>另计（不参与上方加减）：优惠让利 {{ fmt(d.disc || 0) }}（已在折后营业额扣掉）· 累计签单未回 <text class="text-[#E5687D]">{{ fmt(unpaidCredit) }}</text></view>
+            <view v-if="(d.nonRevAmount || 0) !== 0" class="text-[#CFD6E6]" data-qa="recon-non-rev">
+              非实收/自定义优惠 {{ fmt(d.nonRevAmount) }}{{ nonRevItems.length ? ('（' + nonRevItems.map((x: any) => x.name + ' ' + fmt(x.amount)).join(' · ') + '）') : '' }}
+            </view>
           </view>
         </view>
       </view>

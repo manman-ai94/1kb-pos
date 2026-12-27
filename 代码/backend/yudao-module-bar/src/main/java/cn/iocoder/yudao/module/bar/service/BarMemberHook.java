@@ -88,8 +88,12 @@ public interface BarMemberHook {
     }
 
     /** 0.9.3 订单详情"充值"那一栏的一笔。金额单位是分 */
-    record TableTopup(Long txnId, int principal, int gift, Integer payMethod, Long staffId, String cardName, String phoneTail,
+    record TableTopup(Long txnId, int principal, int gift, Integer payMethod, String payMethodName, Long staffId, String cardName, String phoneTail,
                       LocalDateTime at, boolean undone) {
+        public TableTopup(Long txnId, int principal, int gift, Integer payMethod, Long staffId, String cardName, String phoneTail,
+                          LocalDateTime at, boolean undone) {
+            this(txnId, principal, gift, payMethod, null, staffId, cardName, phoneTail, at, undone);
+        }
     }
 
     /**
@@ -101,7 +105,14 @@ public interface BarMemberHook {
      */
     record TopupPerf(Long txnId, Long staffId, int principal, boolean undo, Long refTxnId, boolean undone, LocalDateTime at,
                      LocalDateTime ruleAt, LocalDate bizDate, Long shiftId, String tableNo, Integer payMethod,
-                     String cardName, String phoneTail) {
+                     Long payMethodId, String payMethodName, String cardName, String phoneTail) {
+
+        public TopupPerf(Long txnId, Long staffId, int principal, boolean undo, Long refTxnId, boolean undone, LocalDateTime at,
+                         LocalDateTime ruleAt, LocalDate bizDate, Long shiftId, String tableNo, Integer payMethod,
+                         String cardName, String phoneTail) {
+            this(txnId, staffId, principal, undo, refTxnId, undone, at, ruleAt, bizDate, shiftId, tableNo, payMethod,
+                    null, null, cardName, phoneTail);
+        }
 
         /** 笔数上的正负：充值 +1，撤回 −1 */
         public int sign() {

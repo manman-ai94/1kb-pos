@@ -374,10 +374,9 @@ public class BarShareService {
                 // 普通单：业绩账就是真金白银那本账，一分不差（0.6.4 没扣过卡的单也是这样）
                 perfTake = take;
             } else {
-                // 0.9.3：按退款之后还剩的重算有效业绩，少了多少就从业绩账上扣多少（先扣勾的那几行，扣不下的按各行剩的业绩摊）。
-                // 默认开关下：退回卡里的少 0（不动业绩账），退别的方式少的就是退的钱，跟 0.6.4 一样
-                int delta = ledger.delta(deductedBefore, deducted, r.getMethod(), nz(r.getAmount()),
-                        r.getId() == null ? null : exactBackByRefundId.get(r.getId()));
+                // 0.9.3 → 1.3.0 Slice 3：按逐笔快照/冻结开关重算有效业绩，消除非 0/100% 多次部分退款 1 分尾差，全退归 0 分
+                int delta = ledger.delta(deductedBefore, deducted, r.getPaymentId(), r.getMethod(), nz(r.getAmount()),
+                        r.getPerfRatio(), r.getId() == null ? null : exactBackByRefundId.get(r.getId()));
                 perfTake = perfTake(delta, direct, split, perfDeducted);
             }
             perfTake.forEach((key, v) -> perfDeducted.merge(key, v, Integer::sum));

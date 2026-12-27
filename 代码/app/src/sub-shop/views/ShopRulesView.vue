@@ -12,7 +12,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
-import { live, loadShopRules, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct, shopSavePayCommission, PAY_COMM_DEFAULT, PAY_COMM_KEYS } from '../shopLive'
+import { live, loadShopRules, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct } from '../shopLive'
 import { yuan } from '../../v62/live/shared'
 import { openEditTopupTierModal, openShopSpecialSheet, openCouponTemplateModal } from '../../v62/logic/shop63'
 
@@ -24,12 +24,12 @@ const showComm = computed<boolean>(() => rulesMode.value !== 'topup')
 const showTopup = computed<boolean>(() => rulesMode.value !== 'comm')
 const pageTitle = computed<string>(() => {
   if (rulesMode.value === 'topup') return '充值活动与礼券'
-  if (rulesMode.value === 'comm') return '提成与支付计提'
+  if (rulesMode.value === 'comm') return '提成规则'
   return '提成与充卡档位'
 })
 const pageSubtitle = computed<string>(() => {
   if (rulesMode.value === 'topup') return '礼品券设置与会员充值快捷方案 · 支持按比例/赠积分'
-  if (rulesMode.value === 'comm') return '全店默认提成、支付方式计提与单品固定提成'
+  if (rulesMode.value === 'comm') return '全店默认提成比例与单品专项提成（支付方式请至门店→支付方式配置）'
   return '充卡算本金业绩 · 扣卡消费不重复算提成'
 })
 const owner = computed(() => shopIsOwner())
@@ -84,17 +84,6 @@ function planChannels(tr: any) {
   if (tr.allowWaiter !== false) arr.push('服务员')
   if (tr.allowMember !== false) arr.push('会员')
   return arr.join('/')
-}
-
-// 0.9.3 #12 支付方式计提：六个开关，只有店主能改；调完点保存才存（只影响以后新结清的单）
-const PAY_COMM_LABEL: Record<string, string> = { wx: '微信支付', ali: '支付宝', cash: '现金', groupon: '团购', memberPrincipal: '会员本金消费', memberGift: '会员赠送消费' }
-const payCommSaved = computed<Record<string, boolean>>(() => shop.value.payComm || PAY_COMM_DEFAULT)
-const payCommDraft = ref<Record<string, boolean>>({ ...PAY_COMM_DEFAULT })
-watch(() => JSON.stringify(payCommSaved.value), () => { payCommDraft.value = { ...payCommSaved.value } }, { immediate: true })
-const payCommDirty = computed(() => PAY_COMM_KEYS.some((k) => payCommDraft.value[k] !== payCommSaved.value[k]))
-function togglePayComm(k: string) {
-  if (!owner.value) return
-  payCommDraft.value = { ...payCommDraft.value, [k]: !payCommDraft.value[k] }
 }
 </script>
 
@@ -173,22 +162,6 @@ function togglePayComm(k: string) {
               @click="!live.busy && shopSaveRates(drink, topup, fromMonthStart)"
             >{{ isRuleUninitialized ? '初始化全店提成规则' : '保存提成比例' }}</view>
           </template>
-        </view>
-
-        <view v-if="showComm && perfOn" class="space-y-2" data-qa="shop-rules-pay-comm">
-          <view class="flex items-center justify-between px-1">
-            <text class="text-[10.5px] text-[#8E95A8]">支付方式计提（改了只影响以后新结清的单）</text>
-            <text class="text-[10px] text-[#CFD6E6]">{{ owner ? '店主可改' : '只有店主能改' }}</text>
-          </view>
-          <view class="k63-sm-card">
-            <view v-for="k in PAY_COMM_KEYS" :key="k" class="k63-sm-div-row gap-2">
-              <text class="text-[#EEF1F7] truncate">{{ PAY_COMM_LABEL[k] }}</text>
-              <view v-if="owner" class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center shrink-0" :class="payCommDraft[k] ? 'btn-silver' : 'btn-dark'" :data-qa="'pay-comm-' + k" @click="togglePayComm(k)">{{ payCommDraft[k] ? '计提' : '不计提' }}</view>
-              <text v-else class="text-[10.5px] shrink-0" :class="payCommDraft[k] ? 'text-[#F4F6FA]' : 'text-[#7D8498]'" :data-qa="'pay-comm-' + k">{{ payCommDraft[k] ? '计提' : '不计提' }}</text>
-            </view>
-          </view>
-          <view v-if="shop.payComm && !shop.payCommReady" class="text-[10px] text-[#7D8498] px-1" data-qa="pay-comm-not-ready">后端还没接上，先按默认显示（会员本金、会员赠送不计提）</view>
-          <view v-if="owner && payCommDirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="pay-comm-save" @click="!live.busy && shopSavePayCommission(payCommDraft)">保存支付方式计提</view>
         </view>
 
         <view v-if="showComm && perfOn && rule && !isRuleUninitialized && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">

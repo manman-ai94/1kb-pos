@@ -653,6 +653,7 @@ public class BarOrderController {
         Map<Long, BarOrderDO> orderMap = orderService.getOrderMap(oids);
         Set<Long> reopenable = orderService.getReopenableIds(orderMap.values());
         Map<Long, List<Integer>> methods = payService.methodsOf(oids);
+        Map<Long, List<String>> methodNames = payService.methodNamesOf(oids);
         Map<Long, List<BarPayService.MethodBreakdown>> breakdowns = payService.breakdownOf(oids);
         Map<Long, Integer> credits = payService.creditOf(oids);
         Map<Long, Integer> signed = payService.signedOf(records.stream().filter(r -> Boolean.TRUE.equals(r.getCreditPending())).map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
@@ -711,6 +712,7 @@ public class BarOrderController {
             boolean isReopened = settle && reversed.contains(r.getId());
             vo.setReopened(isReopened);
             vo.setMethods(methods.getOrDefault(r.getOrderId(), List.of()));
+            vo.setMethodNames(methodNames.getOrDefault(r.getOrderId(), List.of()));
             // 签单那一刻记的那一行：credit 是当时签了多少（回没回款都是这个数，这一行的实收 = 应收 − 它）；
             // 真回了款的才标 creditRepaid（原位全退作废了签单的不算已回款）。回款那天另记的那一行是真收到钱的，credit 是 0
             int unpaid = credits.getOrDefault(r.getOrderId(), 0);
@@ -734,11 +736,13 @@ public class BarOrderController {
                 }
                 MethodBreakdownVO mb = new MethodBreakdownVO();
                 mb.setMethod(b.method());
+                mb.setPayMethodId(b.payMethodId());
                 mb.setLabel(b.label());
                 mb.setPaidAmount(b.paidAmount());
                 mb.setRefundedAmount(b.refundedAmount());
                 mb.setRefundableAmount(b.refundableAmount());
                 mb.setOnline(b.online());
+                mb.setCountInRev(b.countInRev());
                 mb.setGroupon(b.method() == BarPaymentDO.METHOD_GROUPON);
                 mb.setCredit(false);
                 mbList.add(mb);
@@ -920,6 +924,7 @@ public class BarOrderController {
                     l.setPrincipal(t.principal());
                     l.setGift(t.gift());
                     l.setPayMethod(t.payMethod());
+                    l.setPayMethodName(t.payMethodName());
                     l.setStaffId(t.staffId());
                     l.setStaffName(t.staffId() == null ? "" : userName(t.staffId(), names));
                     l.setCardName(t.cardName() == null ? "" : t.cardName());
@@ -1257,6 +1262,8 @@ public class BarOrderController {
             line.setGrouponType(payment.getGrouponType());
             line.setGrouponPlatform(payment.getGrouponPlatform());
             line.setGrouponName(payment.getGrouponName());
+            line.setPayMethodName(cn.iocoder.yudao.module.bar.service.BarPayMethodService.displayName(
+                    r.getPayMethodName(), r.getMethod(), payment.getGrouponPlatform()));
         }
         return line;
     }
@@ -1266,6 +1273,8 @@ public class BarOrderController {
         line.setOrderId(r.getOrderId());
         line.setTableNo(order != null ? order.getTableNo() : "");
         line.setMethod(r.getMethod());
+        line.setPayMethodName(cn.iocoder.yudao.module.bar.service.BarPayMethodService.displayName(
+                r.getPayMethodName(), r.getMethod(), null));
         line.setAmount(r.getAmount());
         line.setReason(r.getReason());
         line.setAfterSettle(Boolean.TRUE.equals(r.getAfterSettle()));
@@ -1730,8 +1739,10 @@ public class BarOrderController {
         private Integer principal;
         /** 赠送 */
         private Integer gift;
-        /** 1 微信 2 支付宝 3 现金 */
+        /** 1 微信 2 支付宝 3 现金 90 自定义 */
         private Integer payMethod;
+        /** 1.3.0 Slice 3：真实支付方式名称 */
+        private String payMethodName;
         /** 业绩归属员工 */
         private Long staffId;
         private String staffName;
@@ -1795,6 +1806,8 @@ public class BarOrderController {
         private Boolean reopened;
         /** 6.2：这张单收到的钱是哪几种方式（1 微信 2 支付宝 3 现金 4 团购券），钱多的在前。是现在的样子，不是结清那一刻的 */
         private List<Integer> methods;
+        /** 1.3.0 Slice 3：收款方式真实名称列表（区分美团券/抖音券/自定义方式，金额多的在前） */
+        private List<String> methodNames;
         /** 6.2：签单的那一行签了多少，单位：分（不在这一行的实收里）。没有是 0 */
         private Integer credit;
         /** 0.6.9：原位全退冲回时作废掉的签单金额，单位：分。没有是 0 */
@@ -1831,11 +1844,13 @@ public class BarOrderController {
     @Data
     public static class MethodBreakdownVO {
         private Integer method;
+        private Long payMethodId;
         private String label;
         private Integer paidAmount;
         private Integer refundedAmount;
         private Integer refundableAmount;
         private Boolean online;
+        private Boolean countInRev;
         private Boolean groupon;
         private Boolean credit;
     }

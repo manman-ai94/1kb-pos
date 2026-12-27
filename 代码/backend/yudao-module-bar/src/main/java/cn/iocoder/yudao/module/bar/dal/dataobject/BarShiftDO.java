@@ -83,6 +83,12 @@ public class BarShiftDO extends BaseDO {
         private int cash;
         /** 团购券：本班收的减本班退的（净数）。等于 grouponRows 的金额加起来 */
         private int groupon;
+        /** 1.3.0 Slice 3：计入实收的自定义方式净额（received = wechat + alipay + cash + groupon + otherRev） */
+        private int otherRev;
+        /** 1.3.0 Slice 3：不计入实收的非会员方式净额（单列非实收/优惠，不进 received 也不进 cashExpected） */
+        private int nonRevAmount;
+        /** 1.3.0 Slice 3：本班各支付方式明细（区分美团券/抖音券/自定义实收/非实收） */
+        private List<MethodLine> methodDetails = new ArrayList<>();
         /** 结清了几张单：结清记录 − 反结账记录 */
         private int orderCount;
         private int refundCount;
@@ -182,6 +188,17 @@ public class BarShiftDO extends BaseDO {
         private int grouponOffAmount;
         /** 本班收的团购券，逐条：同一次记的几张合成一行（按 groupon_batch_id），按记的先后 */
         private List<GrouponLine> groupons = new ArrayList<>();
+    }
+
+    /** 1.3.0 Slice 3：交班单按支付方式聚合明细行 */
+    @Data
+    public static class MethodLine {
+        private Long payMethodId;
+        private String name;
+        private int legacyMethod;
+        private Integer grouponPlatform;
+        private boolean countInRev;
+        private int amount;
     }
 
     @Data
@@ -339,8 +356,10 @@ public class BarShiftDO extends BaseDO {
         private Long id;
         private Long orderId;
         private String tableNo;
-        /** 1 微信 2 支付宝 3 现金 4 团购券 */
+        /** 1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 自定义 */
         private Integer method;
+        /** 1.3.0 Slice 3：真实支付方式名称 */
+        private String payMethodName;
         private int amount;
         private String reason;
         /** 结清之后才退的 */

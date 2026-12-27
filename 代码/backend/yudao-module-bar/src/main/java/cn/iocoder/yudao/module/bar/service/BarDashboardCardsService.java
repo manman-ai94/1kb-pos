@@ -304,16 +304,17 @@ public class BarDashboardCardsService {
             shownOrders.put(a.tableNo, list);
             list.forEach(o -> shownOrderIds.add(o.getId()));
         }
-        Map<Long, List<Integer>> methodsByOrder = new HashMap<>();
+        Map<Long, List<String>> methodNamesByOrder = new HashMap<>();
         if (!shownOrderIds.isEmpty()) {
             paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                             .in(BarPaymentDO::getOrderId, shownOrderIds)
                             .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                             .orderByAsc(BarPaymentDO::getId))
                     .forEach(p -> {
-                        List<Integer> ms = methodsByOrder.computeIfAbsent(p.getOrderId(), k -> new ArrayList<>());
-                        if (p.getMethod() != null && !ms.contains(p.getMethod())) {
-                            ms.add(p.getMethod());
+                        List<String> ms = methodNamesByOrder.computeIfAbsent(p.getOrderId(), k -> new ArrayList<>());
+                        String lbl = BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
+                        if (!lbl.isEmpty() && !ms.contains(lbl)) {
+                            ms.add(lbl);
                         }
                     });
         }
@@ -329,7 +330,7 @@ public class BarDashboardCardsService {
                     r.setAreaId(known ? areaId : 0L);
                     r.setAreaName(known ? areaNames.get(areaId) : "其他");
                     r.setOrders(shownOrders.getOrDefault(a.tableNo, List.of()).stream()
-                            .map(o -> tableOrderOf(o, itemsByOrder.getOrDefault(o.getId(), List.of()), methodsByOrder.get(o.getId()), nameCache))
+                            .map(o -> tableOrderOf(o, itemsByOrder.getOrDefault(o.getId(), List.of()), methodNamesByOrder.get(o.getId()), nameCache))
                             .toList());
                     return r;
                 }).toList());
@@ -429,19 +430,23 @@ public class BarDashboardCardsService {
     }
 
     private void fillTopupBreakdown(DashboardCardsVO vo, BarBizDayService.DateRange range, Map<Long, String> nameCache) {
-        Map<Integer, int[]> methodAgg = new LinkedHashMap<>();
-        methodAgg.put(BarPaymentDO.METHOD_WECHAT, new int[]{0, 0});
-        methodAgg.put(BarPaymentDO.METHOD_ALIPAY, new int[]{0, 0});
-        methodAgg.put(BarPaymentDO.METHOD_CASH, new int[]{0, 0});
+        Map<String, TopupMethodAcc> methodAgg = new LinkedHashMap<>();
+        methodAgg.put("m:" + BarPaymentDO.METHOD_WECHAT, new TopupMethodAcc(BarPaymentDO.METHOD_WECHAT, null, "微信支付"));
+        methodAgg.put("m:" + BarPaymentDO.METHOD_ALIPAY, new TopupMethodAcc(BarPaymentDO.METHOD_ALIPAY, null, "支付宝"));
+        methodAgg.put("m:" + BarPaymentDO.METHOD_CASH, new TopupMethodAcc(BarPaymentDO.METHOD_CASH, null, "现金"));
         List<TopupLogRow> logs = new ArrayList<>();
         if (moduleService.isOn(BarModules.MEMBER)) {
             List<BarMemberHook.TopupPerf> all = new ArrayList<>();
             applicationContext.getBeansOfType(BarMemberHook.class).values().forEach(h -> all.addAll(h.topupPerfOf(range)));
             for (BarMemberHook.TopupPerf t : all) {
                 int m = t.payMethod() == null ? 0 : t.payMethod();
-                int[] agg = methodAgg.computeIfAbsent(m, k -> new int[]{0, 0});
-                agg[0] += t.principal();
-                agg[1] += t.sign();
+                String label = BarPayMethodService.displayName(t.payMethodName(), m, null);
+                String key = (m == BarPaymentDO.METHOD_WECHAT || m == BarPaymentDO.METHOD_ALIPAY || m == BarPaymentDO.METHOD_CASH)
+                        ? ("m:" + m)
+                        : (t.payMethodId() != null ? "id:" + t.payMethodId() : "name:" + label);
+                TopupMethodAcc acc = methodAgg.computeIfAbsent(key, k -> new TopupMethodAcc(m, t.payMethodId(), label));
+                acc.amount += t.principal();
+                acc.count += t.sign();
             }
             all.sort(Comparator.comparing(BarMemberHook.TopupPerf::at, Comparator.nullsLast(Comparator.reverseOrder())));
             int limit = Math.min(all.size(), 50);
@@ -450,7 +455,7 @@ public class BarDashboardCardsService {
                 TopupLogRow lr = new TopupLogRow();
                 lr.setTxnId(t.txnId());
                 lr.setPayMethod(t.payMethod());
-                lr.setPayLabel(topupMethodLabel(t.payMethod()));
+                lr.setPayLabel(BarPayMethodService.displayName(t.payMethodName(), t.payMethod(), null));
                 lr.setAmount(t.principal());
                 lr.setUndo(t.undo());
                 lr.setUndone(t.undone());
@@ -463,27 +468,31 @@ public class BarDashboardCardsService {
             }
         }
         List<TopupMethodRow> methodRows = new ArrayList<>();
-        for (Map.Entry<Integer, int[]> e : methodAgg.entrySet()) {
+        for (TopupMethodAcc acc : methodAgg.values()) {
             TopupMethodRow mr = new TopupMethodRow();
-            mr.setMethod(e.getKey());
-            mr.setLabel(topupMethodLabel(e.getKey()));
+            mr.setMethod(acc.method);
+            mr.setLabel(acc.label);
             // Opus 5.5 P1-5：保留真实净额（跨日撤单可为负），确保各支付方式合计与工作台/提成表 topupPerfOf 100% 恒等
-            mr.setAmount(e.getValue()[0]);
-            mr.setCount(Math.max(0, e.getValue()[1]));
+            mr.setAmount(acc.amount);
+            mr.setCount(Math.max(0, acc.count));
             methodRows.add(mr);
         }
         vo.setTopupMethods(methodRows);
         vo.setTopupLogs(logs);
     }
 
-    private static String topupMethodLabel(Integer m) {
-        if (m == null) return "其他";
-        return switch (m) {
-            case BarPaymentDO.METHOD_WECHAT -> "微信支付";
-            case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
-            case BarPaymentDO.METHOD_CASH -> "现金";
-            default -> "其他";
-        };
+    private static final class TopupMethodAcc {
+        final int method;
+        final Long payMethodId;
+        final String label;
+        int amount;
+        int count;
+
+        TopupMethodAcc(int method, Long payMethodId, String label) {
+            this.method = method;
+            this.payMethodId = payMethodId;
+            this.label = label;
+        }
     }
 
     private String userName(Long uid, Map<Long, String> cache) {
@@ -503,7 +512,7 @@ public class BarDashboardCardsService {
      * 0.9.5 #14 桌台排行里一张单：金额都是分。totalAmount 是这张单的消费合计（订单上的），paidAmount 是收到的减退掉的；
      * items 是这一段里这张单点的每一样（套餐里的一杯不单列），拆成要收钱的、送的、退掉的几行
      */
-    private TableRankOrder tableOrderOf(BarOrderDO o, List<BarOrderItemDO> its, List<Integer> methods, Map<Long, String> nameCache) {
+    private TableRankOrder tableOrderOf(BarOrderDO o, List<BarOrderItemDO> its, List<String> methodNames, Map<Long, String> nameCache) {
         TableRankOrder t = new TableRankOrder();
         t.setOrderId(o.getId());
         t.setOrderNo(String.format("%05d", o.getId() % 100000));
@@ -514,7 +523,7 @@ public class BarDashboardCardsService {
         t.setStaffName(o.getStaffId() == null ? "自来客" : userName(o.getStaffId(), nameCache));
         t.setTotalAmount(nz(o.getTotalAmount()));
         t.setPaidAmount(nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
-        String pay = methods == null ? "" : methods.stream().map(BarDashboardCardsService::methodLabel).filter(x -> !x.isEmpty())
+        String pay = methodNames == null ? "" : methodNames.stream().filter(x -> x != null && !x.isEmpty())
                 .collect(Collectors.joining("·"));
         t.setPayText(!paid ? "未结" : nz(o.getCreditAmount()) > 0 ? (pay.isEmpty() ? "签单" : pay + "·签单") : pay);
         List<TableRankOrderItem> rows = new ArrayList<>();

@@ -53,5 +53,18 @@ public class BarRefundDO extends BaseDO {
     private LocalDate bizDate;
     /** 操作编号：前端每次操作带一个，同一个编号只退一次（防连点、防重试） */
     private String requestId;
+    /** 1.3.0 Slice 3：原收款冻结的支付方式 ID（历史老单为 null） */
+    private Long payMethodId;
+    /** 1.3.0 Slice 3：原收款冻结的支付方式名称（历史老单为 null） */
+    private String payMethodName;
+    /** 1.3.0 Slice 3：原收款冻结的是否计入营业实收（历史老单默认 true） */
+    private Boolean countInRev;
+    /** 1.3.0 Slice 3：原收款冻结的业绩占比 0~100（历史老单默认 100） */
+    private Integer perfRatio;
+
+    /** 是否从落袋营业实收中扣减（与 BarPaymentDO.countsInRevenue 对称） */
+    public boolean countsInRevenue() {
+        return !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method) && !Boolean.FALSE.equals(countInRev);
+    }
 
 }

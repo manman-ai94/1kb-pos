@@ -180,22 +180,27 @@ const cmpSingle = computed<any>(() => {
   return { short: b.short, ...cmpOf(bVal) }
 })
 
-// 2+3 Channels
+// 2+3 Channels (+ Slice 3 其他自定义计入实收通道)
 const ch = computed(() => {
   const v = d.value
-  const settleTotal = Math.max((v.wxRev || 0) + (v.aliRev || 0) + (v.cashRev || 0) + (v.groupRev || 0) + (v.cardSpend || 0), 1)
+  const settleTotal = Math.max((v.wxRev || 0) + (v.aliRev || 0) + (v.cashRev || 0) + (v.groupRev || 0) + (v.otherRev || 0) + (v.cardSpend || 0), 1)
   return {
     wxPct: Math.round(((v.wxRev || 0) / settleTotal) * 100),
     aliPct: Math.round(((v.aliRev || 0) / settleTotal) * 100),
     cashPct: (v.cashRev || 0) > 0 ? Math.max(4, Math.round(((v.cashRev || 0) / settleTotal) * 100)) : 0,
     grpPct: (v.groupRev || 0) > 0 ? Math.max(4, Math.round(((v.groupRev || 0) / settleTotal) * 100)) : 0,
+    otherPct: (v.otherRev || 0) > 0 ? Math.max(4, Math.round(((v.otherRev || 0) / settleTotal) * 100)) : 0,
     cardPct: (v.cardSpend || 0) > 0 ? Math.max(4, Math.round(((v.cardSpend || 0) / settleTotal) * 100)) : 0,
     // 首页改动 3：现金、团购、会员消费也写占比（上面三个 Pct 是画条用的，最少 4%，不能拿来写字）
     cashShare: Math.round(((v.cashRev || 0) / settleTotal) * 100),
     grpShare: Math.round(((v.groupRev || 0) / settleTotal) * 100),
+    otherShare: Math.round(((v.otherRev || 0) / settleTotal) * 100),
     cardShare: Math.round(((v.cardSpend || 0) / settleTotal) * 100),
   }
 })
+const customRevItems = computed<any[]>(() =>
+  (Array.isArray(d.value.methodItems) ? d.value.methodItems : []).filter((x: any) => x && x.countInRev && Number(x.legacyMethod) === 90 && Number(x.amount) !== 0),
+)
 
 const spark = computed<number[]>(() => {
   const r7: number[] = d.value.recent7 || []
@@ -382,6 +387,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="k63-ch-seg k63-ch-seg-ali" :style="`width:${ch.aliPct}%`"></view>
           <view class="k63-ch-seg k63-ch-seg-cash" :style="`width:${ch.cashPct}%`"></view>
           <view class="k63-ch-seg k63-ch-seg-grp" :style="`width:${ch.grpPct}%`"></view>
+          <view v-if="ch.otherPct > 0" class="k63-ch-seg" :style="`width:${ch.otherPct}%;background:#8E96AB;`"></view>
           <view class="k63-ch-seg k63-ch-seg-card" :style="`width:${ch.cardPct}%`"></view>
         </view>
         <view class="k63-ch-pri">
@@ -429,6 +435,10 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <text v-else class="k63-ch-sec-val font-mono-num">{{ money(d.cardSpend || 0) }}</text>
             <text v-if="!pending && !failed && hasMemberSplit && Number(d.memberGiftSpend) > 0" class="text-[11px] text-[#9EA6BA] font-mono-num truncate" data-qa="boss-ch-member-gift">含赠送 {{ fmtMacro(d.memberGiftSpend) }}</text>
           </view>
+        </view>
+        <view v-if="!pending && !failed && ((d.otherRev || 0) !== 0 || (d.nonRevAmount || 0) !== 0)" class="pt-2 mt-2 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px] font-mono-num" data-qa="boss-ch-custom-bar">
+          <text v-if="(d.otherRev || 0) !== 0" class="text-[#CFD6E6] truncate">其他实收 {{ money(d.otherRev || 0) }}{{ customRevItems.length ? ('（' + customRevItems.map((x: any) => x.name).join('/') + '）') : '' }}</text>
+          <text v-if="(d.nonRevAmount || 0) !== 0" class="text-[#8E95A8] shrink-0">非实收 {{ money(d.nonRevAmount || 0) }}</text>
         </view>
       </view>
     </view>

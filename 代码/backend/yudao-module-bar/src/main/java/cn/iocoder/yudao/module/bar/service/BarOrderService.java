@@ -3917,6 +3917,11 @@ public class BarOrderService {
                         BarPaymentDO split = new BarPaymentDO();
                         split.setOrderId(to.getId());
                         split.setMethod(p.getMethod());
+                        // 1.3.0 Slice 3 (Carbon P0-1)：完整继承支付方式快照四列，严防非实收/0%业绩/禁退锁在转单分拆后失效
+                        split.setPayMethodId(p.getPayMethodId());
+                        split.setPayMethodName(p.getPayMethodName());
+                        split.setCountInRev(p.getCountInRev() == null ? Boolean.TRUE : p.getCountInRev());
+                        split.setPerfRatio(p.getPerfRatio() == null ? 100 : p.getPerfRatio());
                         split.setAmount(take);
                         split.setRefundedAmount(0);
                         split.setStatus(BarPaymentDO.STATUS_RECEIVED);

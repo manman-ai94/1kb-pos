@@ -55,4 +55,7 @@ public class BarMemberTxnDO extends BaseDO {
     private String requestId;
     /** 1.0.0 Batch 2（4C）：通过真实支付通道完成扣费的扫码储值/退款流水号（biz_scene=2）；线下手工记账为空 */
     private String channelTxnNo;
+    /** 1.3.0 Slice 3：充值/撤回冻结的支付方式 ID 与名称 */
+    private Long payMethodId;
+    private String payMethodName;
 }

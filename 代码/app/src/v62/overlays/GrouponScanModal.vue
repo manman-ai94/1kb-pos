@@ -5,10 +5,10 @@ defineOptions({ options: { virtualHost: true } })
 // - 支持抖音券 / 美团券 / 系统赠送商品券（1K...），扫码、输码或手机号查券一键核销
 // - 结账页打钩团购点验券：锁定 targetItem 直接抵扣，不重复挂单
 // - 结账页未打钩点验券：扫码或确认时若本桌有已点待验券团购商品，弹窗询问是否抵扣该已点团购商品
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, activeSubBill } from '../core'
 import { renderTableDetailSheet, scanVerifyGrouponNow } from '../logic/tables'
-import { live, whoNow, memberCouponsByPhone, loadPay, redeemVoucherNow, redeemVoucherBatchNow, refreshTables, isQuickCheckout, checkoutOrderId, quickCheckoutSubBill, quickCheckoutUnpaidYuan, quickCheckoutSettled, finishQuickCheckout } from '../live'
+import { live, whoNow, fetchPayMethods, memberCouponsByPhone, loadPay, redeemVoucherNow, redeemVoucherBatchNow, refreshTables, isQuickCheckout, checkoutOrderId, quickCheckoutSubBill, quickCheckoutUnpaidYuan, quickCheckoutSettled, finishQuickCheckout } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import {
@@ -30,7 +30,18 @@ const props = defineProps<{
 }>()
 const state = coreState as any
 
-const grouponSets = computed<any[]>(() => (state.menu || []).filter((m: any) => m.isGroupPkg))
+// 1.3.0 Slice 3：美团券与抖音券独立开关（从支付方式配置读取）
+const meituanOn = ref(true)
+const douyinOn = ref(true)
+const grouponSets = computed<any[]>(() =>
+  (state.menu || []).filter((m: any) => {
+    if (!m.isGroupPkg) return false
+    const pf = Number(m._platform || (m.specs && String(m.specs[0]).includes('抖音') ? 2 : 1))
+    if (pf === 1 && !meituanOn.value) return false
+    if (pf === 2 && !douyinOn.value) return false
+    return true
+  }),
+)
 const pendingList = computed<any[]>(() => Array.isArray(props.pendingGrouponItems) ? props.pendingGrouponItems.filter((x: any) => x && x.isGroupPkg && !x.paidOnline) : [])
 const lockedTarget = computed<any>(() => (props.targetItem && props.targetItem.isGroupPkg ? props.targetItem : null))
 const preferredPending = computed<any>(() =>
@@ -94,6 +105,18 @@ function grouponSummaryOf(m: any): string {
   return describeGrouponSet(m, state.menu || []).summary
 }
 
+// 1.3.0 Slice 3 (Carbon P1-4)：当美团/抖音独立开关异步更新 grouponSets 时，联动清理被停用的选中项并在仅剩 1 套餐时自动补选
+watch(grouponSets, (list) => {
+  if (lockedTarget.value) return
+  const validIds = list.map((m: any) => String(m._gid || m.id))
+  if (selectedId.value && !validIds.includes(selectedId.value)) {
+    selectedId.value = ''
+  }
+  if (!selectedId.value && validIds.length === 1) {
+    selectedId.value = validIds[0]
+  }
+})
+
 const isMemberCouponCode = computed(() => /^1K/i.test(code.value.trim()))
 const canSubmit = computed(() => {
   const clean = code.value.trim()
@@ -151,7 +174,16 @@ async function queryMemberCoupons(overridePhone?: string) {
   coupons.value = all.filter((c: any) => c.phone === clean && Number(c.status) === 0)
 }
 
-onMounted(() => {
+onMounted(async () => {
+  if (live.on) {
+    fetchPayMethods('pos_order').then((pms) => {
+      // Carbon P1-5：合法空数组 [] 也必须覆盖，不能用 pms.length 守卫退回全开
+      if (Array.isArray(pms)) {
+        meituanOn.value = pms.some((x) => x.code === 'meituan')
+        douyinOn.value = pms.some((x) => x.code === 'douyin')
+      }
+    }).catch(() => {})
+  }
   const tbl = (state.tables || []).find((x: any) => x.id === props.tid)
   const mem = (tmp as any)._lastVerifyPhone
   const curWho = whoNow()

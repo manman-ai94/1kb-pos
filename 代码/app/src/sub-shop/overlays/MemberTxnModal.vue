@@ -98,12 +98,14 @@ function txnTypeLabel(t: number): string {
   return '记录'
 }
 
-function payMethodLabel(m: number | null): string {
+function payMethodLabel(m: number | null, name?: string | null): string {
+  if (name && String(name).trim()) return String(name).trim()
   if (m === 1) return '微信'
   if (m === 2) return '支付宝'
   if (m === 3) return '现金'
   if (m === 4) return '团购'
   if (m === 5) return '会员卡'
+  if (m === 90) return '自定义支付'
   return ''
 }
 
@@ -287,7 +289,7 @@ onMounted(() => {
             </view>
             <view class="flex items-center justify-between gap-2 text-[10.5px] text-[#8E95A8]">
               <text class="truncate">
-                {{ [r.tableNo ? r.tableNo + '桌' : '后台', r.marketingName ? '营销:' + r.marketingName : '', r.waiterName ? '经手:' + r.waiterName : '', payMethodLabel(r.payMethod)].filter(Boolean).join(' · ') }}
+                {{ [r.tableNo ? r.tableNo + '桌' : '后台', r.marketingName ? '营销:' + r.marketingName : '', r.waiterName ? '经手:' + r.waiterName : '', payMethodLabel(r.payMethod, r.payMethodName)].filter(Boolean).join(' · ') }}
               </text>
               <text class="font-mono-num shrink-0">{{ fmtTime(r.operatedAt) }}</text>
             </view>

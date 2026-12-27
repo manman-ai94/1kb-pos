@@ -639,4 +639,14 @@ public interface ErrorCodeConstants {
     ErrorCode OUTPUT_DEPT_NOT_EXISTS = new ErrorCode(1_100_059_001, "出品部门不存在");
     ErrorCode OUTPUT_DEPT_NAME_DUPLICATE = new ErrorCode(1_100_059_002, "已经有同名的出品部门");
 
+    // ========== 1.3.0 Slice 3 独立支付方式 1_100_059_020+ ==========
+    ErrorCode PAY_METHOD_NOT_EXISTS = new ErrorCode(1_100_059_020, "支付方式不存在");
+    ErrorCode PAY_METHOD_DISABLED = new ErrorCode(1_100_059_021, "支付方式「{}」未启用或当前场景不可用");
+    ErrorCode PAY_METHOD_BUILTIN_LOCKED = new ErrorCode(1_100_059_022, "系统内置支付方式不可删除");
+    ErrorCode PAY_METHOD_NAME_DUPLICATE = new ErrorCode(1_100_059_023, "已经有同名的支付方式");
+    ErrorCode PAY_METHOD_SCAN_FORBIDDEN = new ErrorCode(1_100_059_024, "自定义线下支付方式禁止在客人扫码端开启");
+    ErrorCode PAY_METHOD_REFUND_FORBIDDEN = new ErrorCode(1_100_059_025, "支付方式「{}」已关闭退款功能，无法退款");
+    ErrorCode PAY_METHOD_RATIO_INVALID = new ErrorCode(1_100_059_026, "业绩占比须为 0 到 100 之间的整数");
+    ErrorCode PAY_METHOD_TOO_MANY = new ErrorCode(1_100_059_027, "自定义支付方式最多创建 30 个");
+
 }

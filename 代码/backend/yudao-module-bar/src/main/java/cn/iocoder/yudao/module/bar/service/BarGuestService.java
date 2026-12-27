@@ -53,6 +53,8 @@ public class BarGuestService {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarPayMethodService payMethodService;
+    @Resource
     private BarLiveService liveService;
     @Resource
     private BarPermService permService;
@@ -254,10 +256,11 @@ public class BarGuestService {
                     m.setLastProductId(last.getProductId());
                 }
             }
-            // 1.0.0 Batch 1：客人可自助下单条件 = 模拟到账开启 OR 门店已配置就绪的支付通道路由
+            // 1.0.0 Batch 1 + 1.3.0 Slice 3 (Carbon P0-2)：客人可自助下单须同时满足通道/模拟就绪 且 微信扫码点单开关开启
             Long tid = TenantContextHolder.getRequiredTenantId();
-            m.setCanOrder(payService.isFakePayEnabled()
-                    || routeService.isChannelReadyForShop(tid, BarPayMerchantRouteDO.SCENE_GUEST_MP));
+            m.setCanOrder((payService.isFakePayEnabled()
+                    || routeService.isChannelReadyForShop(tid, BarPayMerchantRouteDO.SCENE_GUEST_MP))
+                    && payMethodService.isScanOrderEnabled(BarPaymentDO.METHOD_WECHAT));
             return m;
         });
     }
@@ -364,6 +367,8 @@ public class BarGuestService {
             if (useChannel && !routeService.isChannelReadyForShop(tenantId, BarPayMerchantRouteDO.SCENE_GUEST_MP)) {
                 throw exception(GUEST_PAY_NOT_READY);
             }
+            // 1.3.0 Slice 3 (Carbon P0-2)：在任何开台/落批次事务之前强校扫码点单开关，杜绝在座桌免付白挂菜出单
+            payMethodService.resolveForScanOrder(BarPaymentDO.METHOD_WECHAT, null);
             List<BarOrderDO> orders = ordersOn(table);
             BarOrderDO main = orders.stream().filter(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus())).findFirst()
                     .orElse(orders.isEmpty() ? null : orders.get(0));
@@ -406,7 +411,7 @@ public class BarGuestService {
                 Long payId;
                 try {
                     payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                            () -> payService.payItems(realOrderId, BarPaymentDO.METHOD_WECHAT, rows.stream().map(BarOrderItemDO::getId).toList(), finalPayRid));
+                            () -> payService.payItemsForGuest(realOrderId, BarPaymentDO.METHOD_WECHAT, null, rows.stream().map(BarOrderItemDO::getId).toList(), finalPayRid));
                     // Helium P1-5：回传金额与实时任务标题统一对齐 payItems 实际创建的收款金额（含自动抹零/优惠）
                     BarPaymentDO actualPay = payId == null ? null : paymentMapper.selectById(payId);
                     if (actualPay != null && actualPay.getAmount() != null) {
@@ -610,6 +615,8 @@ public class BarGuestService {
             if (!tableRuleService.isProductVisible(fromRule, giftProd.getId())) {
                 throw exception(TABLE_PRODUCT_HIDDEN, giftProd.getName());
             }
+            // 1.3.0 Slice 3 (Carbon P0-2 + Helium P1-4)：跨桌赠酒在创建真通道订单或落受赠桌批次前统一强校微信扫码点单开关
+            payMethodService.resolveForScanOrder(BarPaymentDO.METHOD_WECHAT, null);
             // Helium P0-#3：真通道跨桌赠酒走独立支付意图（bar_pay_channel_txn），付款前绝不往受赠桌 B2 落批次/明细/待付单，彻底杜绝恶意锁死邻桌结账
             if (useChannel) {
                 BarProductDO prod = giftProd;
@@ -690,7 +697,7 @@ public class BarGuestService {
                 }
                 final String finalPayRid = payRid;
                 Long payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                        () -> payService.payItems(row.getOrderId(), BarPaymentDO.METHOD_WECHAT, List.of(row.getId()), finalPayRid));
+                        () -> payService.payItemsForGuest(row.getOrderId(), BarPaymentDO.METHOD_WECHAT, null, List.of(row.getId()), finalPayRid));
                 try {
                     cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                             () -> { payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT); return null; });

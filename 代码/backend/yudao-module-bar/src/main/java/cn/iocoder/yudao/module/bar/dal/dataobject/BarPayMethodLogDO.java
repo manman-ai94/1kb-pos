@@ -31,5 +31,10 @@ public class BarPayMethodLogDO extends BaseDO {
     /** 改的时候是哪一班 */
     private Long shiftId;
     private String requestId;
+    /** 1.3.0 Slice 3：原/目标支付方式 ID 与名称留痕 */
+    private Long fromPayMethodId;
+    private Long toPayMethodId;
+    private String fromPayMethodName;
+    private String toPayMethodName;
 
 }

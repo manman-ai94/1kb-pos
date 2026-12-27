@@ -254,8 +254,11 @@ export async function refreshTables(): Promise<void> {
     const tno = String(tp.tableNo || '').trim()
     if (!tno) return
     const m = tp.payMethod
-    const payLabel = m === 2 ? '支付宝已付' : m === 3 ? '现金已付' : '微信已付'
-    const payDotCls = m === 2 ? 'k63-td-ch-ali' : m === 3 ? 'k63-td-ch-cash' : 'k63-td-ch-wx'
+    const rawPayName = String(tp.payMethodName || '').trim()
+    const payLabel = rawPayName
+      ? (rawPayName.endsWith('已付') ? rawPayName : rawPayName + '已付')
+      : (m === 2 ? '支付宝已付' : m === 3 ? '现金已付' : m === 90 ? '自定义已付' : '微信已付')
+    const payDotCls = m === 2 ? 'k63-td-ch-ali' : (m === 3 || m === 90) ? 'k63-td-ch-cash' : 'k63-td-ch-wx'
     const pri = yuan(tp.principalDelta || 0)
     const gif = yuan(tp.giftDelta || 0)
     const item = {
@@ -561,7 +564,7 @@ export async function refreshMenu() {
   })
   // 团购套餐：原型里是酒单上"团购"那一类（只有套餐；代金券是结账时记的，原型里没有）
   const sets = (rawGroupons || []).filter((g: any) => g.type === 1 && g.enabled)
-  sets.forEach((g: any) => list.push({ id: 'g' + g.id, _gid: g.id, _cat: '团购', cat: '团购', name: g.name, en: '', price: yuan(g.price), soldOut: false, featured: false, sales: 0, abv: 0, sweet: 0, fresh: 0, desc: g.text || '', comm: '', specs: [PLATFORM[g.platform] + '券核销'], isBottle: false, isGroupPkg: true, _specs: [], _contents: g.contents || [] } as any))
+  sets.forEach((g: any) => list.push({ id: 'g' + g.id, _gid: g.id, _platform: g.platform, _cat: '团购', cat: '团购', name: g.name, en: '', price: yuan(g.price), soldOut: false, featured: false, sales: 0, abv: 0, sweet: 0, fresh: 0, desc: g.text || '', comm: '', specs: [PLATFORM[g.platform] + '券核销'], isBottle: false, isGroupPkg: true, _specs: [], _contents: g.contents || [] } as any))
   // 点单页酒名下面的"提成 8%""提成 固定 ¥80"（照原型）：开通了业绩提成才有，照现在的规则写
   if (rule) {
     const pct = rule.rateBp ? (rule.rateBp % 100 ? (rule.rateBp / 100).toFixed(1) : String(rule.rateBp / 100)) + '%' : ''
@@ -1342,7 +1345,7 @@ export async function loadOrderPaymentsForRefund(orderId: number) {
     .map((p: any) => ({
       id: p.id,
       method: p.method,
-      label: METHOD_LABEL[p.method] || '其他支付',
+      label: p.payMethodName || METHOD_LABEL[p.method] || '其他支付',
       amount: yuan(p.amount),
       refunded: yuan(p.refundedAmount || 0),
       refundable: yuan(p.amount - (p.refundedAmount || 0)),

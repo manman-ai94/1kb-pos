@@ -557,46 +557,58 @@ public class BarStatsService {
         return m;
     }
 
-    /** 一段营业日里落袋的实收：不算会员卡消费（6.3 看板、记账、小结统一口径） */
+    /** 一段营业日里落袋的实收：不算会员卡消费与非实收支付方式（count_in_rev=0） */
     public int receivedCash(DateRange range) {
-        return money(range).withoutMember().net();
+        return money(range).revenueOnly().net();
     }
 
-    /** 一段营业日里的实收 = 收到的 − 退掉的 */
+    /** 一段营业日里的实收 = 收到的 − 退掉的（剔除 count_in_rev=0 的非实收方式） */
     public int received(DateRange range) {
-        return money(range).net();
+        return money(range).withRevOnly().net();
     }
 
-    /** 一段营业日里各种收款方式的实收（收到的 − 退掉的）。键：1 微信 2 支付宝 3 现金 4 团购券 */
+    /** 一段营业日里各种计入实收方式的净额（收到的 − 退掉的，剔除 count_in_rev=0）。键：1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 自定义实收 */
     public Map<Integer, Integer> receivedByMethod(DateRange range) {
         Money m = money(range);
         Map<Integer, Integer> byMethod = new TreeMap<>();
-        m.payments.forEach(p -> byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum));
-        m.refunds.forEach(r -> byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum));
+        m.payments.forEach(p -> {
+            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod()) || p.countsInRevenue()) {
+                byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum);
+            }
+        });
+        m.refunds.forEach(r -> {
+            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod()) || r.countsInRevenue()) {
+                byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum);
+            }
+        });
         return byMethod;
     }
 
-    /** 某一个营业日里、早于 before 这一刻的落袋实收（不算会员卡消费） */
+    /** 某一个营业日里、早于 before 这一刻的落袋实收（不算会员卡消费与 count_in_rev=0 非实收方式） */
     public int receivedBeforeCash(LocalDate date, LocalDateTime before) {
         long in = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                         .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                         .ne(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                        .ne(BarPaymentDO::getCountInRev, false)
                         .eq(BarPaymentDO::getBizDate, date).lt(BarPaymentDO::getPaidAt, before))
                 .stream().mapToLong(BarPaymentDO::getAmount).sum();
         long out = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
                         .ne(BarRefundDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                        .ne(BarRefundDO::getCountInRev, false)
                         .eq(BarRefundDO::getBizDate, date).lt(BarRefundDO::getRefundedAt, before))
                 .stream().mapToLong(BarRefundDO::getAmount).sum();
         return Math.toIntExact(in - out);
     }
 
-    /** 某一个营业日里、早于 before 这一刻的实收（"跟上周同一天比，只比到同一个钟点"用，小结也用） */
+    /** 某一个营业日里、早于 before 这一刻的实收（"跟上周同一天比，只比到同一个钟点"用，小结也用；剔除 count_in_rev=0） */
     public int receivedBefore(LocalDate date, LocalDateTime before) {
         long in = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                         .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                        .ne(BarPaymentDO::getCountInRev, false)
                         .eq(BarPaymentDO::getBizDate, date).lt(BarPaymentDO::getPaidAt, before))
                 .stream().mapToLong(BarPaymentDO::getAmount).sum();
         long out = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                        .ne(BarRefundDO::getCountInRev, false)
                         .eq(BarRefundDO::getBizDate, date).lt(BarRefundDO::getRefundedAt, before))
                 .stream().mapToLong(BarRefundDO::getAmount).sum();
         return Math.toIntExact(in - out);
@@ -613,7 +625,7 @@ public class BarStatsService {
         board.setBizDate(today);
         board.setWeekday(today.getDayOfWeek().getValue());
         Money all = money(day);
-        Money cashOnly = all.withoutMember();
+        Money cashOnly = all.revenueOnly();
         board.setToday(cashOnly.net());
         // 跟上周同一个营业日比，只比到上周的这个钟点，不然拿半天比一整天不公平（与 pulse/交班单统一剔除会员卡消费）
         board.setLastWeekSameTime(receivedBeforeCash(today.minusDays(7), now.minusDays(7)));
@@ -636,16 +648,20 @@ public class BarStatsService {
             hourly = new int[(int) Math.max(1, span)];
         }
         for (BarPaymentDO p : all.payments) {
-            if (hourly.length > 0 && !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod())) {
+            if (hourly.length > 0 && p.countsInRevenue()) {
                 hourly[hourOf(start, p.getPaidAt(), hourly.length)] += p.getAmount();
             }
-            byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum);
+            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod()) || p.countsInRevenue()) {
+                byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum);
+            }
         }
         for (BarRefundDO r : all.refunds) {
-            if (hourly.length > 0 && !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod())) {
+            if (hourly.length > 0 && r.countsInRevenue()) {
                 hourly[hourOf(start, r.getRefundedAt(), hourly.length)] -= r.getAmount();
             }
-            byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum);
+            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod()) || r.countsInRevenue()) {
+                byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum);
+            }
             refundTotal += r.getAmount();
         }
         board.setDayStart(start);
@@ -779,17 +795,72 @@ public class BarStatsService {
                 points.add(new PulsePoint("W" + w, receivedCash(seg), orderCount(seg)));
             }
         }
-        // 6.3 看板上的"实收"只算落袋的四个渠道（微信、支付宝、现金、团购）：会员卡消费是扣以前充进来的钱，单列，不算进实收。
-        // 大数字、走势的每个点、对比的基线、近几期都是这一个口径（Gemini 0.6.0 验收定的）；各方式的明细里照样带着卡消费那一项
+        // 6.3 → 1.3.0 Slice 3：看板大数字 rev = 所有 countInRev=true 且非会员卡的渠道净额之和（含微信/支付宝/现金/美团/抖音/其他计入实收），
+        // 非实收（countInRev=false）单列 nonRevAmount，会员消费单列 memberSpend，保证 看板大数字 === 各实收渠道之和 恒等式 0 分尾差
         Money all = money(whole);
-        Money money = all.withoutMember();
+        Money money = all.revenueOnly();
         Map<Integer, Integer> byMethod = new TreeMap<>();
-        all.payments.forEach(p -> byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum));
-        all.refunds.forEach(r -> byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum));
+        Map<String, MethodStat> statMap = new LinkedHashMap<>();
+        int otherRev = 0;
+        int nonRevAmount = 0;
+        for (BarPaymentDO p : all.payments) {
+            int amt = nz(p.getAmount());
+            int m = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
+            boolean isMem = m == BarPaymentDO.METHOD_MEMBER;
+            boolean inRev = p.countsInRevenue();
+            if (isMem || inRev) {
+                byMethod.merge(m, amt, Integer::sum);
+            }
+            if (!isMem) {
+                if (inRev) {
+                    if (m == BarPaymentDO.METHOD_CUSTOM) {
+                        otherRev += amt;
+                    }
+                } else {
+                    nonRevAmount += amt;
+                }
+            }
+            addMethodStat(statMap, p.getPayMethodId(), p.getPayMethodName(), m, p.getGrouponPlatform(), inRev, amt);
+        }
+        // 为老数据退款（无 grouponPlatform）按原 paymentId 补齐平台归属
+        Map<Long, Integer> refundPlatformMap = new HashMap<>();
+        Set<Long> grouponRefPayIds = all.refunds.stream()
+                .filter(r -> Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(r.getMethod()) && r.getPaymentId() != null)
+                .map(BarRefundDO::getPaymentId).collect(java.util.stream.Collectors.toSet());
+        if (!grouponRefPayIds.isEmpty()) {
+            paymentMapper.selectBatchIds(grouponRefPayIds).forEach(gp -> {
+                if (gp != null && gp.getId() != null) {
+                    refundPlatformMap.put(gp.getId(), gp.getGrouponPlatform());
+                }
+            });
+        }
+        for (BarRefundDO r : all.refunds) {
+            int amt = nz(r.getAmount());
+            int m = r.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : r.getMethod();
+            boolean isMem = m == BarPaymentDO.METHOD_MEMBER;
+            boolean inRev = r.countsInRevenue();
+            if (isMem || inRev) {
+                byMethod.merge(m, -amt, Integer::sum);
+            }
+            if (!isMem) {
+                if (inRev) {
+                    if (m == BarPaymentDO.METHOD_CUSTOM) {
+                        otherRev -= amt;
+                    }
+                } else {
+                    nonRevAmount -= amt;
+                }
+            }
+            Integer gPlat = r.getPaymentId() == null ? null : refundPlatformMap.get(r.getPaymentId());
+            addMethodStat(statMap, r.getPayMethodId(), r.getPayMethodName(), m, gPlat, inRev, -amt);
+        }
         List<BarOrderSettleDO> settles = settleService.listByDates(whole);
         out.setRev(money.net());
         out.setOrders(settles.stream().mapToInt(BarSettleService::sign).sum());
         out.setMethods(byMethod);
+        out.setOtherRev(otherRev);
+        out.setNonRevAmount(nonRevAmount);
+        out.setMethodItems(statMap.values().stream().filter(ms -> ms.getAmount() != 0).toList());
         // 本月：只画每一周收了多少（W1、W2……）。以前末尾还接一个"本月"的合计点，比哪一周都高一大截，线的末端直冲上去（Gemini 拍板去掉）；合计在上面的大数字里
         List<LocalDateTime> marks = null;
         if (!byMonth && !byWeek) {
@@ -977,9 +1048,9 @@ public class BarStatsService {
         return marks;
     }
 
-    /** 某个营业日里，到每个时刻为止累计收了多少（收到的 − 退掉的）。marks 是那一天里的几个时刻，从早到晚 */
+    /** 某个营业日里，到每个时刻为止累计收了多少（收到的 − 退掉的，剔除会员卡与非实收）。marks 是那一天里的几个时刻，从早到晚 */
     private int[] cumulativeAt(LocalDate day, List<LocalDateTime> marks) {
-        Money m = money(BarBizDayService.day(day)).withoutMember();
+        Money m = money(BarBizDayService.day(day)).revenueOnly();
         int[] out = new int[marks.size()];
         for (int i = 0; i < marks.size(); i++) {
             LocalDateTime t = marks.get(i);
@@ -1019,8 +1090,14 @@ public class BarStatsService {
         private int rev;
         /** 结了几单 */
         private int orders;
-        /** 各渠道实收。键：1 微信 2 支付宝 3 现金 4 团购券 */
+        /** 各渠道实收。键：1 微信 2 支付宝 3 现金 4 团购券 5 会员卡 90 其他计入实收 */
         private Map<Integer, Integer> methods;
+        /** 1.3.0 Slice 3：计入实收的自定义方式合计（分），可下钻 methodItems */
+        private int otherRev;
+        /** 1.3.0 Slice 3：关闭「计入实收」的非会员支付方式合计（分），单列非实收/优惠 */
+        private int nonRevAmount;
+        /** 1.3.0 Slice 3：全支付方式明细（区分美团券/抖音券/自定义实收/非实收） */
+        private List<MethodStat> methodItems;
         private List<PulsePoint> points;
         /** 这一段从哪个营业日到哪个营业日 */
         private LocalDate from;
@@ -1123,15 +1200,50 @@ public class BarStatsService {
         return value == null ? 0 : value;
     }
 
+    @Data
+    public static class MethodStat {
+        private Long payMethodId;
+        private String name;
+        private int legacyMethod;
+        private Integer grouponPlatform;
+        private boolean countInRev;
+        private int amount;
+    }
+
+    private static void addMethodStat(Map<String, MethodStat> map, Long payMethodId, String frozenName,
+                                      int legacyMethod, Integer grouponPlatform, boolean countInRev, int delta) {
+        String name = BarPayMethodService.displayName(frozenName, legacyMethod, grouponPlatform);
+        String key = (payMethodId != null ? "id:" + payMethodId : "m:" + legacyMethod + ":" + (grouponPlatform == null ? 0 : grouponPlatform))
+                + ":" + (countInRev ? "1" : "0");
+        MethodStat st = map.computeIfAbsent(key, k -> {
+            MethodStat x = new MethodStat();
+            x.setPayMethodId(payMethodId);
+            x.setName(name);
+            x.setLegacyMethod(legacyMethod);
+            x.setGrouponPlatform(grouponPlatform);
+            x.setCountInRev(countInRev);
+            return x;
+        });
+        st.setAmount(st.getAmount() + delta);
+    }
+
     private static class Money {
         List<BarPaymentDO> payments = List.of();
         List<BarRefundDO> refunds = List.of();
 
-        /** 去掉会员卡消费（和退回卡里的）以后的那一份 */
-        Money withoutMember() {
+        /** 去掉会员卡消费（和退回卡里的）以及 countInRev=false 非实收方式以后的那一份 */
+        Money revenueOnly() {
             Money m = new Money();
-            m.payments = payments.stream().filter(x -> !Objects.equals(x.getMethod(), BarPaymentDO.METHOD_MEMBER)).toList();
-            m.refunds = refunds.stream().filter(x -> !Objects.equals(x.getMethod(), BarPaymentDO.METHOD_MEMBER)).toList();
+            m.payments = payments.stream().filter(BarPaymentDO::countsInRevenue).toList();
+            m.refunds = refunds.stream().filter(BarRefundDO::countsInRevenue).toList();
+            return m;
+        }
+
+        /** 保留会员卡消费与计入实收方式，仅剔除 countInRev=false 非实收方式 */
+        Money withRevOnly() {
+            Money m = new Money();
+            m.payments = payments.stream().filter(p -> Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod()) || p.countsInRevenue()).toList();
+            m.refunds = refunds.stream().filter(r -> Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod()) || r.countsInRevenue()).toList();
             return m;
         }
 

@@ -124,6 +124,8 @@ public class BarMemberController {
             vo.setGiftDelta(t.getGiftDelta());
             vo.setPointsDelta(t.getPointsDelta() == null ? 0 : t.getPointsDelta());
             vo.setPayMethod(t.getPayMethod());
+            vo.setPayMethodId(t.getPayMethodId());
+            vo.setPayMethodName(t.getPayMethodName());
             vo.setOrderId(t.getOrderId());
             vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
             vo.setUndoStatus(t.getUndoStatus() == null ? (Boolean.TRUE.equals(t.getUndone()) ? 2 : 0) : t.getUndoStatus());
@@ -148,7 +150,7 @@ public class BarMemberController {
         permService.requireCash("会员充值");
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                 () -> memberService.topupByCardOrPhone(reqVO.getCardId(), reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
-                        reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId())));
+                        reqVO.getPayMethodId(), reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId())));
     }
 
     @PostMapping("/topup-channel-create")
@@ -192,6 +194,8 @@ public class BarMemberController {
             vo.setPrincipalDelta(t.getPrincipalDelta());
             vo.setGiftDelta(t.getGiftDelta());
             vo.setPayMethod(t.getPayMethod());
+            vo.setPayMethodId(t.getPayMethodId());
+            vo.setPayMethodName(t.getPayMethodName());
             vo.setStaffId(t.getStaffId());
             Long whoId = t.getStaffId() != null ? t.getStaffId() : t.getOperatorId();
             vo.setStaffName(whoId == null ? null : names.computeIfAbsent(whoId, staffNameService::getNickname));
@@ -790,6 +794,8 @@ public class BarMemberController {
         private Integer giftDelta;
         private Integer pointsDelta;
         private Integer payMethod;
+        private Long payMethodId;
+        private String payMethodName;
         private Long orderId;
         private Boolean undone;
         /** 0 正常 1 通道原路退款中 2 已撤销 */
@@ -814,9 +820,10 @@ public class BarMemberController {
         private Integer principal;
         /** 赠送，分。不填是 0 */
         private Integer gift;
-        /** 1 微信 2 支付宝 3 现金 */
-        @NotNull(message = "请选怎么收的钱")
+        /** 1 微信 2 支付宝 3 现金 90 自定义（或直接传 payMethodId） */
         private Integer payMethod;
+        /** 1.3.0 Slice 3：指定支付方式 ID（bar_pay_method.id） */
+        private Long payMethodId;
         /** 0.6.4 业绩归属员工：充值的本金算他的业绩和提成。不传就是现在登录的这个人；要是这家店的员工 */
         private Long staffId;
         /** 0.6.4 在哪一桌充的（桌台内充卡带桌号）。不传就是无桌散充 */
@@ -943,6 +950,8 @@ public class BarMemberController {
         private Integer principalDelta;
         private Integer giftDelta;
         private Integer payMethod;
+        private Long payMethodId;
+        private String payMethodName;
         private Long staffId;
         private String staffName;
         private String tableNo;

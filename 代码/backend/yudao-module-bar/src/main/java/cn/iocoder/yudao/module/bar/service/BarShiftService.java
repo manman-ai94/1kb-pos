@@ -654,13 +654,17 @@ public class BarShiftService {
         Map<Long, OperatorLine> operators = new LinkedHashMap<>();
 
         // 收款：到账时记在这一班的
+        Map<String, BarShiftDO.MethodLine> methodDetailMap = new LinkedHashMap<>();
         List<BarPaymentDO> payments = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                 .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED).eq(BarPaymentDO::getShiftId, shiftId)
                 .orderByAsc(BarPaymentDO::getId));
         for (BarPaymentDO p : payments) {
-            addByMethod(r, p.getMethod(), nz(p.getAmount()));
-            if (Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(p.getMethod())) {
-                r.setCashIn(r.getCashIn() + nz(p.getAmount()));
+            int amt = nz(p.getAmount());
+            boolean inRev = p.countsInRevenue();
+            addByMethod(r, p.getMethod(), inRev, amt);
+            addMethodDetail(methodDetailMap, p.getPayMethodId(), p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform(), inRev, amt);
+            if (Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(p.getMethod()) && inRev) {
+                r.setCashIn(r.getCashIn() + amt);
             }
         }
 
@@ -675,12 +679,26 @@ public class BarShiftService {
         payments.stream().filter(BarShiftService::isCoupon).forEach(p -> orderIds.add(p.getOrderId()));
         Map<Long, String> tableNos = tableNos(orderIds);
 
+        Map<Long, Integer> refundPlatformMap = new HashMap<>();
+        Set<Long> refGrouponPayIds = refunds.stream()
+                .filter(f -> Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(f.getMethod()) && f.getPaymentId() != null)
+                .map(BarRefundDO::getPaymentId).collect(Collectors.toSet());
+        if (!refGrouponPayIds.isEmpty()) {
+            paymentMapper.selectBatchIds(refGrouponPayIds).forEach(gp -> {
+                if (gp != null && gp.getId() != null) {
+                    refundPlatformMap.put(gp.getId(), gp.getGrouponPlatform());
+                }
+            });
+        }
         for (BarRefundDO f : refunds) {
             int amount = nz(f.getAmount());
-            addByMethod(r, f.getMethod(), -amount);
+            boolean inRev = f.countsInRevenue();
+            addByMethod(r, f.getMethod(), inRev, -amount);
+            Integer gPlat = f.getPaymentId() == null ? null : refundPlatformMap.get(f.getPaymentId());
+            addMethodDetail(methodDetailMap, f.getPayMethodId(), f.getPayMethodName(), f.getMethod(), gPlat, inRev, -amount);
             r.setRefundCount(r.getRefundCount() + 1);
             r.setRefundAmount(r.getRefundAmount() + amount);
-            if (Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(f.getMethod())) {
+            if (Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(f.getMethod()) && inRev) {
                 r.setCashRefund(r.getCashRefund() + amount);
             }
             OperatorLine op = operator(operators, f.getRefundedBy(), names);
@@ -690,6 +708,7 @@ public class BarShiftService {
             line.setOrderId(f.getOrderId());
             line.setTableNo(tableNos.getOrDefault(f.getOrderId(), ""));
             line.setMethod(f.getMethod());
+            line.setPayMethodName(BarPayMethodService.displayName(f.getPayMethodName(), f.getMethod(), gPlat));
             line.setAmount(amount);
             line.setReason(f.getReason());
             line.setAfterSettle(Boolean.TRUE.equals(f.getAfterSettle()));
@@ -697,7 +716,8 @@ public class BarShiftService {
             line.setRefundedAt(f.getRefundedAt());
             r.getRefunds().add(line);
         }
-        r.setReceived(r.getWechat() + r.getAlipay() + r.getCash() + r.getGroupon());
+        r.setReceived(r.getWechat() + r.getAlipay() + r.getCash() + r.getGroupon() + r.getOtherRev());
+        r.getMethodDetails().addAll(methodDetailMap.values().stream().filter(ml -> ml.getAmount() != 0).toList());
 
         // 单数、打折、减免、抹零、预设优惠（打折满减）：从结清记录算，结清正、反结账负（反结账把冲掉的那次结清原样抄了一份，正好抵掉）。
         // 四样各记在给的人头上（反结账记录也抄了这四个人，冲回原来那几个人头上）
@@ -896,7 +916,8 @@ public class BarShiftService {
         Map<String, GrouponRow> rows = new HashMap<>();
         Map<Long, GrouponLine> lines = new LinkedHashMap<>();
         for (BarPaymentDO p : payments) {
-            if (!isCoupon(p)) {
+            // Helium P1-2 / Carbon P2-3：仅统计计入实收的团购券，确保 Σ grouponRows == r.groupon 严格守恒
+            if (!isCoupon(p) || !p.countsInRevenue()) {
                 continue;
             }
             int amount = nz(p.getAmount());
@@ -936,9 +957,9 @@ public class BarShiftService {
             }
         }
 
-        // 本班退的团购券：按它退的那一笔收款的平台、记法减
+        // 本班退的团购券：按它退的那一笔收款的平台、记法减（仅计入实收的团购退款）
         List<BarRefundDO> couponRefunds = refunds.stream()
-                .filter(f -> Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(f.getMethod())).toList();
+                .filter(f -> Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(f.getMethod()) && f.countsInRevenue()).toList();
         if (!couponRefunds.isEmpty()) {
             Set<Long> paymentIds = couponRefunds.stream().map(BarRefundDO::getPaymentId).filter(Objects::nonNull).collect(Collectors.toSet());
             Map<Long, BarPaymentDO> paid = paymentIds.isEmpty() ? java.util.Collections.emptyMap()
@@ -1096,14 +1117,45 @@ public class BarShiftService {
         return userId == null ? "" : names.computeIfAbsent(userId, staffNameService::getNickname);
     }
 
-    private static void addByMethod(Report r, Integer method, int amount) {
-        switch (method == null ? 0 : method) {
+    /**
+     * 1.3.0 Slice 3（Helium P0-1）：严禁让 legacy_method=90 掉进 default 团购分支，也严禁让 count_in_rev=0 混入实收与应有现金！
+     */
+    private static void addByMethod(Report r, Integer method, boolean countInRev, int amount) {
+        int m = method == null ? 0 : method;
+        if (m == BarPaymentDO.METHOD_MEMBER) {
+            r.setMember(r.getMember() + amount);
+            return;
+        }
+        if (!countInRev) {
+            r.setNonRevAmount(r.getNonRevAmount() + amount);
+            return;
+        }
+        switch (m) {
             case BarPaymentDO.METHOD_WECHAT -> r.setWechat(r.getWechat() + amount);
             case BarPaymentDO.METHOD_ALIPAY -> r.setAlipay(r.getAlipay() + amount);
             case BarPaymentDO.METHOD_CASH -> r.setCash(r.getCash() + amount);
-            case BarPaymentDO.METHOD_MEMBER -> r.setMember(r.getMember() + amount);
-            default -> r.setGroupon(r.getGroupon() + amount);
+            case BarPaymentDO.METHOD_GROUPON -> r.setGroupon(r.getGroupon() + amount);
+            case BarPaymentDO.METHOD_CUSTOM -> r.setOtherRev(r.getOtherRev() + amount);
+            default -> r.setOtherRev(r.getOtherRev() + amount);
         }
+    }
+
+    private static void addMethodDetail(Map<String, BarShiftDO.MethodLine> map, Long payMethodId, String frozenName,
+                                        Integer method, Integer grouponPlatform, boolean countInRev, int delta) {
+        int m = method == null ? 0 : method;
+        String label = BarPayMethodService.displayName(frozenName, m, grouponPlatform);
+        String key = (payMethodId != null ? "id:" + payMethodId : "m:" + m + ":" + (grouponPlatform == null ? 0 : grouponPlatform))
+                + ":" + (countInRev ? "1" : "0");
+        BarShiftDO.MethodLine ml = map.computeIfAbsent(key, k -> {
+            BarShiftDO.MethodLine x = new BarShiftDO.MethodLine();
+            x.setPayMethodId(payMethodId);
+            x.setName(label);
+            x.setLegacyMethod(m);
+            x.setGrouponPlatform(grouponPlatform);
+            x.setCountInRev(countInRev);
+            return x;
+        });
+        ml.setAmount(ml.getAmount() + delta);
     }
 
     private static int nz(Integer value) {

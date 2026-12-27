@@ -109,14 +109,14 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '工号、部门归属、月度赠额与操作日志', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '多级树形部门、订台与提成开关配置', icon: 'dept_mgr', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '6 大区精细权限矩阵与金额隐私遮罩', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
-  { id: 'comm_rule', group: 'staff', name: '提成规则', desc: '初始化全店提成比例、支付计提与单品固定提成', icon: 'rpt_staff', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'comm_rule', group: 'staff', name: '提成规则', desc: '全店默认提成比例与单品专项提成', icon: 'rpt_staff', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   // 门店 (11；v1.3.0 #15 开台例送已迁入桌台管理顶栏)
   { id: 'shift_close', group: 'shop', name: '交班盲盘', desc: '实点当班现金并提交盲盘交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
   { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
   { id: 'signer_mgr', group: 'shop', name: '常用签单人', desc: '维护股东、常客与协议挂账白名单', icon: 'member_list', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'shop_set', group: 'shop', name: '门店设置', desc: '门店资料、定位营业时段、宣传图与证照公示', icon: 'shop_set', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'param_set', group: 'shop', name: '参数设置', desc: '自动抹零、审批开关、桌台配色与定时清台日结', icon: 'param_set', live: true, staff: false, needShopAdmin: true },
-  { id: 'pay_way', group: 'shop', name: '支付方式', desc: '管理微信、支付宝、现金等收款项', icon: 'pay_way', live: true, staff: false, needShopAdmin: true },
+  { id: 'pay_way', group: 'shop', name: '支付方式', desc: '收银/扫码开关、业绩占比、计入实收与自定义收款', icon: 'pay_way', live: true, staff: false, needShopAdmin: true },
   { id: 'sms_log', group: 'shop', name: '短信记录', desc: '查看全量业务短信发送记录与 22 项开关', icon: 'sms_log', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'qr_order', group: 'shop', name: '扫码点单', desc: '生成桌贴码与客人端扫码点单开关', icon: 'qr_order', live: true, staff: false, needShopAdmin: true },
   { id: 'table_mgr', group: 'shop', name: '桌台管理', desc: '增改桌号、区域分组、低消与开台例送', icon: 'table_mgr', live: true, staff: false, needShopAdmin: true },
@@ -440,7 +440,11 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       }
       return 'open_params'
     case 'pay_way':
-      openShopScreen('rules', { mode: 'comm' })
+      if (!live.on) {
+        showToast('支付方式管理需登录真门店账号使用', true)
+        return 'handled'
+      }
+      uni.navigateTo({ url: '/sub-manage/pay-method/index' })
       return 'handled'
     case 'qr_order':
     case 'table_mgr':

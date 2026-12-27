@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, checkoutOrderId, checkoutLost, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, redeemVoucherBatchNow, loadPay } from '../live'
+import { live, checkoutOrderId, checkoutLost, shopCan, fetchPayMethods, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, redeemVoucherBatchNow, loadPay } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import { payNormal, recordPartialTender } from '../logic/checkout'
@@ -81,6 +81,14 @@ const name = ref('')
 const amount = ref('')
 const gift = ref('')
 const method = ref('wx')
+const topupMethods = ref<{ key: string; id?: number; legacyMethod: number; label: string }[]>([
+  { key: 'wx', legacyMethod: 1, label: '微信' },
+  { key: 'ali', legacyMethod: 2, label: '支付宝' },
+  { key: 'cash', legacyMethod: 3, label: '现金' },
+])
+const selectedTopupOpt = computed(() =>
+  topupMethods.value.find((m) => m.key === method.value) || topupMethods.value[0] || { key: 'wx', legacyMethod: 1, label: '微信' },
+)
 // 1.0.10 昨日-24：后台仅办卡模式（不充值，默认 V0，支持填写实体卡号；仅管理员/店主可选高阶等级）
 const cardOnlyMode = ref(false)
 const openCardNo = ref('')
@@ -360,6 +368,20 @@ onMounted(async () => {
   const targetTid = initTable || (paying.value ? String(state.activeTableId || '') : '')
   if (live.on) {
     try { const p: any = refreshTables(); if (p && p.catch) p.catch(() => {}) } catch (e) {}
+    fetchPayMethods('pos_topup').then((pms) => {
+      // Carbon P1-5：合法空数组 [] 必须覆盖，避免全关充卡方式时误退回硬编码按钮
+      if (Array.isArray(pms)) {
+        topupMethods.value = pms.map((pm) => ({
+          key: pm.builtin ? pm.code : ('pm_' + pm.id),
+          id: pm.id,
+          legacyMethod: pm.legacyMethod,
+          label: pm.name,
+        }))
+        if (!topupMethods.value.some((x) => x.key === method.value)) {
+          method.value = topupMethods.value[0] ? topupMethods.value[0].key : ''
+        }
+      }
+    }).catch(() => {})
     const allPlans = await memberPlans()
     const allowed = allPlans.filter((p: any) => p.allowCashier !== false || p.allowWaiter !== false)
     presets.value = allowed.filter((p: any) => p.presetType !== 2 && p.principal > 0)
@@ -426,7 +448,6 @@ function toggleCustomAmt() {
     pickedPresetIdx.value = -1
   }
 }
-const METHODS = [{ id: 'wx', label: '微信' }, { id: 'ali', label: '支付宝' }, { id: 'cash', label: '现金' }]
 const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 const fullPhone = computed(() => /^1\d{10}$/.test(q.value.trim()))
 const pri = computed(() => Number(amount.value) || 0)
@@ -596,10 +617,12 @@ async function topup() {
   if (!(pri.value >= 1)) return showToast('请填写充值金额（至少 1 元）', true)
   const useStaff = staff.value === '自来客' ? '' : staff.value
   if (live.on) {
+    if (!topupMethods.value.length) return showToast('当前未开启收银端会员充值收款方式，请先在支付方式中开启', true)
     const pickedPreset = !showCustomAmt.value && pickedPresetIdx.value >= 0 ? presets.value[pickedPresetIdx.value] : null
     const pickedPresetId = pickedPreset && pickedPreset.id ? Number(pickedPreset.id) : undefined
     const expectedCoupons = (selectedPresetCoupons.value || []).reduce((s: number, gc: any) => s + Math.max(1, Number(gc.quantity) || 1), 0)
-    const c = await memberTopupNow({ cardId: pickedId || undefined, phone: phone || undefined, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value, presetId: pickedPresetId })
+    const selPm = selectedTopupOpt.value
+    const c = await memberTopupNow({ cardId: pickedId || undefined, phone: phone || undefined, name: name.value.trim(), principal: pri.value, gift: gif.value, method: selPm.key, payMethodId: selPm.id, payMethodNum: selPm.legacyMethod, staff: useStaff, table: tableSel.value, presetId: pickedPresetId })
     if (c) {
       if ((c as any).balance != null) { picked.value = c; cards.value = [c] }
       amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
@@ -1023,8 +1046,9 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           </view>
         </view>
 
-        <view class="grid grid-cols-3 gap-2">
-          <view v-for="m in METHODS" :key="m.id" class="as-btn py-2 rounded-full text-[11px] text-center" :class="method === m.id ? 'btn-silver' : 'btn-dark'" :data-qa="'member-method-' + m.id" @click="method = m.id">{{ m.label }}</view>
+        <view v-if="!topupMethods.length" class="text-[11px] text-[#E06478] text-center py-2">当前未开启任何收银端会员充值收款方式</view>
+        <view v-else class="flex flex-wrap gap-2">
+          <view v-for="m in topupMethods" :key="m.key" class="as-btn px-3.5 py-2 rounded-full text-[11px] text-center" style="min-width:74px;flex:1 0 28%;" :class="method === m.key ? 'btn-silver' : 'btn-dark'" :data-qa="'member-method-' + m.key" @click="method = m.key">{{ m.label }}</view>
         </view>
       </template>
         </view>
