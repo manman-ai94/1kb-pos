@@ -35,6 +35,7 @@ public class BarShopFreezeGuard implements HandlerInterceptor {
             "/admin-api/bar/kyc/platform/**",
             "/admin-api/bar/pay/platform/**",
             "/admin-api/bar/sub/platform/**",
+            "/admin-api/bar/printer/platform/**",
             "/admin-api/bar/agent/**",
             "/admin-api/bar/module/**",
             "/admin-api/bar/ledger/fee-set",
@@ -58,8 +59,10 @@ public class BarShopFreezeGuard implements HandlerInterceptor {
             return true;
         }
         String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
-        // 纵深防御：拒绝含 .. / ; / \ 的异常路径绕过白名单匹配
-        boolean suspiciousPath = path == null || path.contains("..") || path.contains(";") || path.contains("\\");
+        String rawUri = request.getRequestURI();
+        // 纵深防御：同时校验解码路径与原始 URI，拒绝含 .. / ; / \ / // 的异常路径绕过白名单匹配
+        boolean suspiciousPath = path == null || path.contains("..") || path.contains(";") || path.contains("\\") || path.contains("//")
+                || (rawUri != null && (rawUri.contains("..") || rawUri.contains(";") || rawUri.contains("\\") || rawUri.contains("//")));
         if (!suspiciousPath && EXEMPT_PATHS.stream().anyMatch(p -> MATCHER.match(p, path))) {
             return true;
         }

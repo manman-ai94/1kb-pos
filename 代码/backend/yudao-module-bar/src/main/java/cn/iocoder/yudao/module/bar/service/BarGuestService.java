@@ -103,7 +103,8 @@ public class BarGuestService {
         if (token == null || !token.matches("[0-9a-zA-Z]{16,64}")) {
             throw exception(GUEST_TABLE_INVALID);
         }
-        Map<String, Object> seat = TenantUtils.executeIgnore((java.util.concurrent.Callable<Map<String, Object>>) () -> tableMapper.selectSeatByToken(token));
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        Map<String, Object> seat = TenantUtils.executeIgnore((java.util.concurrent.Callable<Map<String, Object>>) () -> tableMapper.selectSeatByToken(token, now));
         if (seat == null) {
             throw exception(GUEST_TABLE_INVALID);
         }

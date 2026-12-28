@@ -27,6 +27,7 @@ import java.util.UUID;
 public class BarPayChannelSyncJob {
 
     private static final String LOCK_KEY = "bar:job:pay-channel-sync";
+    private static final long MAX_SWEEP_BUDGET_NANOS = Duration.ofSeconds(90).toNanos();
     private static final DefaultRedisScript<Long> UNLOCK_LUA = new DefaultRedisScript<>(
             "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
             Long.class);
@@ -46,25 +47,33 @@ public class BarPayChannelSyncJob {
         runSweepOnce(LocalDateTime.now());
     }
 
-    /** 串行安全补偿扫描（支付待查单 + Opus P1-1 处理中退款查单对账，定时任务与平台手动触发统一走锁） */
+    /** 串行安全补偿扫描（支付待查单 + Opus P1-1 处理中退款查单对账，定时任务与平台手动触发统一走锁；90s 预算硬停防超 120s 锁 TTL） */
     public int runSweepOnce(LocalDateTime cutoff) {
         String token = tryLock();
         if (token == null) {
             return 0;
         }
+        long deadlineNanos = System.nanoTime() + MAX_SWEEP_BUDGET_NANOS;
         try {
-            int handled = sweepPendingPayments(cutoff);
-            handled += sweepPendingRefunds(cutoff);
+            int handled = sweepPendingPayments(cutoff, deadlineNanos);
+            if (System.nanoTime() < deadlineNanos) {
+                handled += sweepPendingRefunds(cutoff, deadlineNanos);
+            }
             return handled;
         } finally {
             unlock(token);
         }
     }
 
-    private int sweepPendingPayments(LocalDateTime cutoff) {
+    private int sweepPendingPayments(LocalDateTime cutoff, long deadlineNanos) {
         int handled = 0;
         long afterId = this.lastAfterId;
         for (int page = 0; page < 2; page++) {
+            if (System.nanoTime() >= deadlineNanos) {
+                this.lastAfterId = afterId;
+                log.warn("[BarPayChannelSyncJob] 待查单补偿达到 90s 预算上限，提前让锁留待下轮续扫 afterId={}", afterId);
+                return handled;
+            }
             final long cursor = afterId;
             List<Map<String, Object>> rows;
             try {
@@ -78,6 +87,11 @@ public class BarPayChannelSyncJob {
                 return handled;
             }
             for (Map<String, Object> r : rows) {
+                if (System.nanoTime() >= deadlineNanos) {
+                    this.lastAfterId = afterId;
+                    log.warn("[BarPayChannelSyncJob] 待查单补偿达到 90s 预算上限，提前让锁留待下轮续扫 afterId={}", afterId);
+                    return handled;
+                }
                 Long txnId = toLong(r.get("id"));
                 Long tenantId = toLong(r.get("tenant_id"));
                 if (txnId != null && txnId > afterId) {
@@ -102,10 +116,15 @@ public class BarPayChannelSyncJob {
         return handled;
     }
 
-    private int sweepPendingRefunds(LocalDateTime cutoff) {
+    private int sweepPendingRefunds(LocalDateTime cutoff, long deadlineNanos) {
         int handled = 0;
         long afterId = this.lastRefundAfterId;
         for (int page = 0; page < 2; page++) {
+            if (System.nanoTime() >= deadlineNanos) {
+                this.lastRefundAfterId = afterId;
+                log.warn("[BarPayChannelSyncJob] 退款对账达到 90s 预算上限，提前让锁留待下轮续扫 afterId={}", afterId);
+                return handled;
+            }
             final long cursor = afterId;
             List<Map<String, Object>> rows;
             try {
@@ -119,6 +138,11 @@ public class BarPayChannelSyncJob {
                 return handled;
             }
             for (Map<String, Object> r : rows) {
+                if (System.nanoTime() >= deadlineNanos) {
+                    this.lastRefundAfterId = afterId;
+                    log.warn("[BarPayChannelSyncJob] 退款对账达到 90s 预算上限，提前让锁留待下轮续扫 afterId={}", afterId);
+                    return handled;
+                }
                 Long txnId = toLong(r.get("id"));
                 Long tenantId = toLong(r.get("tenant_id"));
                 if (txnId != null && txnId > afterId) {

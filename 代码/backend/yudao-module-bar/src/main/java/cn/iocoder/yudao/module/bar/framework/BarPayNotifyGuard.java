@@ -1,6 +1,6 @@
 package cn.iocoder.yudao.module.bar.framework;
 
-import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
+import cn.iocoder.yudao.module.bar.controller.admin.auth.BarAuthController;
 import cn.iocoder.yudao.module.bar.service.BarPayChannelService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
@@ -26,10 +26,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * 排在底座"把请求体读进内存"的过滤器前面、登录那一套前面，被拦下的请求不验签、不查库、不解析。只挂在这一个地址上（BarWebConfig）。
  *
  * 1. 按来源 IP 限流：同一个 IP 一分钟最多 BARPOS_PAY_NOTIFY_RATE_PER_MIN 次（默认 120，填 0 是不限），超了回 429（带 Retry-After）。
- *    - 来源 IP 照项目现成的取法（ServletUtils.getClientIP，登录日志也是它）：先看 X-Forwarded-For 的第一个，再看 X-Real-IP 等几个头，
- *      都没有才用连接对面的地址。体验环境前面有一层转发（Caddy），真实来源在 X-Forwarded-For 里；这个头是转发那一层写的才可信。
- *      后端自己不对外（只有转发那一层连得到它），所以外面的人改不了连接地址，但要是转发那一层照抄客人带来的 X-Forwarded-For，
- *      这个限流就能被绕过去：以后要更硬，得在入口转发那一层再加一道（那一层是用户的，由用户或合作方自己配）。
+ *    - 来源 IP 统一复用 BarAuthController.clientIp：仅当直连 remoteAddr 属于受信任内网/本机反代时，从 X-Forwarded-For 右侧取首个非反代真实客户端 IP
+ *      （缺失时才回退 X-Real-IP），杜绝外网直连伪造 XFF 或经 Caddy 伪造 X-Real-IP 绕过限流。
  *    - 数记在 Redis 里（项目本来就有）：一分钟一个格子，键是"IP + 第几分钟"，过两分钟自己消失。选 Redis 不选内存：
  *      以后后端起两台也是合着算；重启不清零；不用自己管"IP 太多把内存撑大"。
  *    - 限流器自己出毛病（Redis 连不上）：放行，记一条警告（一分钟最多记一条），不能因为它把正常的到账通知拦死。
@@ -96,9 +94,9 @@ public class BarPayNotifyGuard extends OncePerRequestFilter {
         }
     }
 
-    /** 来源 IP，照项目现成的取法；只留 IP 里会出现的字符，免得把怪东西写进 Redis 的键 */
+    /** 来源 IP（v1.3.3 加固）：复用 BarAuthController.clientIp，仅在受信任反代链路解析转发头并防 X-Forwarded-For 伪造绕过限流 */
     static String clientIp(HttpServletRequest request) {
-        String ip = ServletUtils.getClientIP(request);
+        String ip = BarAuthController.clientIp(request);
         if (ip == null || ip.isBlank()) {
             return "unknown";
         }

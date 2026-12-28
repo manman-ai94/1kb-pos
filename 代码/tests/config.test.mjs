@@ -194,3 +194,66 @@ test('v1.3.2 短信网关 SSRF 白名单、云打印生产 Fail-Closed、自动�
   assert.ok(guard.includes('smsGateway.isLiveConfigured()') && guard.includes('getEnabledUnconfiguredVendors()') && guard.includes('isPlaceholderValue'),
     'BarProdSecurityGuard 须检查真实短信、云打印真密钥并拦截模板占位值')
 })
+
+// 2026-12-28 v1.3.3：全部 @Scheduled 定时任务分布式锁全覆盖 + 平台前缀三道拦截器同步 + 暗场弱网保护安全红线
+test('v1.3.3 全部 @Scheduled 定时任务均带 Redis UUID+Lua 分布式锁、平台拦截器同步且弱网重试严禁无幂等键盲重发', () => {
+  const barJavaRoot = join(here, '..', 'backend', 'yudao-module-bar', 'src', 'main', 'java')
+  const scheduledFiles = []
+  const walkJava = (dir) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, ent.name)
+      if (ent.isDirectory()) {
+        walkJava(full)
+      } else if (ent.isFile() && ent.name.endsWith('.java')) {
+        const txt = readFileSync(full, 'utf8')
+        if (/@Scheduled\b/.test(txt)) {
+          scheduledFiles.push({ name: ent.name, txt })
+        }
+      }
+    }
+  }
+  walkJava(barJavaRoot)
+  assert.ok(scheduledFiles.length >= 7, `期望递归扫描全模块至少 7 个 @Scheduled 定时任务类，实际 ${scheduledFiles.length}`)
+  for (const { name, txt } of scheduledFiles) {
+    assert.ok(txt.includes('setIfAbsent') && txt.includes('UNLOCK_LUA'),
+      `定时任务 ${name} 必须配置 Redis UUID+Lua 分布式锁（setIfAbsent + UNLOCK_LUA），防止多实例并发重跑`)
+    assert.ok(/catch\s*\([^)]*\)\s*\{[\s\S]{0,220}return\s+null\s*;/.test(txt),
+      `定时任务 ${name} 获取锁异常必须 Fail-Closed（catch 返回 null），严禁放行多节点并发`)
+  }
+
+  // 平台接口三道拦截器同步覆盖 /admin-api/bar/printer/platform/** 与原始/解码双路径规范化校验
+  const fwDir = join(here, '..', 'backend', 'yudao-module-bar', 'src', 'main', 'java', 'cn', 'iocoder', 'yudao', 'module', 'bar', 'framework')
+  const authCtrl = readFileSync(join(here, '..', 'backend', 'yudao-module-bar', 'src', 'main', 'java', 'cn', 'iocoder', 'yudao', 'module', 'bar', 'controller', 'admin', 'auth', 'BarAuthController.java'), 'utf8')
+  const webCfg = readFileSync(join(fwDir, 'BarWebConfig.java'), 'utf8')
+  const visitGuard = readFileSync(join(fwDir, 'BarVisitGuard.java'), 'utf8')
+  const freezeGuard = readFileSync(join(fwDir, 'BarShopFreezeGuard.java'), 'utf8')
+  const platGuard = readFileSync(join(fwDir, 'BarPlatformApiGuard.java'), 'utf8')
+  const notifyGuard = readFileSync(join(fwDir, 'BarPayNotifyGuard.java'), 'utf8')
+  for (const [label, content] of [['BarWebConfig', webCfg], ['BarVisitGuard', visitGuard], ['BarShopFreezeGuard', freezeGuard]]) {
+    assert.ok(content.includes('/admin-api/bar/printer/platform/**'), `${label} 必须同步纳入 /admin-api/bar/printer/platform/**`)
+  }
+  for (const [label, content] of [['BarPlatformApiGuard', platGuard], ['BarVisitGuard', visitGuard], ['BarShopFreezeGuard', freezeGuard]]) {
+    assert.ok(content.includes('request.getRequestURI()') && content.includes('contains("//")') && content.includes('contains(";")'),
+      `${label} 必须同时校验解码路径与原始 URI（含 .. / ; / \\ / // 防绕过）`)
+  }
+  assert.ok(notifyGuard.includes('BarAuthController.clientIp(request)'),
+    'BarPayNotifyGuard 必须复用 BarAuthController.clientIp 防 X-Forwarded-For 伪造绕过限流')
+  const clientIpBody = authCtrl.slice(authCtrl.indexOf('public static String clientIp('), authCtrl.indexOf('private static String normalizeIp('))
+  assert.ok(clientIpBody.indexOf('X-Forwarded-For') > 0 && clientIpBody.indexOf('X-Real-IP') > clientIpBody.indexOf('X-Forwarded-For'),
+    'BarAuthController.clientIp 必须先解析 X-Forwarded-For 右侧真实跳再回退 X-Real-IP，防 Caddy 下伪造 X-Real-IP 绕过限流')
+
+  // 暗场弱网保护：监听网络状态 + 严禁对轮询/注册/wxCode/自动退款退单盲重发 + 客人端严禁误调员工鉴权刷新
+  const netTs = readFileSync(join(here, '..', 'app', 'src', 'utils', 'network.ts'), 'utf8')
+  const reqTs = readFileSync(join(here, '..', 'app', 'src', 'utils', 'request.ts'), 'utf8')
+  const shellVue = readFileSync(join(here, '..', 'app', 'src', 'v62', 'Shell.vue'), 'utf8')
+  const guestVue = readFileSync(join(here, '..', 'app', 'src', 'pages', 'guest', 'index.vue'), 'utf8')
+  assert.ok(netTs.includes('onNetworkStatusChange') && netTs.includes('onNetworkRecovered') && netTs.includes('RECOVERED_COOLDOWN_MS'),
+    'network.ts 必须监听网络变化、提供恢复回调并带防抖冷却')
+  assert.ok(reqTs.includes('canSafeNetworkRetry') && reqTs.includes('/bar/live/list') && reqTs.includes('/bar/guest/pay-status')
+    && reqTs.includes('/bar/onboarding/register') && reqTs.includes('wxCode') && reqTs.includes('/bar/order/void-submit') && reqTs.includes('autoRefund'),
+    'request.ts 弱网重试必须排除高频轮询(/bar/live/list、/bar/guest/pay-status)、/bar/onboarding/register、一次性 wxCode 及 autoRefund 退单')
+  assert.ok(shellVue.includes("sc === 'guest'") && shellVue.includes('refreshGuest()') && shellVue.includes('!live.on'),
+    'Shell.vue 顶部弱网重连条必须对客人端独立走 refreshGuest() 且演示态短路，严禁误调 refreshLive() 触发 401')
+  assert.ok(guestVue.includes('onNetworkRecovered'),
+    '客人端 pages/guest/index.vue 必须订阅网络恢复回调以支持断网自愈刷新')
+})

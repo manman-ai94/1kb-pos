@@ -8,6 +8,7 @@ import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
 import { clearSession, getSession, me, view } from '@/utils/session'
 import { applyKeepScreenOn } from '@/utils/devicePrefs'
+import { initNetworkMonitor, netState, onNetworkRecovered } from '@/utils/network'
 import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, refreshShopHome, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
 
@@ -18,12 +19,28 @@ const booting = ref(false)
 // 界面上现在这份数据是不是眼下登着的这个人的。换了账号再进来时，上一个人的界面先不露出来，等这个人的取好了再画
 const mine = ref(false)
 let timer: any = null
+let unsubNet: (() => void) | null = null
 let pageAlive = false
+let pendingReboot = false
+let pollBusy = false
 const stop = () => { if (timer) clearInterval(timer); timer = null }
-const onLeavePage = () => { pageAlive = false; stop() }
+const onLeavePage = () => {
+  pageAlive = false
+  pendingReboot = false
+  stop()
+  if (unsubNet) { unsubNet(); unsubNet = null }
+}
 
 async function boot() {
+  initNetworkMonitor()
   pageAlive = true
+  if (!unsubNet) {
+    unsubNet = onNetworkRecovered(() => {
+      if (!pageAlive) return
+      if (booting.value) { pendingReboot = true; return }
+      boot()
+    })
+  }
   applyKeepScreenOn()
   if (booting.value) return
   if (!getSession()) return uni.reLaunch({ url: '/pages/login/index' })
@@ -67,18 +84,32 @@ async function boot() {
     // 连不上服务器、后端正在重启、后端报错：登录不清。还没进来的（或者换了账号、这个人的还没取到）给一个重试；
     // 已经在自己的界面里的接着用，下面照常把定时刷新开起来（网好了它自己会取到）
     if (!mine.value) { err.value = (e && e.code === -1) || !e || !e.message ? '连不上服务器，可能是网络断了或者系统正在更新' : e.message; return }
-  } finally { booting.value = false }
+  } finally {
+    booting.value = false
+    if (pendingReboot && pageAlive) {
+      pendingReboot = false
+      setTimeout(() => { if (pageAlive) boot() }, 0)
+    }
+  }
   if (!pageAlive) return
   stop()
   // 顶部任务（客人扫码加单、呼叫、取酒、邻桌赠酒）每 5 秒取一次，停在哪一格都取（只是一个很轻的接口）；
-  // 别人开的台、收的钱：停在桌台页、没开着面板时每 15 秒取一次整张桌台图（它里面也会顺带取任务）
+  // 别人开的台、收的钱：停在桌台页、没开着面板时每 15 秒取一次整张桌台图（它里面也会顺带取任务）；
+  // 弱网在途请求未完成时跳过本拍防堆积；断网态降频至 30 秒轻探一次防系统漏发事件造成假离线锁死
   let tick = 0
   timer = setInterval(() => {
     tick++
-    if (live.busy || (state as any).role === 'guest') return
+    if (pollBusy || live.busy || (state as any).role === 'guest') return
+    if (!netState.online) {
+      if (tick % 6 !== 0) return
+      pollBusy = true
+      refreshLive().catch(() => {}).finally(() => { pollBusy = false })
+      return
+    }
     const onTables = (state as any).tab === 'tables' && !(state as any).subScreen && !ui.overlay
-    if (tick % 3 === 0 && onTables) refreshTables().catch(() => {})
-    else refreshLive().catch(() => {})
+    pollBusy = true
+    const req = (tick % 3 === 0 && onTables) ? refreshTables() : refreshLive()
+    req.catch(() => {}).finally(() => { pollBusy = false })
   }, 5000)
 }
 const relogin = () => { leaveLive(); clearSession(); uni.reLaunch({ url: '/pages/login/index' }) }

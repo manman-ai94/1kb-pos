@@ -6,6 +6,7 @@
 import { API_BASE } from './config'
 import { clearSession, getSession, markStale, sessionGen, setTokens } from './session'
 import { recordDiagError } from './devicePrefs'
+import { markRequestNetworkFailure, markRequestSuccess, netState } from './network'
 
 export class ApiError extends Error {
   code: number
@@ -114,13 +115,26 @@ function send(method: Method, path: string, data: any, withAuth: boolean, gen?: 
           data: cleanData,
           header,
           timeout: 15000,
-          success: (res) => resolve(res.data),
-          fail: () => reject(new ApiError(-1, '连不上服务器')),
+          success: (res) => {
+            markRequestSuccess()
+            resolve(res.data)
+          },
+          fail: (err: any) => {
+            markRequestNetworkFailure()
+            const raw = String(err?.errMsg || '').toLowerCase()
+            const msg = !netState.online
+              ? '当前网络已断开，请检查店内 Wi-Fi 或切换流量'
+              : raw.includes('timeout')
+                ? '网络信号较弱，请求超时，请稍后重试'
+                : '连不上服务器，请检查网络后重试'
+            reject(new ApiError(-1, msg))
+          },
           complete: release,
         })
       } catch (e) {
         release()
-        reject(new ApiError(-1, '连不上服务器'))
+        markRequestNetworkFailure()
+        reject(new ApiError(-1, '连不上服务器，请检查网络后重试'))
       }
     }
     if (inflight < MAX_INFLIGHT) {
@@ -207,15 +221,65 @@ export function unwrap<T>(json: any, path: string, gen: number, withAuth = true)
   return json.data as T
 }
 
+/**
+ * 后台高频轮询接口自带定时循环，严禁底层再自动重试（避免 5s 轮询 × 30s 超时打满微信 8 并发池）
+ */
+const NO_AUTO_RETRY_GET_PATHS = new Set(['/bar/live/list', '/bar/guest/pay-status'])
+
+/**
+ * 含非纯幂等或消耗一次性外部凭证（短信码已消耗等）的写接口，严禁客户端无感盲重发
+ */
+const NO_AUTO_RETRY_WRITE_PATHS = new Set(['/bar/onboarding/register'])
+
+/**
+ * 判断底层无响应失败（ApiError code === -1）时是否可以安全自动重试：
+ * 1. 纯只读 GET（排除高频轮询 /bar/live/list 与 /bar/guest/pay-status）：安全重试 1 次；
+ * 2. 携带显式幂等键 requestId（长度 >= 8）的 POST/PUT（点单/结账/存酒等）：安全以同一 requestId 重试 1 次；
+ *    但显式排除：
+ *    - /bar/onboarding/register（重试可能撞已建店手机号且短信码已作废）
+ *    - 携带一次性微信 wxCode 的请求（jscode2session 一用即废，重放报 40163）
+ *    - /bar/order/void-submit 且 autoRefund=true（避免遮蔽在途通道退款结果）
+ * 3. 无 requestId 的普通写请求：严禁自动重发，杜绝重复建档或双扣。
+ */
+function canSafeNetworkRetry(method: Method, path: string, data: any): boolean {
+  if (!netState.online) return false
+  const cleanPath = path.split('?')[0]
+  if (method === 'GET') {
+    return !NO_AUTO_RETRY_GET_PATHS.has(cleanPath)
+  }
+  if ((method === 'POST' || method === 'PUT') && data && typeof data === 'object' && !Array.isArray(data)) {
+    if (NO_AUTO_RETRY_WRITE_PATHS.has(cleanPath)) return false
+    if ((data as any).wxCode) return false
+    if (cleanPath === '/bar/order/void-submit' && Boolean((data as any).autoRefund)) return false
+    const rid = (data as any).requestId
+    return typeof rid === 'string' && rid.trim().length >= 8
+  }
+  return false
+}
+
+async function sendSafe(method: Method, path: string, data: any, withAuth: boolean, gen: number): Promise<any> {
+  try {
+    return await send(method, path, data, withAuth, gen)
+  } catch (e: any) {
+    if (e instanceof ApiError && e.code === -1 && canSafeNetworkRetry(method, path, data)) {
+      if (withAuth && gen !== sessionGen()) throw e
+      await new Promise((r) => setTimeout(r, method === 'GET' ? 450 : 650))
+      if (withAuth && gen !== sessionGen()) throw e
+      return await send(method, path, data, withAuth, gen)
+    }
+    throw e
+  }
+}
+
 export async function request<T = any>(method: Method, path: string, data?: any, opts: { auth?: boolean } = {}): Promise<T> {
   const withAuth = opts.auth !== false
   const gen = sessionGen()
   const used = withAuth ? tokenNow() : ''
-  let json = await send(method, path, data, withAuth, gen)
+  let json = await sendSafe(method, path, data, withAuth, gen)
   if (withAuth && json?.code === 401) {
     // 这个请求在路上的时候，别的请求已经把凭证换成新的了：不用再换，直接拿新的重发
     const swapped = gen === sessionGen() && !!tokenNow() && tokenNow() !== used
-    if (swapped || (await refresh(gen))) json = await send(method, path, data, true, gen)
+    if (swapped || (await refresh(gen))) json = await sendSafe(method, path, data, true, gen)
   }
   return unwrap<T>(json, path, gen, withAuth)
 }

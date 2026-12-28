@@ -69,6 +69,7 @@ public class BarVisitGuard implements HandlerInterceptor {
             "/admin-api/bar/pay/platform/**",
             "/admin-api/bar/sub/platform/**",
             "/admin-api/bar/agent/platform/**",
+            "/admin-api/bar/printer/platform/**",
             "/admin-api/bar/module/shop-list",
             "/admin-api/bar/module/set",
             "/admin-api/bar/ledger/fee-set",
@@ -95,9 +96,11 @@ public class BarVisitGuard implements HandlerInterceptor {
         if ("OPTIONS".equals(method)) {
             return true;
         }
-        // 按真正要走到的路径比（去掉前面的应用路径、解码），防止换个写法绕过
+        // 按真正要走到的路径比（去掉前面的应用路径、解码），并同时校验原始 URI 防分号/双斜杠/穿越绕过
         String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
-        boolean suspiciousPath = path == null || path.contains("..") || path.contains(";") || path.contains("\\");
+        String rawUri = request.getRequestURI();
+        boolean suspiciousPath = path == null || path.contains("..") || path.contains(";") || path.contains("\\") || path.contains("//")
+                || (rawUri != null && (rawUri.contains("..") || rawUri.contains(";") || rawUri.contains("\\") || rawUri.contains("//")));
         // Carbon P1-3：AI 经营副驾口语问数（POST /bar/ai/ask）严格只读零写库，平台巡检放行
         boolean readOnlyAiAsk = !suspiciousPath && "POST".equals(method) && "/admin-api/bar/ai/ask".equals(path);
         if (!READ_METHODS.contains(method) && !readOnlyAiAsk) {

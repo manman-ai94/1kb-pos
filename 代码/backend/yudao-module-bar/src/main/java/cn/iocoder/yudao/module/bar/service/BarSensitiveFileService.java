@@ -23,12 +23,14 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
@@ -53,6 +55,11 @@ public class BarSensitiveFileService {
             "image/jpeg", "image/png", "image/webp");
     private static final SecureRandom RNG = new SecureRandom();
     private static final String DEV_FALLBACK_SEED = "1kb-local-dev-only-sensitive-aes-256-gcm-seed-v1";
+
+    private static final String PURGE_LOCK_KEY = "bar:job:sensitive-file-purge";
+    private static final DefaultRedisScript<Long> UNLOCK_LUA = new DefaultRedisScript<>(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+            Long.class);
 
     private static final DefaultRedisScript<Long> INCR_EXPIRE_LUA = new DefaultRedisScript<>(
             "local n = redis.call('INCR', KEYS[1]) "
@@ -204,24 +211,55 @@ public class BarSensitiveFileService {
         return new String(aesGcmDecrypt(cipher, iv, aad), StandardCharsets.UTF_8);
     }
 
-    /** 每日 04:30 定时清空到期证照 + 超过 24h 未被任何进件单引用的孤儿证照 */
+    /** 每日 04:30 定时清空到期证照 + 超过 24h 未被任何进件单引用的孤儿证照（v1.3.3 加 Redis UUID+Lua 分布式锁防多实例并发） */
     @Scheduled(cron = "0 30 4 * * ?")
     public void purgeExpiredScheduled() {
-        int n = sensitiveFileMapper.purgeExpired(LocalDateTime.now());
-        int orphan = 0;
-        try {
-            orphan = jdbcTemplate.update(
-                    "UPDATE bar_sensitive_file f SET f.cipher_content = NULL, f.purged = 1 "
-                            + "WHERE f.purged = 0 AND f.create_time < ? "
-                            + "AND NOT EXISTS (SELECT 1 FROM bar_merchant_apply a WHERE a.deleted = 0 AND a.tenant_id = f.tenant_id "
-                            + "AND (a.license_file_id = f.id OR a.id_front_file_id = f.id OR a.id_back_file_id = f.id "
-                            + "OR a.bank_card_file_id = f.id OR a.store_front_file_id = f.id))",
-                    LocalDateTime.now().minusHours(24));
-        } catch (Exception e) {
-            log.warn("[敏感证照治理] 清理未引用孤儿证照异常: {}", e.getMessage());
+        String token = tryPurgeLock();
+        if (token == null) {
+            return;
         }
-        if (n > 0 || orphan > 0) {
-            log.info("[敏感证照治理] 已清空到期证照 {} 条、未引用孤儿证照 {} 条", n, orphan);
+        try {
+            int n = sensitiveFileMapper.purgeExpired(LocalDateTime.now());
+            int orphan = 0;
+            try {
+                orphan = jdbcTemplate.update(
+                        "UPDATE bar_sensitive_file f SET f.cipher_content = NULL, f.purged = 1 "
+                                + "WHERE f.purged = 0 AND f.create_time < ? "
+                                + "AND NOT EXISTS (SELECT 1 FROM bar_merchant_apply a WHERE a.deleted = 0 AND a.tenant_id = f.tenant_id "
+                                + "AND (a.license_file_id = f.id OR a.id_front_file_id = f.id OR a.id_back_file_id = f.id "
+                                + "OR a.bank_card_file_id = f.id OR a.store_front_file_id = f.id))",
+                        LocalDateTime.now().minusHours(24));
+            } catch (Exception e) {
+                log.warn("[敏感证照治理] 清理未引用孤儿证照异常: {}", e.getMessage());
+            }
+            if (n > 0 || orphan > 0) {
+                log.info("[敏感证照治理] 已清空到期证照 {} 条、未引用孤儿证照 {} 条", n, orphan);
+            }
+        } finally {
+            unlockPurge(token);
+        }
+    }
+
+    private String tryPurgeLock() {
+        String token = UUID.randomUUID().toString();
+        try {
+            if (stringRedisTemplate == null) {
+                return token;
+            }
+            Boolean ok = stringRedisTemplate.opsForValue().setIfAbsent(PURGE_LOCK_KEY, token, Duration.ofSeconds(300));
+            return Boolean.TRUE.equals(ok) ? token : null;
+        } catch (Exception e) {
+            log.warn("[敏感证照治理] 获取分布式锁异常（Fail-Closed 跳过）: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private void unlockPurge(String token) {
+        try {
+            if (stringRedisTemplate != null && token != null) {
+                stringRedisTemplate.execute(UNLOCK_LUA, List.of(PURGE_LOCK_KEY), token);
+            }
+        } catch (Exception ignored) {
         }
     }
 

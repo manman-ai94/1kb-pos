@@ -19,7 +19,10 @@ pos.1kb2027.com {
 	# 放行酒吧业务接口 + 续期 + 登出（底座其余 200+ 原生接口一律 404 屏蔽）
 	@api path /admin-api/bar/* /admin-api/system/auth/refresh-token /admin-api/system/auth/logout
 	handle @api {
-		reverse_proxy onekb-pos-api:48080
+		reverse_proxy onekb-pos-api:48080 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 	# 手机/产品经理静态 UI 预览口
 	redir /preview /preview/ permanent

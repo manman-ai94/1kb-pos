@@ -6,9 +6,22 @@ defineOptions({ options: { virtualHost: true } })
 import { computed } from 'vue'
 import { state, ui, switchTab } from './core'
 import { useShellFrame } from './useShellFrame'
-import { live } from './live'
+import {
+  live,
+  refreshBoard,
+  refreshCommissions,
+  refreshGuest,
+  refreshLive,
+  refreshLockers,
+  refreshMore,
+  refreshOrders,
+  refreshReservations,
+  refreshShopHome,
+  refreshTables,
+} from './live'
 import { view } from '@/utils/session'
 import { devicePrefs } from '@/utils/devicePrefs'
+import { initNetworkMonitor, netState } from '@/utils/network'
 import BottomNav from './BottomNav.vue'
 import OverlayHost from './OverlayHost.vue'
 import TablesView from './views/TablesView.vue'
@@ -58,6 +71,43 @@ const screen = computed(() => {
 })
 const { frameCls, headH, toastTop, shellStyle } = useShellFrame({ fake: () => !!props.fake, top: () => props.top || 0 })
 const hasNav = computed(() => ['dashboard', 'tables', 'quick_ordering', 'workbench', 'more'].includes(screen.value))
+initNetworkMonitor()
+function onManualNetRetry() {
+  if (!live.on) return
+  const sc = screen.value
+  // 客人端免登录（无员工 token），严禁调用需鉴权的 refreshLive() 触发 401 踢去员工登录页
+  if (sc === 'guest') {
+    refreshGuest().catch(() => {})
+    return
+  }
+  if (sc === 'tables') {
+    refreshTables().catch(() => {})
+  } else if (sc === 'dashboard') {
+    if (view.boardData) refreshBoard().catch(() => {})
+    refreshLive().catch(() => {})
+  } else if (sc === 'orders') {
+    refreshOrders().catch(() => {})
+    refreshLive().catch(() => {})
+  } else if (sc === 'lockers') {
+    refreshLockers().catch(() => {})
+    refreshLive().catch(() => {})
+  } else if (sc === 'commissions') {
+    refreshCommissions().catch(() => {})
+    refreshLive().catch(() => {})
+  } else if (sc === 'reservations') {
+    refreshReservations().catch(() => {})
+    refreshLive().catch(() => {})
+  } else if (sc === 'workbench') {
+    refreshMore().catch(() => {})
+    refreshShopHome().catch(() => {})
+    refreshLive().catch(() => {})
+  } else if (sc === 'more') {
+    refreshMore().catch(() => {})
+    refreshLive().catch(() => {})
+  } else {
+    refreshLive().catch(() => {})
+  }
+}
 </script>
 
 <template>
@@ -89,6 +139,31 @@ const hasNav = computed(() => ['dashboard', 'tables', 'quick_ordering', 'workben
       </view>
     </template>
     <view v-else class="shrink-0" :style="`height: ${headH}px`"></view>
+
+    <!-- v1.3.3 P1-3：酒吧暗场/地下室断网与弱网顶部高对比提示条（正常在线时 0 占位） -->
+    <view
+      v-if="!fake && live.on && (!netState.online || netState.weak)"
+      class="relative z-30 flex items-center justify-between gap-2 shrink-0"
+      :style="'margin:0 12px 6px;padding:6px 12px;border-radius:12px;' + (netState.online
+        ? 'background:rgba(28,30,38,0.94);border:1px solid rgba(255,255,255,0.16);'
+        : 'background:rgba(196,37,61,0.24);border:1px solid rgba(242,85,107,0.48);')"
+      data-qa="net-banner"
+    >
+      <view class="flex items-center gap-2 min-w-0">
+        <view
+          class="w-1.5 h-1.5 rounded-full shrink-0"
+          :style="netState.online ? 'background:#CFD2DC;' : 'background:#F2556B;'"
+        ></view>
+        <text class="text-[11px] text-[#F3F4F8] truncate">
+          {{ netState.online ? '当前信号较弱 · 已开启自动安全重试保护' : '网络已断开 · 请检查店内 Wi-Fi 或切流量' }}
+        </text>
+      </view>
+      <text
+        class="text-[11px] font-semibold rounded-full shrink-0"
+        style="padding:2px 8px;background:rgba(243,244,248,0.14);color:#F3F4F8;"
+        @click="onManualNetRetry()"
+      >{{ netState.online ? '刷新' : '重连' }}</text>
+    </view>
 
     <view class="relative z-10 flex-1 flex flex-col overflow-hidden">
       <GuestView v-if="screen === 'guest'" />

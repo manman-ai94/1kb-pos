@@ -1,5 +1,8 @@
 <script setup lang="ts">
 // 商家端（店员和老板共用）：一份代码出微信小程序、安卓、苹果和网页版。
+import { onLaunch as onGlobalLaunch } from '@dcloudio/uni-app'
+import { initNetworkMonitor } from '@/utils/network'
+onGlobalLaunch(() => initNetworkMonitor())
 // #ifdef APP-PLUS
 // 屏幕方向只管 App（安卓、苹果）：手机锁竖屏，平板横竖都行（utils/orientation.ts）。小程序、网页版编译时这一段整个去掉，照原来
 import { onLaunch, onShow } from '@dcloudio/uni-app'

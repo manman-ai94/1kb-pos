@@ -54,8 +54,14 @@ public class BarPlatformApiGuard implements HandlerInterceptor {
         if ("OPTIONS".equals(request.getMethod())) {
             return true;
         }
-        // 按真正要走到的路径比（去掉前面的应用路径、解码），防止换个写法绕过
+        // 按真正要走到的路径比（去掉前面的应用路径、解码），并同时校验原始 URI 防分号/双斜杠/穿越绕过
         String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
+        String rawUri = request.getRequestURI();
+        boolean suspiciousPath = path == null || path.contains("..") || path.contains(";") || path.contains("\\") || path.contains("//")
+                || (rawUri != null && (rawUri.contains("..") || rawUri.contains(";") || rawUri.contains("\\") || rawUri.contains("//")));
+        if (suspiciousPath) {
+            throw exception(PLATFORM_API_ONLY);
+        }
         if (PUBLIC.stream().anyMatch(pattern -> MATCHER.match(pattern, path))) {
             return true;
         }

@@ -13,7 +13,10 @@ pos.1kb2027.com {
 	}
 	@api path /admin-api/bar/* /admin-api/system/auth/refresh-token
 	handle @api {
-		reverse_proxy onekb-pos-api:48080
+		reverse_proxy onekb-pos-api:48080 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 	# 手机/产品经理静态 UI 预览口（只读静态前端，零后端/库权限）
 	redir /preview /preview/ permanent

@@ -314,6 +314,9 @@ public class BarAuthController {
                 throw exception(SHOP_CODE_INVALID);
             }
         } else if (reqVO.getTenantId() != null) {
+            if (reqVO.getTenantId() <= cn.iocoder.yudao.module.bar.framework.BarVisitGuard.PLATFORM_TENANT_ID) {
+                throw exception(SMS_CODE_INVALID);
+            }
             specifiedTenantId = reqVO.getTenantId();
         }
         final Long targetTenantId = specifiedTenantId;
@@ -321,6 +324,7 @@ public class BarAuthController {
         List<AdminUserDO> users = TenantUtils.executeIgnore(() -> DataPermissionUtils.executeIgnore(() ->
                 userMapper.selectList(new LambdaQueryWrapperX<AdminUserDO>()
                         .eqIfPresent(AdminUserDO::getTenantId, targetTenantId)
+                        .gt(AdminUserDO::getTenantId, cn.iocoder.yudao.module.bar.framework.BarVisitGuard.PLATFORM_TENANT_ID)
                         .and(w -> w.eq(AdminUserDO::getUsername, username).or().eq(AdminUserDO::getMobile, username)))));
 
         // 先核验已验证手机号确实属于至少一个命中账号的本人或该店店主，再判断多店（防无关手机号探测多店存在性）
@@ -658,40 +662,56 @@ public class BarAuthController {
         return null;
     }
 
-    /** 1.0.0 Batch 1（Helium P1-#6）：仅来源 remoteAddr 为受信任内网/本机反代时才解析转发头，防外网直连伪造 XFF 绕过限流 */
+    /**
+     * 1.0.0 Batch 1（Helium P1-#6）+ v1.3.3 L3 加固：
+     * 1. 仅来源 remoteAddr 为受信任内网/本机反代时才解析转发头，防外网直连伪造 XFF 绕过限流；
+     * 2. 优先从 X-Forwarded-For 右侧取首个非受信任反代 IP（Caddy/Nginx 默认追加真实对端到右侧，
+     *    免疫客户端伪造左侧 XFF 以及在标准反代下伪造 X-Real-IP 绕过限流）；
+     * 3. 仅当 X-Forwarded-For 缺失或无合法 IP 时才回退 X-Real-IP。
+     */
     public static String clientIp(HttpServletRequest req) {
         if (req == null) return "unknown";
-        String remote = req.getRemoteAddr() == null ? "unknown" : req.getRemoteAddr().trim();
+        String remote = normalizeIp(req.getRemoteAddr());
         if (isTrustedProxy(remote)) {
-            String realIp = req.getHeader("X-Real-IP");
-            if (isValidIp(realIp)) {
-                return realIp.trim();
-            }
             String xff = req.getHeader("X-Forwarded-For");
             if (xff != null && !xff.isBlank()) {
                 String[] parts = xff.split(",");
                 for (int i = parts.length - 1; i >= 0; i--) {
-                    String cand = parts[i].trim();
+                    String cand = normalizeIp(parts[i]);
                     if (isValidIp(cand) && !isTrustedProxy(cand)) {
                         return cand;
                     }
                 }
                 for (int i = parts.length - 1; i >= 0; i--) {
-                    String cand = parts[i].trim();
+                    String cand = normalizeIp(parts[i]);
                     if (isValidIp(cand)) {
                         return cand;
                     }
                 }
             }
+            String realIp = normalizeIp(req.getHeader("X-Real-IP"));
+            if (isValidIp(realIp)) {
+                return realIp;
+            }
         }
         return isValidIp(remote) ? remote : "unknown";
     }
 
+    private static String normalizeIp(String raw) {
+        if (raw == null) return "";
+        String ip = raw.trim();
+        if (ip.regionMatches(true, 0, "::ffff:", 0, 7)) {
+            ip = ip.substring(7);
+        }
+        return ip;
+    }
+
     private static boolean isTrustedProxy(String ip) {
-        if (ip == null) return false;
-        return "127.0.0.1".equals(ip) || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip)
-                || ip.startsWith("10.") || ip.startsWith("192.168.")
-                || ip.matches("^172\\.(1[6-9]|2[0-9]|3[0-1])\\..*");
+        String norm = normalizeIp(ip);
+        if (norm.isEmpty()) return false;
+        return "127.0.0.1".equals(norm) || "::1".equals(norm) || "0:0:0:0:0:0:0:1".equals(norm)
+                || norm.startsWith("10.") || norm.startsWith("192.168.")
+                || norm.matches("^172\\.(1[6-9]|2[0-9]|3[0-1])\\..*");
     }
 
     private static boolean isValidIp(String ip) {

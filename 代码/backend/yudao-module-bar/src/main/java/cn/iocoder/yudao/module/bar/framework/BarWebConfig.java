@@ -88,6 +88,7 @@ public class BarWebConfig implements WebMvcConfigurer {
                         "/admin-api/bar/kyc/platform/**",
                         "/admin-api/bar/pay/platform/**",
                         "/admin-api/bar/sub/platform/**",
+                        "/admin-api/bar/printer/platform/**",
                         "/admin-api/bar/module/shop-list",
                         "/admin-api/bar/module/set",
                         "/admin-api/bar/ledger/fee-set")

@@ -66,7 +66,9 @@ public class BarShopAutoScheduleJob {
     public int runOnce(LocalDateTime now) {
         int handled = 0;
         List<TenantDO> tenants = TenantUtils.executeIgnore(() -> tenantMapper.selectList(
-                new LambdaQueryWrapperX<TenantDO>().eq(TenantDO::getStatus, 0)));
+                new LambdaQueryWrapperX<TenantDO>()
+                        .eq(TenantDO::getStatus, 0)
+                        .and(w -> w.isNull(TenantDO::getExpireTime).or().gt(TenantDO::getExpireTime, now))));
         String hhmm = now.format(HHMM_FMT);
         int hour = now.getHour();
         int minute = now.getMinute();
@@ -90,7 +92,7 @@ public class BarShopAutoScheduleJob {
     private int runForTenant(LocalDateTime now, String hhmm, int hour, int minute) {
         int ops = 0;
         BarShopSettingDO st = shopSettingService.get();
-        if (st.getId() == null) {
+        if (st.getId() == null || Boolean.TRUE.equals(st.getFrozen())) {
             return 0;
         }
         // 1) 定时自动清台
