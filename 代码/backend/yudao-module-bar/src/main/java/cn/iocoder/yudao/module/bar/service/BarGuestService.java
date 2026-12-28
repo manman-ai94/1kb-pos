@@ -323,10 +323,8 @@ public class BarGuestService {
     }
 
     // ---------- 客人自己点单（先付后出）----------
-    // 现在没有真的支付通道：只有开着"模拟到账"的环境（本机、体验环境）才让点，点了当场算客人付了（跟店员那边的"模拟客人已扫码到账"一样）。
-    // 接上何吉的通道以后，这里改成：先下这一轮、出收款码，等通道的到账通知再标已付。
-    // 没登录的人做不了"谁开的台、谁下的这一轮、谁收的钱"这些要填人的事：临时当成这张桌的负责员工在做；没有负责员工的，当成店主在做。
-    // 这只是填技术栏。业绩归谁另算：有负责员工归他，没有就空着（客人自助），等店员认领这张桌再归认领的人。
+    // 没登录的客人不具备员工身份：技术归属字段临时填本桌负责员工（无则填店主）；
+    // 员工业绩另算：有负责员工归他，无则空着（客人自助），待店员认领桌台后再归属认领人。
 
     public OrderResult order(String token, List<BarOrderService.PlaceItem> items, String requestId, HttpServletRequest request) {
         return order(token, items, requestId, null, null, request);

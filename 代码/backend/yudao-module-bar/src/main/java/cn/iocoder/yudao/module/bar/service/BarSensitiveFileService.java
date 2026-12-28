@@ -257,12 +257,12 @@ public class BarSensitiveFileService {
 
     private String resolveMasterSecret() {
         String raw = configuredKey == null ? "" : configuredKey.trim();
-        if (raw.length() < 32) {
+        if (raw.length() < 32 || BarProdSecurityGuard.isPlaceholderValue(raw)) {
             // 仅纯 local 环境允许开发兜底；local,tiyan / local,prod / tiyan / prod 一律 fail-closed！
             String[] active = environment.getActiveProfiles();
             boolean isLocalOnly = active.length == 1 && "local".equalsIgnoreCase(active[0]);
             if (!isLocalOnly) {
-                throw new IllegalStateException("非本机环境必须配置至少 32 位独立随机 BARPOS_SENSITIVE_AES_KEY");
+                throw new IllegalStateException("非本机环境必须配置至少 32 位独立随机 BARPOS_SENSITIVE_AES_KEY（严禁使用模板占位符）");
             }
             return DEV_FALLBACK_SEED;
         }

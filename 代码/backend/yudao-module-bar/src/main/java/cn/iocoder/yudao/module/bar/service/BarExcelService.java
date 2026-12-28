@@ -76,6 +76,13 @@ public class BarExcelService {
     private static final int MAX_EXPORT_SPAN_DAYS = 366;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    @org.springframework.beans.factory.annotation.Value("${bar.report.max-days:${BARPOS_REPORT_MAX_DAYS:366}}")
+    private int exportMaxSpanDays = MAX_EXPORT_SPAN_DAYS;
+
+    private int effectiveExportMaxSpanDays() {
+        return Math.max(1, Math.min(MAX_EXPORT_SPAN_DAYS, exportMaxSpanDays));
+    }
+
     @Resource
     private BarPermService permService;
     @Resource
@@ -1232,8 +1239,9 @@ public class BarExcelService {
         LocalDate to;
         if (fromDate != null && toDate != null) {
             if (fromDate.isAfter(toDate)) throw invalidParamException("开始日期不能晚于结束日期");
-            if (ChronoUnit.DAYS.between(fromDate, toDate) > MAX_EXPORT_SPAN_DAYS) {
-                throw invalidParamException("单次导出时间跨度不能超过 366 天");
+            int maxSpan = effectiveExportMaxSpanDays();
+            if (ChronoUnit.DAYS.between(fromDate, toDate) > maxSpan) {
+                throw invalidParamException("单次导出时间跨度不能超过 " + maxSpan + " 天");
             }
             from = fromDate;
             to = toDate;
@@ -1325,8 +1333,9 @@ public class BarExcelService {
         LocalDate from = fromDate != null ? fromDate : today.withDayOfMonth(1);
         LocalDate to = toDate != null ? toDate : today;
         if (from.isAfter(to)) throw invalidParamException("开始日期不能晚于结束日期");
-        if (ChronoUnit.DAYS.between(from, to) > MAX_EXPORT_SPAN_DAYS) {
-            throw invalidParamException("单次导出时间跨度不能超过 366 天");
+        int maxSpan = effectiveExportMaxSpanDays();
+        if (ChronoUnit.DAYS.between(from, to) > maxSpan) {
+            throw invalidParamException("单次导出时间跨度不能超过 " + maxSpan + " 天");
         }
 
         BarStockService.StockOverviewVO overview = stockService.overview(null, null, null, false, false);

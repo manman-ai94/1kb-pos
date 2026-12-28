@@ -58,9 +58,9 @@ public class BarPlatformService {
         }
         if (frozenFilter != null) {
             if (Boolean.TRUE.equals(frozenFilter)) {
-                where.append(" AND COALESCE(st.frozen, 0) = 1 ");
+                where.append(" AND st.frozen = b'1' ");
             } else {
-                where.append(" AND COALESCE(st.frozen, 0) = 0 ");
+                where.append(" AND (st.frozen IS NULL OR st.frozen = b'0') ");
             }
         }
 
@@ -80,7 +80,7 @@ public class BarPlatformService {
         List<Map<String, Object>> baseRows = jdbcTemplate.queryForList(
                 "SELECT t.id AS tenant_id, t.name AS shop_name, t.status AS tenant_status, t.contact_name, t.contact_mobile, "
                         + " t.create_time, u.username AS owner_username, u.nickname AS owner_nickname, "
-                        + " COALESCE(st.frozen, 0) AS frozen, st.frozen_reason, st.frozen_at "
+                        + " CASE WHEN st.frozen = b'1' THEN 1 ELSE 0 END AS frozen, st.frozen_reason, st.frozen_at "
                         + fromSql + where
                         + " ORDER BY t.id DESC LIMIT ? OFFSET ?",
                 pageParams.toArray());

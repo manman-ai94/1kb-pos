@@ -1,0 +1,201 @@
+# 1Kb 酒吧收银系统 · 独立生产环境编排（与体验服 / 旧站彻底隔离）
+# 存放路径：/opt/1kb-prod/docker-compose.prod.yml
+# 启动：docker compose -f docker-compose.prod.yml up -d
+# 注意：
+#   1. MySQL / Redis / Temurin 镜像均按官方 SHA256 锁定，Caddy 锁定精确小版本 2.8.4-alpine，防止供应链静默漂移；
+#   2. MySQL / Redis / Java API 严禁向宿主机暴露端口，仅 Caddy 暴露 80/443；
+#   3. 启动参数严格锁定 --spring.profiles.active=prod，严禁附带任何 fake-pay / mock 参数。
+name: onekb-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  onekb-prod-mysql:
+    image: mysql@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5 # mysql:8.4
+    container_name: onekb-prod-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${BARPOS_DB_NAME:-barpos_prod}
+      MYSQL_USER: ${BARPOS_DB_USER:-barpos}
+      MYSQL_PASSWORD: ${BARPOS_DB_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+      - ./mysql-prod.cnf:/etc/mysql/conf.d/1kb-prod.cnf:ro
+    mem_limit: 2048m
+    logging: *logging
+    networks: [inner]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+
+  onekb-prod-redis:
+    image: redis@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434 # redis:8-alpine
+    container_name: onekb-prod-redis
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      REDISCLI_AUTH: ${BARPOS_REDIS_PASSWORD}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${BARPOS_REDIS_PASSWORD}
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - volatile-lru
+    volumes:
+      - ./data/redis:/data
+    mem_limit: 384m
+    logging: *logging
+    networks: [inner]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+  onekb-prod-api:
+    image: eclipse-temurin@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7 # eclipse-temurin:21-jre
+    container_name: onekb-prod-api
+    restart: unless-stopped
+    user: "1000:1001"
+    depends_on:
+      onekb-prod-mysql:
+        condition: service_healthy
+      onekb-prod-redis:
+        condition: service_healthy
+    working_dir: /tmp
+    environment:
+      TZ: Asia/Shanghai
+      BARPOS_DOMAIN: ${BARPOS_DOMAIN}
+      BARPOS_DB_NAME: ${BARPOS_DB_NAME:-barpos_prod}
+      BARPOS_DB_USER: ${BARPOS_DB_USER:-barpos}
+      BARPOS_DB_PASSWORD: ${BARPOS_DB_PASSWORD}
+      BARPOS_REDIS_PASSWORD: ${BARPOS_REDIS_PASSWORD}
+      SBA_PASSWORD: ${SBA_PASSWORD}
+      # 支付通道（生产严禁为空或 mock；支持主备聚合通道 agg_primary / agg_backup 及平台 SaaS 订阅专用通道）
+      BARPOS_PAY_CHANNEL: ${BARPOS_PAY_CHANNEL}
+      BARPOS_PAY_MCH_ID: ${BARPOS_PAY_MCH_ID:-}
+      BARPOS_PAY_KEY: ${BARPOS_PAY_KEY:-}
+      BARPOS_PAY_GATEWAY: ${BARPOS_PAY_GATEWAY:-}
+      BARPOS_PAY_NOTIFY_URL: ${BARPOS_PAY_NOTIFY_URL:-}
+      BARPOS_PAY_AGG1_ISV_ID: ${BARPOS_PAY_AGG1_ISV_ID:-}
+      BARPOS_PAY_AGG1_KEY: ${BARPOS_PAY_AGG1_KEY:-}
+      BARPOS_PAY_AGG1_GATEWAY: ${BARPOS_PAY_AGG1_GATEWAY:-}
+      BARPOS_PAY_AGG1_NOTIFY_URL: ${BARPOS_PAY_AGG1_NOTIFY_URL:-}
+      BARPOS_PAY_AGG2_ISV_ID: ${BARPOS_PAY_AGG2_ISV_ID:-}
+      BARPOS_PAY_AGG2_KEY: ${BARPOS_PAY_AGG2_KEY:-}
+      BARPOS_PAY_AGG2_GATEWAY: ${BARPOS_PAY_AGG2_GATEWAY:-}
+      BARPOS_PAY_AGG2_NOTIFY_URL: ${BARPOS_PAY_AGG2_NOTIFY_URL:-}
+      BARPOS_SAAS_PAY_CHANNEL: ${BARPOS_SAAS_PAY_CHANNEL:-}
+      BARPOS_SAAS_SUB_MCH_ID: ${BARPOS_SAAS_SUB_MCH_ID:-}
+      BARPOS_SAAS_APP_ID: ${BARPOS_SAAS_APP_ID:-}
+      # 微信小程序与公众号
+      BARPOS_WX_APPID: ${BARPOS_WX_APPID:-}
+      BARPOS_WX_APPSECRET: ${BARPOS_WX_APPSECRET:-}
+      BARPOS_WX_MP_APPID: ${BARPOS_WX_MP_APPID:-}
+      BARPOS_WX_MP_SECRET: ${BARPOS_WX_MP_SECRET:-}
+      BARPOS_WX_ENV_VERSION: ${BARPOS_WX_ENV_VERSION:-release}
+      BARPOS_WX_CHECK_PATH: ${BARPOS_WX_CHECK_PATH:-true}
+      BARPOS_WX_API_BASE: ${BARPOS_WX_API_BASE:-https://api.weixin.qq.com}
+      # 敏感证照 AES-256-GCM 主密钥（>= 32 位）与免单门槛
+      BARPOS_SENSITIVE_AES_KEY: ${BARPOS_SENSITIVE_AES_KEY}
+      BARPOS_WAIVER_THRESHOLD_FEN: ${BARPOS_WAIVER_THRESHOLD_FEN:-6000000}
+      # 真实验证码短信网关（aliyun / tencent，生产必配）
+      BARPOS_SMS_PROVIDER: ${BARPOS_SMS_PROVIDER}
+      BARPOS_SMS_ALIYUN_ACCESS_KEY_ID: ${BARPOS_SMS_ALIYUN_ACCESS_KEY_ID:-}
+      BARPOS_SMS_ALIYUN_ACCESS_KEY_SECRET: ${BARPOS_SMS_ALIYUN_ACCESS_KEY_SECRET:-}
+      BARPOS_SMS_ALIYUN_SIGN_NAME: ${BARPOS_SMS_ALIYUN_SIGN_NAME:-}
+      BARPOS_SMS_ALIYUN_TPL_OTP: ${BARPOS_SMS_ALIYUN_TPL_OTP:-}
+      BARPOS_SMS_TENCENT_SECRET_ID: ${BARPOS_SMS_TENCENT_SECRET_ID:-}
+      BARPOS_SMS_TENCENT_SECRET_KEY: ${BARPOS_SMS_TENCENT_SECRET_KEY:-}
+      BARPOS_SMS_TENCENT_SDK_APP_ID: ${BARPOS_SMS_TENCENT_SDK_APP_ID:-}
+      BARPOS_SMS_TENCENT_SIGN_NAME: ${BARPOS_SMS_TENCENT_SIGN_NAME:-}
+      BARPOS_SMS_TENCENT_TPL_OTP: ${BARPOS_SMS_TENCENT_TPL_OTP:-}
+      BARPOS_SMS_TENCENT_TPL_PARAM_COUNT: ${BARPOS_SMS_TENCENT_TPL_PARAM_COUNT:-2}
+      BARPOS_SMS_TENCENT_REGION: ${BARPOS_SMS_TENCENT_REGION:-ap-guangzhou}
+      # 可选分场景短信模板覆盖
+      BARPOS_SMS_TPL_SMS_LOGIN: ${BARPOS_SMS_TPL_SMS_LOGIN:-}
+      BARPOS_SMS_TPL_LOGIN_UNLOCK: ${BARPOS_SMS_TPL_LOGIN_UNLOCK:-}
+      BARPOS_SMS_TPL_STAFF_REGISTER: ${BARPOS_SMS_TPL_STAFF_REGISTER:-}
+      BARPOS_SMS_TPL_SHOP_REGISTER: ${BARPOS_SMS_TPL_SHOP_REGISTER:-}
+      BARPOS_SMS_TPL_AGENT_LOGIN: ${BARPOS_SMS_TPL_AGENT_LOGIN:-}
+      BARPOS_SMS_TPL_MEMBER_PAY: ${BARPOS_SMS_TPL_MEMBER_PAY:-}
+      BARPOS_SMS_TPL_WINE_TAKE: ${BARPOS_SMS_TPL_WINE_TAKE:-}
+      # 云打印机真实厂商密钥（启用的厂商必配，严禁生产走沙盒假成功）
+      BARPOS_PRINTER_XPYUN_USER: ${BARPOS_PRINTER_XPYUN_USER:-}
+      BARPOS_PRINTER_XPYUN_KEY: ${BARPOS_PRINTER_XPYUN_KEY:-}
+      BARPOS_PRINTER_GPCLOUD_MEMBER_CODE: ${BARPOS_PRINTER_GPCLOUD_MEMBER_CODE:-}
+      BARPOS_PRINTER_GPCLOUD_API_KEY: ${BARPOS_PRINTER_GPCLOUD_API_KEY:-}
+      BARPOS_PRINTER_HPRT_APP_ID: ${BARPOS_PRINTER_HPRT_APP_ID:-}
+      BARPOS_PRINTER_HPRT_APP_SECRET: ${BARPOS_PRINTER_HPRT_APP_SECRET:-}
+      BARPOS_PRINTER_HPRT_GATEWAY: ${BARPOS_PRINTER_HPRT_GATEWAY:-}
+      # MCP 资金写开关（默认 false）与报表区间最大跨度（默认 93 天）
+      BARPOS_MCP_ALLOW_FINANCIAL_WRITE: ${BARPOS_MCP_ALLOW_FINANCIAL_WRITE:-false}
+      BARPOS_REPORT_MAX_DAYS: ${BARPOS_REPORT_MAX_DAYS:-93}
+    command:
+      - java
+      - -Xms512m
+      - -Xmx1280m
+      - -XX:+ExitOnOutOfMemoryError
+      - -Duser.timezone=Asia/Shanghai
+      - -Dfile.encoding=UTF-8
+      - -jar
+      - /app/jar/yudao-server.jar
+      - --spring.profiles.active=prod
+      - --spring.config.additional-location=file:/app/config/
+    volumes:
+      - ./app:/app/jar:ro
+      - ./config:/app/config:ro
+      - ./logs:/app/logs
+    mem_limit: 2048m
+    logging: *logging
+    networks: [inner, edge]
+    healthcheck:
+      # 探测 1Kb 内置免登录只读发现端点（yudao-server 未引入 Actuator，严禁探测不存在的 /actuator/health）
+      test: ["CMD", "bash", "-lc", "exec 3<>/dev/tcp/127.0.0.1/48080 && printf 'GET /admin-api/bar/mcp HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"1kb-pos-mcp\"' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  onekb-prod-caddy:
+    image: caddy:2.8.4-alpine
+    container_name: onekb-prod-caddy
+    restart: unless-stopped
+    depends_on:
+      onekb-prod-api:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      BARPOS_DOMAIN: ${BARPOS_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - ./admin:/srv/admin:ro
+      - ./data/caddy_data:/data
+      - ./data/caddy_config:/config
+    mem_limit: 256m
+    logging: *logging
+    networks: [edge]
+
+networks:
+  inner:
+    internal: true # MySQL / Redis 彻底断外网，零外泄暴露面
+  edge:
+    driver: bridge

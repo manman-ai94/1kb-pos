@@ -1,0 +1,208 @@
+# ===== 1Kb 酒吧收银系统 · 独立生产环境配置（profile: prod）=====
+# 用途：真实付费/试营业门店生产环境，与体验服（tiyan）彻底物理隔离。
+# 存放路径：服务器 /opt/1kb-prod/config/application-prod.yaml（严禁打包进 JAR，亦严禁写入任何明文密钥）。
+# 启动前自动执行 BarProdSecurityGuard 生产红线自检：
+#   - 严禁开启模拟到账（bar.fake-pay=false）、模拟短信码（mock-enabled/cashier-demo-mock=false）
+#   - 必须配置真实支付通道（BARPOS_PAY_CHANNEL != mock）、真实短信商（BARPOS_SMS_PROVIDER=aliyun/tencent）
+#   - 必须配置 32+ 位敏感证照加密主密钥（BARPOS_SENSITIVE_AES_KEY）、已启用云打印机对应厂商真密钥
+#   - 必须已停用所有底座默认演示账号、关闭底座自助注册、修改超管初始密码与默认手机号
+
+server:
+  port: 48080
+
+--- #################### 数据库与缓存 ####################
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.quartz.QuartzAutoConfiguration
+      - org.springframework.ai.vectorstore.qdrant.autoconfigure.QdrantVectorStoreAutoConfiguration
+      - org.springframework.ai.vectorstore.milvus.autoconfigure.MilvusVectorStoreAutoConfiguration
+  datasource:
+    druid:
+      web-stat-filter:
+        enabled: false
+      stat-view-servlet:
+        enabled: false # 生产环境严禁开放 Druid 控制台
+      filter:
+        stat:
+          enabled: true
+          log-slow-sql: true
+          slow-sql-millis: 300
+          merge-sql: true
+        wall:
+          config:
+            multi-statement-allow: false
+    dynamic:
+      druid:
+        initial-size: 5
+        min-idle: 5
+        max-active: 40
+        max-wait: 60000
+        time-between-eviction-runs-millis: 60000
+        min-evictable-idle-time-millis: 600000
+        max-evictable-idle-time-millis: 1800000
+        validation-query: SELECT 1 FROM DUAL
+        test-while-idle: true
+        test-on-borrow: false
+        test-on-return: false
+        pool-prepared-statements: true
+        max-pool-prepared-statement-per-connection-size: 30
+      primary: master
+      datasource:
+        master:
+          url: jdbc:mysql://onekb-prod-mysql:3306/${BARPOS_DB_NAME:barpos_prod}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true&rewriteBatchedStatements=true
+          username: ${BARPOS_DB_USER:barpos}
+          password: ${BARPOS_DB_PASSWORD}
+        slave:
+          lazy: true
+          url: jdbc:mysql://onekb-prod-mysql:3306/${BARPOS_DB_NAME:barpos_prod}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true&nullCatalogMeansCurrent=true
+          username: ${BARPOS_DB_USER:barpos}
+          password: ${BARPOS_DB_PASSWORD}
+  data:
+    redis:
+      host: onekb-prod-redis
+      port: 6379
+      database: 0
+      password: ${BARPOS_REDIS_PASSWORD}
+
+--- #################### 定时任务与分布式锁 ####################
+spring:
+  quartz:
+    auto-startup: false
+    scheduler-name: schedulerName
+    job-store-type: jdbc
+    wait-for-jobs-to-complete-on-shutdown: true
+    jdbc:
+      initialize-schema: NEVER
+
+rocketmq:
+  name-server: 127.0.0.1:9876
+spring:
+  rabbitmq:
+    host: 127.0.0.1
+    port: 5672
+    username: rabbit
+    password: rabbit
+  kafka:
+    bootstrap-servers: 127.0.0.1:9092
+
+lock4j:
+  acquire-timeout: 3000
+  expire: 30000
+
+--- #################### 监控与日志 ####################
+management:
+  endpoints:
+    web:
+      base-path: /actuator
+      exposure:
+        include: health
+spring:
+  boot:
+    admin:
+      client:
+        enabled: false
+        username: admin
+        password: ${SBA_PASSWORD}
+      context-path: /admin
+
+logging:
+  file:
+    name: /app/logs/1kb-pos-prod.log
+  level:
+    cn.iocoder.yudao.module.infra.dal.mysql.logger.ApiErrorLogMapper: INFO
+    org.springframework.context.support.PostProcessorRegistrationDelegate: ERROR
+    cn.iocoder.yudao.framework.apilog.core.interceptor.ApiAccessLogInterceptor: WARN
+
+debug: false
+
+--- #################### 严禁开放接口文档 ####################
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+knife4j:
+  enable: false
+
+--- #################### 微信与底座安全锁定 ####################
+wx:
+  mp:
+    app-id: ${BARPOS_WX_MP_APPID:wx0000000000000000}
+    secret: ${BARPOS_WX_MP_SECRET:placeholder-not-a-real-secret}
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wx
+      http-client-type: HttpComponents
+  miniapp:
+    appid: ${BARPOS_WX_APPID:wx0000000000000000}
+    secret: ${BARPOS_WX_APPSECRET:placeholder-not-a-real-secret}
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wa
+      http-client-type: HttpComponents
+
+yudao:
+  captcha:
+    enable: false
+  security:
+    mock-enable: false # 生产红线：严禁开启底座模拟登录
+  pay:
+    # 以下三项为芋道底座未启用模块的占位配置（1Kb 真实支付回调统一走 /admin-api/bar/pay/notify/*）
+    order-notify-url: https://${BARPOS_DOMAIN}/admin-api/bar/pay/notify/order
+    refund-notify-url: https://${BARPOS_DOMAIN}/admin-api/bar/pay/notify/refund
+    transfer-notify-url: https://${BARPOS_DOMAIN}/admin-api/bar/pay/notify/transfer
+  access-log:
+    enable: false
+  demo: false
+  wxa-code:
+    env-version: release
+  wxa-subscribe-message:
+    miniprogram-state: formal
+  tencent-lbs-key: ${BARPOS_TENCENT_LBS_KEY:placeholder-not-a-real-key}
+
+justauth:
+  enabled: true
+  type:
+    DINGTALK_V2:
+      client-id: placeholder
+      client-secret: placeholder
+      ignore-check-redirect-uri: true
+    WECHAT_ENTERPRISE:
+      client-id: placeholder
+      client-secret: placeholder
+      agent-id: 1000004
+      ignore-check-redirect-uri: true
+    WECHAT_MINI_PROGRAM:
+      client-id: ${wx.miniapp.appid}
+      client-secret: ${wx.miniapp.secret}
+      ignore-check-redirect-uri: true
+      ignore-check-state: true
+    WECHAT_MP:
+      client-id: ${wx.mp.app-id}
+      client-secret: ${wx.mp.secret}
+      ignore-check-redirect-uri: true
+    ALIPAY:
+      client-id: xx
+      client-secret: xx
+      alipay-public-key: xx
+      ignore-check-redirect-uri: true
+      ignore-check-state: true
+  cache:
+    type: REDIS
+    prefix: 'social_auth_state:'
+    timeout: 24h
+
+--- #################### 1Kb 生产业务红线配置 ####################
+bar:
+  fake-pay: false # 生产红线：严禁模拟到账
+  sms:
+    mock-enabled: false # 生产红线：严禁全局模拟验证码
+    cashier-demo-mock: false # 生产红线：严禁收银演示模拟验证码
+    provider: ${BARPOS_SMS_PROVIDER:mock}
+  mcp:
+    # 生产默认关闭 MCP 资金写操作（1kb_platform_refund_orphan），如需开启须显式注入 BARPOS_MCP_ALLOW_FINANCIAL_WRITE=true
+    allow-financial-write: ${BARPOS_MCP_ALLOW_FINANCIAL_WRITE:false}
+  report:
+    # 生产默认限制单次财务报表区间跨度 <= 93 天（约 1 季度），防止大跨度聚合拖慢收银主库
+    max-days: ${BARPOS_REPORT_MAX_DAYS:93}

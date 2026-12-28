@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.bar.service;
 
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.bar.service.sms.BarSmsGateway;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import org.springframework.beans.factory.annotation.Value;
@@ -69,6 +70,13 @@ public class BarSmsCodeService {
                     + "return n",
             Long.class);
 
+    /** 原子写入新码并清空旧码残留错次，防 DEL 抖动继承旧错次 */
+    private static final DefaultRedisScript<Long> SAVE_CODE_LUA = new DefaultRedisScript<>(
+            "redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2])) "
+                    + "redis.call('DEL', KEYS[2]) "
+                    + "return 1",
+            Long.class);
+
     /** 1.3.1 P0-3 硬守卫：全局模拟短信码（含公开登录/解锁/注册场景）严格仅允许纯 local 单配置开启，严禁 tiyan/prod 或组合配置开启 */
     static final String[] SMS_MOCK_PROFILES = {"local"};
     /** 1.3.1 P0-1 收银台演示模拟码：仅限已登录收银员的 member_pay / wine_take 场景，严格仅允许纯 local 或纯 tiyan 开启，严禁 prod 或组合配置开启 */
@@ -83,6 +91,10 @@ public class BarSmsCodeService {
     @Value("${bar.sms.send-interval-sec:60}")
     private int sendIntervalSec;
 
+    /** 1.3.2 L3 加固：已登录店内收银场景（member_pay / wine_take）按门店日配额限流，不与公网匿名单 IP 50 条桶混用导致真店晚高峰全店熔断 */
+    @Value("${bar.sms.shop-daily-cap:600}")
+    private int shopDailyCap;
+
     @Resource
     private Environment environment;
     @Resource
@@ -90,6 +102,8 @@ public class BarSmsCodeService {
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarSmsDispatchService smsDispatchService;
+    @Resource
+    private BarSmsGateway smsGateway;
 
     @PostConstruct
     void checkSmsMockProfile() {
@@ -152,22 +166,43 @@ public class BarSmsCodeService {
         String sc = normalizeScene(scene);
         long now = System.currentTimeMillis();
         String key = keyOf(sc, ph);
+        boolean isCashierScene = SCENE_MEMBER_PAY.equals(sc) || SCENE_WINE_TAKE.equals(sc);
+        boolean useMock = mockEnabled || (cashierDemoMock && isCashierScene);
+        if (!useMock && !smsGateway.isLiveConfigured()) {
+            throw exception(SMS_CHANNEL_NOT_READY);
+        }
         if (!mockEnabled) {
-            enforceRateLimit(sc, ph, clientIp, now);
+            enforceRateLimit(sc, ph, clientIp, isCashierScene, now);
         }
         String code = String.format("%06d", RNG.nextInt(1_000_000));
-        saveCode(key, code, now);
-        // Helium P0-1：严禁将 6 位明文 OTP 写入 bar_sms_log，落库摘要一律强制脱敏为 ******
-        if (SCENE_MEMBER_PAY.equals(sc)) {
-            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_PAY_CODE, ph,
-                    "您的会员消费验证码为 ******，5 分钟内有效，请勿泄露给他人。", null, true);
-        } else if (SCENE_WINE_TAKE.equals(sc)) {
-            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE_CODE, ph,
-                    "您的取酒验证码为 ******，5 分钟内有效，请凭码向服务员取酒。", null, true);
+
+        BarSmsGateway.SendResult gwRes;
+        if (useMock) {
+            gwRes = BarSmsGateway.SendResult.mockOk();
+            saveCode(key, code, now);
+        } else {
+            gwRes = smsGateway.sendOtp(sc, ph, code);
+            if (!gwRes.ok()) {
+                // 网关偶发超时/失败释放 60s 冷却方便立即重发（日配额保留防死循环刷网关）
+                releaseCooldown(sc, ph);
+                recordCashierVerifyLog(sc, ph, gwRes);
+                throw exception(SMS_SEND_FAILED);
+            }
+            saveCode(key, code, now);
         }
-        boolean isCashierScene = SCENE_MEMBER_PAY.equals(sc) || SCENE_WINE_TAKE.equals(sc);
-        boolean returnMock = mockEnabled || (cashierDemoMock && isCashierScene);
-        return new SendResult((int) TTL_SEC, returnMock ? code : null);
+        recordCashierVerifyLog(sc, ph, gwRes);
+        return new SendResult((int) TTL_SEC, useMock ? code : null);
+    }
+
+    /** Helium P0-1：严禁将 6 位明文 OTP 写入 bar_sms_log，落库摘要一律强制脱敏为 ******，并真实记录通道名与成功/失败状态 */
+    private void recordCashierVerifyLog(String sc, String ph, BarSmsGateway.SendResult gwRes) {
+        if (SCENE_MEMBER_PAY.equals(sc)) {
+            smsDispatchService.dispatchVerifyAudit(BarSmsDispatchService.TYPE_MEMBER_PAY_CODE, ph,
+                    "您的会员消费验证码为 ******，5 分钟内有效，请勿泄露给他人。", gwRes);
+        } else if (SCENE_WINE_TAKE.equals(sc)) {
+            smsDispatchService.dispatchVerifyAudit(BarSmsDispatchService.TYPE_WINE_TAKE_CODE, ph,
+                    "您的取酒验证码为 ******，5 分钟内有效，请凭码向服务员取酒。", gwRes);
+        }
     }
 
     public void verify(String scene, String phone, String code) {
@@ -225,7 +260,7 @@ public class BarSmsCodeService {
         }
     }
 
-    private void enforceRateLimit(String scene, String phone, String clientIp, long now) {
+    private void enforceRateLimit(String scene, String phone, String clientIp, boolean isCashierScene, long now) {
         String cdKey = "bar:sms:cd:" + scene + ":" + phone;
         if (sendIntervalSec > 0) {
             boolean usedRedis = false;
@@ -252,8 +287,26 @@ public class BarSmsCodeService {
         String day = LocalDate.now().toString();
         // 按场景隔离手机号日配额（防外部解锁场景刷爆门店收银扣卡/取酒短信额度）
         bumpDailyCap("bar:sms:day:ph:" + day + ":" + scene + ":" + phone, PHONE_DAILY_CAP, now);
-        if (clientIp != null && !clientIp.isBlank()) {
+        if (isCashierScene) {
+            // 已登录收银员共享店内 Wi-Fi NAT 出口，改按门店租户日配额限流，避免满 50 单全店熔断
+            Long tid = TenantContextHolder.getTenantId();
+            int cap = Math.max(50, Math.min(5000, shopDailyCap));
+            if (tid != null && tid > 0) {
+                bumpDailyCap("bar:sms:day:shop:" + day + ":" + tid, cap, now);
+            }
+        } else if (clientIp != null && !clientIp.isBlank()) {
             bumpDailyCap("bar:sms:day:ip:" + day + ":" + clientIp.trim(), IP_DAILY_CAP, now);
+        }
+    }
+
+    private void releaseCooldown(String scene, String phone) {
+        String cdKey = "bar:sms:cd:" + scene + ":" + phone;
+        lastSendAt.remove(cdKey);
+        if (redis != null) {
+            try {
+                redis.delete(cdKey);
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -293,8 +346,9 @@ public class BarSmsCodeService {
     private void saveCode(String key, String code, long now) {
         if (redis != null) {
             try {
-                redis.opsForValue().set("bar:sms:code:" + key, code, Duration.ofSeconds(TTL_SEC));
-                redis.delete("bar:sms:att:" + key);
+                redis.execute(SAVE_CODE_LUA,
+                        List.of("bar:sms:code:" + key, "bar:sms:att:" + key),
+                        code, String.valueOf(TTL_SEC));
                 store.remove(key);
                 return;
             } catch (Exception ignored) {

@@ -57,6 +57,10 @@ public class BarPrinterService {
 
     private static final int MAX_PRINTERS_PER_SHOP = 30;
     private static final int MAX_RETRY_COUNT = 5;
+    private static final int MAX_AUTO_RETRY_COUNT = 3;
+    private static final long AUTO_RETRY_WINDOW_MINUTES = 15L;
+    private static final long AUTO_RETRY_STALE_PENDING_SECONDS = 45L;
+    private static final long[] AUTO_RETRY_BACKOFF_SECONDS = {15L, 45L, 120L};
     private static final int MAX_RATE_HITS_PER_MIN = 15;
     private static final long STALE_PENDING_SECONDS = 30L;
     private static final Pattern SN_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{2,64}$");
@@ -102,6 +106,9 @@ public class BarPrinterService {
     @Lazy
     @Resource
     private BarStaffOpLogService opLogService;
+    @Lazy
+    @Resource
+    private BarProdSecurityGuard prodSecurityGuard;
 
     @PostConstruct
     void initDrivers() {
@@ -259,6 +266,12 @@ public class BarPrinterService {
         if (cur == null) {
             throw exception(PRINTER_NOT_EXISTS);
         }
+        if (enabled && isProdProfile()) {
+            BarPrinterDriver driver = requireDriver(cur.getVendor());
+            if (!driver.isLiveConfigured()) {
+                throw exception(PRINTER_VENDOR_NOT_READY, vendorDisplayName(cur.getVendor()));
+            }
+        }
         BarPrinterDO upd = new BarPrinterDO();
         upd.setId(id);
         upd.setEnabled(enabled);
@@ -333,7 +346,7 @@ public class BarPrinterService {
         }
         enforceRateLimit("reg:" + TenantContextHolder.getTenantId() + ":" + id);
         BarPrinterDriver driver = requireDriver(printer.getVendor());
-        BarPrinterDriver.DriverResult res = driver.register(printer);
+        BarPrinterDriver.DriverResult res = executeDriverRegister(driver, printer);
         BarPrinterDO upd = new BarPrinterDO();
         upd.setId(printer.getId());
         if (res.ok()) {
@@ -415,7 +428,9 @@ public class BarPrinterService {
             LocalDateTime staleCutoff = LocalDateTime.now().minusSeconds(STALE_PENDING_SECONDS);
             q.and(w -> w.eq(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_FAILED)
                     .or(w2 -> w2.eq(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_PENDING)
-                            .lt(BarPrintJobDO::getCreateTime, staleCutoff)));
+                            .and(w3 -> w3.lt(BarPrintJobDO::getUpdateTime, staleCutoff)
+                                    .or(w4 -> w4.isNull(BarPrintJobDO::getUpdateTime)
+                                            .lt(BarPrintJobDO::getCreateTime, staleCutoff)))));
         } else if (status != null) {
             q.eq(BarPrintJobDO::getStatus, status);
         }
@@ -456,12 +471,16 @@ public class BarPrinterService {
                 .set(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_PENDING)
                 .set(BarPrintJobDO::getRetryCount, nextRetry)
                 .set(BarPrintJobDO::getPrinterName, printer.getName())
-                .set(BarPrintJobDO::getVendor, printer.getVendor());
+                .set(BarPrintJobDO::getVendor, printer.getVendor())
+                .set(BarPrintJobDO::getUpdateTime, now);
         if (isFailed) {
             cas.eq(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_FAILED);
         } else {
+            LocalDateTime staleCutoff = now.minusSeconds(STALE_PENDING_SECONDS);
             cas.eq(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_PENDING)
-               .lt(BarPrintJobDO::getCreateTime, now.minusSeconds(STALE_PENDING_SECONDS));
+               .and(w -> w.lt(BarPrintJobDO::getUpdateTime, staleCutoff)
+                       .or(w2 -> w2.isNull(BarPrintJobDO::getUpdateTime)
+                               .lt(BarPrintJobDO::getCreateTime, staleCutoff)));
         }
         int claimed = printJobMapper.update(null, cas);
         if (claimed != 1) {
@@ -470,13 +489,8 @@ public class BarPrinterService {
 
         BarPrinterDriver.PrintTicket ticket = rebuildTicketFromPayload(job, printer, nextRetry + 1);
         BarPrinterDriver driver = requireDriver(printer.getVendor());
-        BarPrinterDriver.DriverResult res;
-        try {
-            res = driver.print(printer, ticket);
-        } catch (Exception e) {
-            res = BarPrinterDriver.DriverResult.fail(!driver.isLiveConfigured(), "驱动调用异常：" + e.getMessage());
-        }
-        updateJobAndPrinterAfterExec(jobId, printer.getId(), res);
+        BarPrinterDriver.DriverResult res = executeDriverPrint(driver, printer, ticket);
+        updateJobAndPrinterAfterExec(jobId, printer.getId(), nextRetry, res);
 
         ActionResultVO vo = new ActionResultVO();
         vo.setOk(res.ok());
@@ -1021,10 +1035,11 @@ public class BarPrinterService {
         job.setRetryCount(0);
         job.setLastError("");
         job.setExternalJobId("");
+        job.setUpdateTime(LocalDateTime.now());
         try {
             printJobMapper.insert(job);
         } catch (DuplicateKeyException dup) {
-            return new JobExecResult(null, BarPrinterDriver.DriverResult.mockOk("DUP_SKIPPED", "幂等跳过重复打印任务"));
+            return new JobExecResult(null, BarPrinterDriver.DriverResult.liveOk("DUP_SKIPPED", "幂等跳过重复打印任务"));
         }
 
         BarPrinterDriver driver = driverMap.get(printer.getVendor());
@@ -1032,23 +1047,241 @@ public class BarPrinterService {
         if (driver == null) {
             res = BarPrinterDriver.DriverResult.fail(true, "未找到云厂商驱动：" + printer.getVendor());
         } else {
-            try {
-                res = driver.print(printer, ticket);
-            } catch (Exception e) {
-                res = BarPrinterDriver.DriverResult.fail(!driver.isLiveConfigured(), "打印调用异常：" + e.getMessage());
-            }
+            res = executeDriverPrint(driver, printer, ticket);
         }
-        updateJobAndPrinterAfterExec(job.getId(), printer.getId(), res);
+        updateJobAndPrinterAfterExec(job.getId(), printer.getId(), 0, res);
         return new JobExecResult(job.getId(), res);
     }
 
-    private void updateJobAndPrinterAfterExec(Long jobId, Long printerId, BarPrinterDriver.DriverResult res) {
-        BarPrintJobDO jUpd = new BarPrintJobDO();
-        jUpd.setId(jobId);
-        jUpd.setStatus(res.ok() ? BarPrintJobDO.STATUS_SUCCESS : BarPrintJobDO.STATUS_FAILED);
-        jUpd.setExternalJobId(truncate(StrUtil.nullToEmpty(res.externalJobId()), 90));
-        jUpd.setLastError(truncate(StrUtil.nullToEmpty(res.message()), 250));
-        printJobMapper.updateById(jUpd);
+    /** 1.3.2 生产严禁静默沙盒假成功：生产环境未配置云厂商真密钥时一律 Fail-Closed 报错并入失败队列 */
+    private BarPrinterDriver.DriverResult executeDriverRegister(BarPrinterDriver driver, BarPrinterDO printer) {
+        if (!driver.isLiveConfigured() && isProdProfile()) {
+            String msg = "生产环境未配置云打印厂商(" + driver.vendor() + ")真实密钥，严禁模拟注册";
+            log.error("[BarPrinter] {} printerId={} sn={}", msg, printer.getId(), printer.getSn());
+            return BarPrinterDriver.DriverResult.fail(false, msg);
+        }
+        try {
+            return driver.register(printer);
+        } catch (Exception e) {
+            return BarPrinterDriver.DriverResult.fail(!driver.isLiveConfigured(), "注册调用异常：" + e.getMessage());
+        }
+    }
+
+    /** 1.3.2 生产严禁静默沙盒假成功：生产环境未配置云厂商真密钥时一律 Fail-Closed 标失败 */
+    private BarPrinterDriver.DriverResult executeDriverPrint(BarPrinterDriver driver, BarPrinterDO printer,
+                                                             BarPrinterDriver.PrintTicket ticket) {
+        if (!driver.isLiveConfigured() && isProdProfile()) {
+            String msg = "生产环境未配置云打印厂商(" + driver.vendor() + ")真实密钥，已拒绝沙盒模拟出票";
+            log.error("[BarPrinter] {} printerId={} bizType={}", msg, printer.getId(), ticket.bizType());
+            return BarPrinterDriver.DriverResult.fail(false, msg);
+        }
+        try {
+            return driver.print(printer, ticket);
+        } catch (Exception e) {
+            return BarPrinterDriver.DriverResult.fail(!driver.isLiveConfigured(), "打印调用异常：" + e.getMessage());
+        }
+    }
+
+    private boolean isProdProfile() {
+        return prodSecurityGuard == null || prodSecurityGuard.isProdProfile();
+    }
+
+    /** 1.3.2 供安全体检查询：已配置真实密钥的云打印厂商清单 */
+    public List<String> getLiveConfiguredVendors() {
+        List<String> out = new ArrayList<>();
+        for (BarPrinterDriver d : driverMap.values()) {
+            if (d.isLiveConfigured()) {
+                out.add(d.vendor());
+            }
+        }
+        return out;
+    }
+
+    /** 1.3.2 供安全体检查询：全库存在“已启用”打印机但尚未配置真实云密钥的厂商清单 */
+    public List<String> getEnabledUnconfiguredVendors() {
+        List<String> enabledVendors = TenantUtils.executeIgnore(() -> printerMapper.selectDistinctEnabledVendorsCrossTenant());
+        if (enabledVendors == null || enabledVendors.isEmpty()) {
+            return List.of();
+        }
+        List<String> missing = new ArrayList<>();
+        for (String v : enabledVendors) {
+            String code = StrUtil.trim(v).toLowerCase(Locale.ROOT);
+            if (code.isEmpty()) continue;
+            BarPrinterDriver d = driverMap.get(code);
+            if (d == null || !d.isLiveConfigured()) {
+                if (!missing.contains(code)) {
+                    missing.add(code);
+                }
+            }
+        }
+        return missing;
+    }
+
+    /**
+     * 1.3.2 云打印失败/滞留任务指数退避自动补偿（由 BarPrinterRetryJob 分布式锁串行调用）：
+     * - 仅扫近 15 分钟内、retry_count < 3 的失败（status=2）或滞留待打（status=0 且超过 45 秒）任务；
+     * - 指数退避窗口：第 1 次 15s、第 2 次 45s、第 3 次 120s（第 4~5 次保留给店员手工补打）；
+     * - 生产环境强制仅重试已配置真实厂商密钥的打印机（includeMock=false），绝不刷假单；
+     * - 每次重试严格走 CAS 原子抢占（id + status + retry_count），杜绝并发或与人工补打重出双票。
+     */
+    public int autoRetryFailedJobs(LocalDateTime now, boolean includeMock) {
+        LocalDateTime current = now == null ? LocalDateTime.now() : now;
+        boolean allowMock = includeMock && !isProdProfile();
+        List<String> eligibleVendors = allowMock ? new ArrayList<>(driverMap.keySet()) : getLiveConfiguredVendors();
+        if (eligibleVendors.isEmpty()) {
+            return 0;
+        }
+        LocalDateTime since = current.minusMinutes(AUTO_RETRY_WINDOW_MINUTES);
+        LocalDateTime staleCutoff = current.minusSeconds(AUTO_RETRY_STALE_PENDING_SECONDS);
+        LocalDateTime cutoff0 = current.minusSeconds(AUTO_RETRY_BACKOFF_SECONDS[0]);
+        LocalDateTime cutoff1 = current.minusSeconds(AUTO_RETRY_BACKOFF_SECONDS[1]);
+        LocalDateTime cutoff2 = current.minusSeconds(AUTO_RETRY_BACKOFF_SECONDS[2]);
+        List<Map<String, Object>> candidates;
+        try {
+            candidates = TenantUtils.executeIgnore(() -> printJobMapper.selectRetryableJobsCrossTenant(
+                    eligibleVendors, since, cutoff0, cutoff1, cutoff2, staleCutoff, MAX_AUTO_RETRY_COUNT, 12));
+        } catch (Exception e) {
+            log.warn("[BarPrinter] 自动补打扫描待重试任务失败: {}", e.getMessage());
+            return 0;
+        }
+        if (candidates == null || candidates.isEmpty()) {
+            return 0;
+        }
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(65L);
+        int retried = 0;
+        for (Map<String, Object> row : candidates) {
+            if (System.nanoTime() >= deadlineNanos) {
+                log.warn("[BarPrinter] 本轮自动补打接近锁时间预算上限，已处理 {} 条，余量留待下轮", retried);
+                break;
+            }
+            Long jobId = mapToLong(row.get("id"));
+            Long tenantId = mapToLong(row.get("tenant_id"));
+            Integer status = mapToInt(row.get("status"));
+            int retryCount = mapToInt(row.get("retry_count")) == null ? 0 : mapToInt(row.get("retry_count"));
+            LocalDateTime lastTouch = mapToLocalDateTime(row.get("update_time"));
+            if (lastTouch == null) {
+                lastTouch = mapToLocalDateTime(row.get("create_time"));
+            }
+            if (jobId == null || tenantId == null || status == null || retryCount >= MAX_AUTO_RETRY_COUNT) {
+                continue;
+            }
+            if (Objects.equals(status, BarPrintJobDO.STATUS_FAILED) && lastTouch != null) {
+                long backoffSec = AUTO_RETRY_BACKOFF_SECONDS[Math.min(retryCount, AUTO_RETRY_BACKOFF_SECONDS.length - 1)];
+                if (lastTouch.plusSeconds(backoffSec).isAfter(current)) {
+                    continue;
+                }
+            } else if (Objects.equals(status, BarPrintJobDO.STATUS_PENDING) && lastTouch != null) {
+                if (!lastTouch.isBefore(staleCutoff)) {
+                    continue;
+                }
+            }
+            try {
+                boolean did = Boolean.TRUE.equals(TenantUtils.execute(tenantId,
+                        () -> executeSingleAutoRetry(jobId, current, staleCutoff, allowMock)));
+                if (did) {
+                    retried++;
+                }
+            } catch (Exception e) {
+                log.warn("[BarPrinter] 自动补打失败 tenant={} jobId={} err={}", tenantId, jobId, e.getMessage());
+            }
+        }
+        return retried;
+    }
+
+    private boolean executeSingleAutoRetry(Long jobId, LocalDateTime now, LocalDateTime staleCutoff, boolean allowMock) {
+        if (shopSettingService.isFrozen()) {
+            return false;
+        }
+        BarPrintJobDO job = printJobMapper.selectById(jobId);
+        if (job == null) return false;
+        int curRetry = nz(job.getRetryCount());
+        if (curRetry >= MAX_AUTO_RETRY_COUNT) return false;
+        LocalDateTime lastTouch = job.getUpdateTime() != null ? job.getUpdateTime() : job.getCreateTime();
+        boolean isFailed = Objects.equals(job.getStatus(), BarPrintJobDO.STATUS_FAILED);
+        boolean isStalePending = Objects.equals(job.getStatus(), BarPrintJobDO.STATUS_PENDING)
+                && lastTouch != null && lastTouch.isBefore(staleCutoff);
+        if (!isFailed && !isStalePending) return false;
+        if (isFailed && lastTouch != null) {
+            long backoffSec = AUTO_RETRY_BACKOFF_SECONDS[Math.min(curRetry, AUTO_RETRY_BACKOFF_SECONDS.length - 1)];
+            if (lastTouch.plusSeconds(backoffSec).isAfter(now)) {
+                return false;
+            }
+        }
+
+        BarPrinterDO printer = printerMapper.selectById(job.getPrinterId());
+        if (printer == null || !Boolean.TRUE.equals(printer.getEnabled())) return false;
+        BarPrinterDriver driver = driverMap.get(StrUtil.nullToEmpty(printer.getVendor()).toLowerCase(Locale.ROOT));
+        if (driver == null) return false;
+        if (!driver.isLiveConfigured() && !allowMock) {
+            return false;
+        }
+
+        int nextRetry = curRetry + 1;
+        LambdaUpdateWrapper<BarPrintJobDO> cas = new LambdaUpdateWrapper<BarPrintJobDO>()
+                .eq(BarPrintJobDO::getId, jobId)
+                .eq(BarPrintJobDO::getRetryCount, curRetry)
+                .set(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_PENDING)
+                .set(BarPrintJobDO::getRetryCount, nextRetry)
+                .set(BarPrintJobDO::getPrinterName, printer.getName())
+                .set(BarPrintJobDO::getVendor, printer.getVendor())
+                .set(BarPrintJobDO::getUpdateTime, now);
+        if (isFailed) {
+            cas.eq(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_FAILED);
+        } else {
+            cas.eq(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_PENDING)
+               .and(w -> w.lt(BarPrintJobDO::getUpdateTime, staleCutoff)
+                       .or(w2 -> w2.isNull(BarPrintJobDO::getUpdateTime)
+                               .lt(BarPrintJobDO::getCreateTime, staleCutoff)));
+        }
+        int claimed = printJobMapper.update(null, cas);
+        if (claimed != 1) {
+            return false;
+        }
+
+        BarPrinterDriver.PrintTicket ticket = rebuildTicketFromPayload(job, printer, nextRetry + 1);
+        BarPrinterDriver.DriverResult res = executeDriverPrint(driver, printer, ticket);
+        updateJobAndPrinterAfterExec(jobId, printer.getId(), nextRetry, res);
+        log.info("[BarPrinter] 自动补打完成 jobId={} printerId={} retry={} ok={} msg={}",
+                jobId, printer.getId(), nextRetry, res.ok(), truncate(res.message(), 80));
+        return true;
+    }
+
+    private static Long mapToLong(Object v) {
+        if (v == null) return null;
+        if (v instanceof Number n) return n.longValue();
+        try { return Long.valueOf(String.valueOf(v)); } catch (Exception e) { return null; }
+    }
+
+    private static Integer mapToInt(Object v) {
+        if (v == null) return null;
+        if (v instanceof Number n) return n.intValue();
+        try { return Integer.valueOf(String.valueOf(v)); } catch (Exception e) { return null; }
+    }
+
+    private static LocalDateTime mapToLocalDateTime(Object v) {
+        if (v == null) return null;
+        if (v instanceof LocalDateTime dt) return dt;
+        if (v instanceof java.sql.Timestamp ts) return ts.toLocalDateTime();
+        try {
+            return LocalDateTime.parse(String.valueOf(v).replace(' ', 'T'));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 1.3.2 L3 加固：终态回写带 status=PENDING + retry_count CAS 守卫，防慢旧线程覆盖新重试结果 */
+    private void updateJobAndPrinterAfterExec(Long jobId, Long printerId, int expectedRetryCount, BarPrinterDriver.DriverResult res) {
+        int updated = printJobMapper.update(null, new LambdaUpdateWrapper<BarPrintJobDO>()
+                .eq(BarPrintJobDO::getId, jobId)
+                .eq(BarPrintJobDO::getStatus, BarPrintJobDO.STATUS_PENDING)
+                .eq(BarPrintJobDO::getRetryCount, expectedRetryCount)
+                .set(BarPrintJobDO::getStatus, res.ok() ? BarPrintJobDO.STATUS_SUCCESS : BarPrintJobDO.STATUS_FAILED)
+                .set(BarPrintJobDO::getExternalJobId, truncate(StrUtil.nullToEmpty(res.externalJobId()), 90))
+                .set(BarPrintJobDO::getLastError, truncate(StrUtil.nullToEmpty(res.message()), 250))
+                .set(BarPrintJobDO::getUpdateTime, LocalDateTime.now()));
+        if (updated != 1) {
+            return;
+        }
 
         BarPrinterDO pUpd = new BarPrinterDO();
         pUpd.setId(printerId);
@@ -1081,6 +1314,12 @@ public class BarPrinterService {
             throw invalidParamException("打印份数须在 1 到 5 份之间");
         }
         boolean enabled = cmd.getEnabled() == null ? (editing == null || Boolean.TRUE.equals(editing.getEnabled())) : cmd.getEnabled();
+        if (enabled && isProdProfile()) {
+            BarPrinterDriver d = driverMap.get(vendor);
+            if (d == null || !d.isLiveConfigured()) {
+                throw exception(PRINTER_VENDOR_NOT_READY, vendorDisplayName(vendor));
+            }
+        }
         boolean sceneOutput = Boolean.TRUE.equals(cmd.getSceneOutput());
         boolean sceneRunner = Boolean.TRUE.equals(cmd.getSceneRunner());
         boolean sceneCashier = Boolean.TRUE.equals(cmd.getSceneCashier());
@@ -1208,10 +1447,11 @@ public class BarPrinterService {
     }
 
     private static boolean isStalePending(BarPrintJobDO j, LocalDateTime now) {
-        return j != null
-                && Objects.equals(j.getStatus(), BarPrintJobDO.STATUS_PENDING)
-                && j.getCreateTime() != null
-                && j.getCreateTime().isBefore(now.minusSeconds(STALE_PENDING_SECONDS));
+        if (j == null || !Objects.equals(j.getStatus(), BarPrintJobDO.STATUS_PENDING)) {
+            return false;
+        }
+        LocalDateTime lastTouch = j.getUpdateTime() != null ? j.getUpdateTime() : j.getCreateTime();
+        return lastTouch != null && lastTouch.isBefore(now.minusSeconds(STALE_PENDING_SECONDS));
     }
 
     private BarPrinterDriver.PrintTicket rebuildTicketFromPayload(BarPrintJobDO job, BarPrinterDO printer, int attemptNo) {

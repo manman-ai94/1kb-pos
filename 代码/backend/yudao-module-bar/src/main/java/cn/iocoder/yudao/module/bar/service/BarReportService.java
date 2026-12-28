@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigInteger;
@@ -43,8 +44,11 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED;
 @Service
 public class BarReportService {
 
-    /** 报表区间查询最大跨度（天），防止极端大跨度拖垮查询 */
-    private static final long MAX_RANGE_DAYS = 366;
+    /** 报表区间查询最大跨度上限（天），生产环境通过 bar.report.max-days 缩紧至 93 天防止极端大跨度慢查询拖库 */
+    private static final long MAX_RANGE_DAYS_HARD_CAP = 366L;
+
+    @Value("${bar.report.max-days:${BARPOS_REPORT_MAX_DAYS:366}}")
+    private long maxRangeDays = MAX_RANGE_DAYS_HARD_CAP;
     /** 批量 IN 查询分片大小 */
     private static final int CHUNK_SIZE = 500;
     /** 单桌详情最多返回订单数 */
@@ -2380,8 +2384,9 @@ public class BarReportService {
         } else if (to == null) {
             to = from;
         }
+        long effectiveMaxDays = Math.max(1L, Math.min(MAX_RANGE_DAYS_HARD_CAP, maxRangeDays));
         if (from.isAfter(to) || to.isAfter(today) || from.isBefore(today.minusYears(5))
-                || ChronoUnit.DAYS.between(from, to) > MAX_RANGE_DAYS) {
+                || ChronoUnit.DAYS.between(from, to) > effectiveMaxDays) {
             throw exception(OUTPUT_DATE_INVALID);
         }
         return new DateRange(from, to);

@@ -13,8 +13,8 @@
 //   服务器上改成了才换进账号文件，免得半路断了、新密码丢了
 // - 改完自己验一遍：新密码登得上、旧密码登不上
 //
-// 要留意：体验环境对外是通的，登录现在没有验证码、也没有失败次数限制。
-// 好输的密码只适合演示数据，装了真数据的店别用这个脚本。
+// 要留意：体验环境对外可访问；登录接口已内置失败锁定与限流（BarLoginGuard），但尚未接入图形验证码。
+// 好输的弱密码只适合演示数据，装了真数据的门店严禁使用这个脚本。
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs'
 import { randomInt } from 'node:crypto'
 import { dirname, join } from 'node:path'

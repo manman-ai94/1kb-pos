@@ -54,6 +54,7 @@ onMounted(load)
         <p class="kb-page-sub !mt-0 md:!mt-1.5">
           当前环境：{{ report?.prodProfile ? '生产模式（未达标将阻止启动）' : '体验/联调环境（展示上线前待加固项）' }}
           <span v-if="report?.payChannel" class="kb-num"> · 支付通道 {{ report.payChannel }}</span>
+          <span v-if="report?.smsProvider" class="kb-num"> · 短信通道 {{ report.smsProvider }}({{ report.smsLiveConfigured ? '已就绪' : '未就绪' }})</span>
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
@@ -70,7 +71,7 @@ onMounted(load)
 
     <a-spin :spinning="loading">
       <div v-if="report" class="space-y-7">
-        <section class="kb-metrics-ruler grid-cols-2 lg:grid-cols-4">
+        <section class="kb-metrics-ruler grid-cols-2 lg:grid-cols-3">
           <div class="kb-metric-item">
             <div class="kb-metric-label">体检结论</div>
             <div class="kb-metric-val" :class="report.passed ? 'is-emerald' : 'is-crimson'">
@@ -99,6 +100,20 @@ onMounted(load)
             </div>
             <div class="kb-metric-sub">平台根账号安全检查</div>
           </div>
+          <div class="kb-metric-item">
+            <div class="kb-metric-label">真实短信通道</div>
+            <div class="kb-metric-val" :class="report.smsLiveConfigured ? 'is-emerald' : 'is-crimson'">
+              {{ report.smsLiveConfigured ? (report.smsProvider || '已就绪') : '未配置' }}
+            </div>
+            <div class="kb-metric-sub">阿里云 / 腾讯云真实验证码</div>
+          </div>
+          <div class="kb-metric-item">
+            <div class="kb-metric-label">云打印真密钥</div>
+            <div class="kb-metric-val" :class="!(report.unconfiguredPrinterVendors?.length) ? 'is-emerald' : 'is-crimson'">
+              {{ (report.unconfiguredPrinterVendors?.length) ? `${report.unconfiguredPrinterVendors.length} 厂商缺失` : ((report.livePrinterVendors?.length || 0) > 0 ? `${report.livePrinterVendors?.length} 厂商就绪` : '无启用缺配') }}
+            </div>
+            <div class="kb-metric-sub">生产严禁沙盒模拟假出票</div>
+          </div>
         </section>
 
         <section>
@@ -116,6 +131,20 @@ onMounted(load)
               class="flex items-start gap-3 py-4 text-[14.5px] text-[var(--kb-text)]"
             >
               <span class="kb-dot is-crimson mt-2" />
+              <span>{{ item }}</span>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="report.warnings && report.warnings.length">
+          <div class="mb-3 kb-section-title">运行时运维告警（不阻断启动，建议尽快补齐）</div>
+          <div class="divide-y divide-[var(--kb-border)] border-y border-[var(--kb-border)]">
+            <div
+              v-for="(item, idx) in report.warnings"
+              :key="idx"
+              class="flex items-start gap-3 py-4 text-[14.5px] text-[var(--kb-text)]"
+            >
+              <span class="kb-dot is-amber mt-2" />
               <span>{{ item }}</span>
             </div>
           </div>

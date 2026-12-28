@@ -498,6 +498,10 @@ html.light .kb-main-canvas {
   background: var(--kb-emerald);
 }
 
+.kb-dot.is-amber {
+  background: #d97706;
+}
+
 /* 浅色打印模式下给白色 1Kb 标识配极简黑曜石底托，保留绯烟红圆点原色 */
 .kb-logo-chip {
   display: inline-flex;

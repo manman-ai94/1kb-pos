@@ -1,0 +1,23 @@
+# 1Kb 酒吧收银系统 · 生产环境 MySQL 8.4 配置（推荐 8G+ 独立服务器；若为 4G 机将 buffer_pool 调整为 512M）
+[mysqld]
+lower_case_table_names = 1
+default-time-zone = '+08:00'
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci
+
+# 内存与连接（按 8G 机配置；16G 机可升至 4096M）
+innodb_buffer_pool_size = 1024M
+max_connections = 300
+table_open_cache = 1024
+table_definition_cache = 1024
+
+# 金融级 ACID 持久性与 7 天 Binlog（MySQL 8.4 默认即为 ROW 格式，支持 PITR 按时间点恢复）
+innodb_flush_log_at_trx_commit = 1
+sync_binlog = 1
+log_bin = mysql-bin
+binlog_expire_logs_seconds = 604800
+
+# 慢查询日志（超过 1 秒记录，便于巡检优化）
+slow_query_log = 1
+long_query_time = 1
+log_queries_not_using_indexes = 0

@@ -564,6 +564,8 @@ public interface ErrorCodeConstants {
     ErrorCode AUTH_LOGIN_LOCKED = new ErrorCode(1_100_051_010, "密码连续输错过多，请 {} 分钟后再试或由店主短信验证解锁");
     ErrorCode SMS_SCENE_INVALID = new ErrorCode(1_100_051_011, "不支持的短信验证码场景");
     ErrorCode GUEST_WX_CODE_INVALID = new ErrorCode(1_100_051_012, "微信登录凭证无效，请重新扫码重试");
+    ErrorCode SMS_SEND_FAILED = new ErrorCode(1_100_051_013, "短信验证码发送失败，请稍后重试");
+    ErrorCode SMS_CHANNEL_NOT_READY = new ErrorCode(1_100_051_014, "短信通道暂未开通，请使用账号密码登录或联系管理员");
 
     // ========== 1.0.0 Batch 2 商业订阅 / 5天试用 / 流水达标免单 / 扫码储值 1_100_052_xxx ==========
     ErrorCode SUB_PLAN_INVALID = new ErrorCode(1_100_052_001, "订阅方案类型不对，仅支持 TRIAL_MONTHLY_WAIVE 或 ANNUAL_BUYOUT");
@@ -662,6 +664,7 @@ public interface ErrorCodeConstants {
     ErrorCode PRINTER_JOB_NOT_EXISTS = new ErrorCode(1_100_059_046, "打印任务不存在");
     ErrorCode PRINTER_JOB_NOT_RETRYABLE = new ErrorCode(1_100_059_047, "仅失败且未达重试上限的打印任务允许重试");
     ErrorCode PRINTER_RATE_LIMITED = new ErrorCode(1_100_059_048, "操作太频繁，请稍后再试");
+    ErrorCode PRINTER_VENDOR_NOT_READY = new ErrorCode(1_100_059_049, "云打印厂商「{}」尚未在平台配置真实密钥，生产环境暂不可启用");
 
     // ========== 1.3.0 Slice 6B 登录改版 / 员工自主注册 / 员工审批 1_100_059_060+ ==========
     ErrorCode SHOP_CODE_INVALID = new ErrorCode(1_100_059_060, "企业号不正确或门店暂不可注册，请向老板核对");

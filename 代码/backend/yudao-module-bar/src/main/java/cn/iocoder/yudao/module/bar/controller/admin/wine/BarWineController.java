@@ -341,7 +341,7 @@ public class BarWineController {
     @Operation(summary = "0.7.4 P0-4 发送取酒 6 位短信验证码（支持直接传 phone，或传 orderId + phoneSource 由后端安全解析，透传客户端 IP 与操作员防刷）")
     public CommonResult<WineSmsRespVO> smsSend(@RequestBody WineSmsReqVO r, jakarta.servlet.http.HttpServletRequest request) {
         moduleService.requireEverOn(BarModules.WINE);
-        String clientIp = cn.iocoder.yudao.framework.common.util.servlet.ServletUtils.getClientIP(request);
+        String clientIp = cn.iocoder.yudao.module.bar.controller.admin.auth.BarAuthController.clientIp(request);
         cn.iocoder.yudao.module.bar.service.BarSmsCodeService.SendResult res = wineService.sendTakeSms(r.getPhone(), r.getOrderId(), r.getPhoneSource(), clientIp);
         WineSmsRespVO vo = new WineSmsRespVO();
         vo.setExpiresIn(res.expiresIn());

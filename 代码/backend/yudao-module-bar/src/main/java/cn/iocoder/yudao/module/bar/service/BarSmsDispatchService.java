@@ -9,6 +9,7 @@ import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShopSettingDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarSmsLogDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarSmsLogMapper;
+import cn.iocoder.yudao.module.bar.service.sms.BarSmsGateway;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -238,7 +239,51 @@ public class BarSmsDispatchService {
                 .toList();
     }
 
+    /** 1.3.2 验证码场景真实审计落库（严格脱敏 ******，按真实网关回执写入 STATUS_SENT / STATUS_FAIL / STATUS_MOCK 与通道名） */
+    public void dispatchVerifyAudit(String bizType, String phone, String maskedContent, BarSmsGateway.SendResult gwRes) {
+        String ph = phone == null ? "" : phone.trim();
+        if (!ph.matches("1\\d{10}")) {
+            return;
+        }
+        Long tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null || tenantId <= 0) {
+            return;
+        }
+        Long opId = SecurityFrameworkUtils.getLoginUserId();
+        BarShopSettingDO st = shopSettingService.get();
+        String sign = StrUtil.isNotBlank(st.getShortName()) ? ("【" + st.getShortName().trim() + "】")
+                : (StrUtil.isNotBlank(st.getShopName()) ? ("【" + st.getShopName().trim() + "】") : "【1Kb酒吧】");
+        String safeBody = StrUtil.nullToEmpty(maskedContent).replaceAll("(?<!\\d)\\d{4,8}(?!\\d)", "******");
+        String fullContent = sign + safeBody;
+        if (fullContent.length() > 490) {
+            fullContent = fullContent.substring(0, 487) + "...";
+        }
+        int status = (gwRes == null || gwRes.mock()) ? BarSmsLogDO.STATUS_MOCK
+                : (gwRes.ok() ? BarSmsLogDO.STATUS_SENT : BarSmsLogDO.STATUS_FAIL);
+        String channel = gwRes == null ? BarSmsGateway.PROVIDER_MOCK : StrUtil.blankToDefault(gwRes.channel(), BarSmsGateway.PROVIDER_MOCK);
+        String errMsg = (gwRes != null && !gwRes.ok())
+                ? StrUtil.nullToEmpty(gwRes.errorMsg()).replaceAll("(?<!\\d)\\d{4,8}(?!\\d)", "******")
+                : null;
+        final String fc = fullContent;
+        Runnable job = () -> writeLogWithStatus(tenantId, bizType, ph, fc, null, opId, null, status, channel, errMsg);
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    SMS_LOG_EXECUTOR.execute(job);
+                }
+            });
+        } else {
+            job.run();
+        }
+    }
+
     private void writeLogSafe(Long tenantId, String bizType, String phone, String content, Long refId, Long opId, String dedupKey) {
+        writeLogWithStatus(tenantId, bizType, phone, content, refId, opId, dedupKey, BarSmsLogDO.STATUS_MOCK, "mock", null);
+    }
+
+    private void writeLogWithStatus(Long tenantId, String bizType, String phone, String content, Long refId, Long opId,
+                                    String dedupKey, int status, String channel, String errorMsg) {
         try {
             TenantUtils.execute(tenantId, () -> {
                 BarSmsLogDO row = new BarSmsLogDO();
@@ -247,8 +292,9 @@ public class BarSmsDispatchService {
                 row.setPhoneMask(maskPhone(phone));
                 row.setPhoneTail(phone.substring(phone.length() - 4));
                 row.setContent(content);
-                row.setStatus(BarSmsLogDO.STATUS_MOCK);
-                row.setChannel("mock");
+                row.setStatus(status);
+                row.setChannel(channel);
+                row.setErrorMsg(errorMsg != null && errorMsg.length() > 240 ? errorMsg.substring(0, 240) : errorMsg);
                 row.setRefId(refId);
                 row.setOperatorId(opId);
                 row.setDedupKey(dedupKey);

@@ -45,7 +45,15 @@ public class HprtPrinterDriver implements BarPrinterDriver {
 
     @Override
     public boolean isLiveConfigured() {
-        return StrUtil.isNotBlank(appId) && StrUtil.isNotBlank(appSecret);
+        if (StrUtil.isBlank(appId) || StrUtil.isBlank(appSecret)) {
+            return false;
+        }
+        try {
+            resolveOfficialGateway();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override
@@ -109,6 +117,12 @@ public class HprtPrinterDriver implements BarPrinterDriver {
             return DEFAULT_GATEWAY;
         }
         URI uri = URI.create(raw);
+        if (uri.getRawUserInfo() != null || uri.getRawFragment() != null) {
+            throw new IllegalArgumentException("汉印云网关不允许携带用户信息或片段");
+        }
+        if (uri.getPort() != -1 && uri.getPort() != 443) {
+            throw new IllegalArgumentException("汉印云网关仅允许标准 443 端口");
+        }
         String host = StrUtil.nullToEmpty(uri.getHost()).toLowerCase(Locale.ROOT);
         boolean allowed = "https".equalsIgnoreCase(uri.getScheme())
                 && (host.equals("hprtcloud.com") || host.endsWith(".hprtcloud.com")

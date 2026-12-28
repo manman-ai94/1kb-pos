@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { here } from './lib.mjs'
 
@@ -113,4 +114,83 @@ test('P0-3 短信模拟码与模拟到账硬解耦：仅 local 允许开启 bar.
   assert.ok(!/bar\.sms\.mock-enabled\s*=\s*["']?true/i.test(tiyanCompose), 'docker-compose.yml 严禁开启 bar.sms.mock-enabled')
   assert.ok(/mock-enabled\s*:\s*["']?false/i.test(tiyanYaml), 'application-tiyan.yaml 应显式写明 bar.sms.mock-enabled: false')
   assert.ok(SMS_MOCK_ON.test(localYaml), 'application-local.yaml 应显式开启 bar.sms.mock-enabled: true 供本机 E2E 使用')
+})
+
+// 2026-12-28 v1.3.2 真店记账型试营业就绪底座：生产套件静态红线 + 短信网关/云打印/MCP 资金写/报表限流代码锁
+test('v1.3.2 独立生产部署套件（deploy/prod/）零模拟开关、锁定 prod profile 且运维脚本与表名全部真实存在', () => {
+  const prodDir = join(here, '..', 'deploy', 'prod')
+  const prodYaml = code(readFileSync(join(prodDir, 'application-prod.yaml'), 'utf8'))
+  const prodCompose = code(readFileSync(join(prodDir, 'docker-compose.prod.yml'), 'utf8'))
+  const prodCaddy = code(readFileSync(join(prodDir, 'Caddyfile.prod'), 'utf8'))
+  const drillSh = readFileSync(join(prodDir, 'server', 'restore-drill.sh'), 'utf8')
+
+  // 1) 生产配置严禁开启任何模拟/调试/文档/MCP资金写开关
+  assert.ok(/fake[-_]?pay\s*:\s*["']?false/i.test(prodYaml), 'application-prod.yaml 须显式关闭 bar.fake-pay')
+  assert.ok(!/fake[-_]?pay\s*:\s*["']?true/i.test(prodYaml), 'application-prod.yaml 严禁开启 fake-pay')
+  assert.ok(!MOCK_ON.test(prodYaml), 'application-prod.yaml 严禁开启 yudao.security.mock-enable')
+  assert.ok(/mock-enabled\s*:\s*["']?false/i.test(prodYaml), 'application-prod.yaml 须显式关闭 bar.sms.mock-enabled')
+  assert.ok(/cashier-demo-mock\s*:\s*["']?false/i.test(prodYaml), 'application-prod.yaml 须显式关闭 bar.sms.cashier-demo-mock')
+  assert.ok(/allow-financial-write\s*:\s*\$\{BARPOS_MCP_ALLOW_FINANCIAL_WRITE:false\}/i.test(prodYaml),
+    'application-prod.yaml 须默认关闭 allow-financial-write 并允许通过环境变量显式覆盖')
+  assert.ok(!/allow-financial-write\s*:\s*["']?true/i.test(prodYaml), 'application-prod.yaml 严禁硬写开启 allow-financial-write')
+  const apiLogLv = prodYaml.match(/^\s+cn\.iocoder\.yudao\.framework\.apilog\.core\.interceptor\.ApiAccessLogInterceptor\s*:\s*(\w+)/m)
+  assert.ok(apiLogLv && ['WARN', 'ERROR', 'OFF'].includes(apiLogLv[1].toUpperCase()), 'application-prod.yaml 须限制 ApiAccessLogInterceptor 日志级别')
+  const repDays = prodYaml.match(/max-days\s*:\s*\$\{BARPOS_REPORT_MAX_DAYS:(\d+)\}/)
+  assert.ok(repDays && Number(repDays[1]) <= 93, 'application-prod.yaml 报表最大跨度默认应 <= 93 天')
+
+  // 2) docker-compose.prod.yml 强制 prod profile、禁 fake-pay、Redis 必须认证、探针不得探测不存在的 /actuator/health
+  const active = prodCompose.match(/--spring\.profiles\.active=(\S+)/)
+  assert.ok(active && active[1] === 'prod', 'docker-compose.prod.yml 必须严格锁定 --spring.profiles.active=prod')
+  assert.ok(!/--bar\.fake-pay/i.test(prodCompose), 'docker-compose.prod.yml 严禁传递 --bar.fake-pay')
+  assert.ok(!/bar\.sms\.mock/i.test(prodCompose), 'docker-compose.prod.yml 严禁传递模拟短信参数')
+  assert.ok(prodCompose.includes('--requirepass'), '生产 Redis 必须开启密码认证')
+  assert.ok(!prodCompose.includes('/actuator/health') && prodCompose.includes('/admin-api/bar/mcp'),
+    'docker-compose.prod.yml 探针必须探测真实存在的 /admin-api/bar/mcp（yudao-server 未引入 Actuator）')
+  assert.ok(prodCompose.includes('BARPOS_PAY_AGG1_ISV_ID') && prodCompose.includes('BARPOS_MCP_ALLOW_FINANCIAL_WRITE'),
+    'docker-compose.prod.yml 须透传聚合支付与 MCP 资金写开关环境变量')
+
+  // 3) Caddyfile.prod 封堵监控/文档/WebSocket 与路径穿越
+  assert.ok(prodCaddy.includes('/actuator*') && prodCaddy.includes('/infra/ws*'), 'Caddyfile.prod 须显式封堵 actuator 与 infra/ws')
+  assert.ok(prodCaddy.includes('Strict-Transport-Security'), 'Caddyfile.prod 须配置 HSTS')
+
+  // 4) 生产运维脚本 bash -n 静态语法门禁 + restore-drill.sh 表名/列名真实存在核对
+  for (const script of ['cron-backup.sh', 'restore-drill.sh', 'health-watch.sh']) {
+    execFileSync('bash', ['-n', join(prodDir, 'server', script)], { stdio: 'pipe' })
+  }
+  const doDir = join(here, '..', 'backend', 'yudao-module-bar', 'src', 'main', 'java', 'cn', 'iocoder', 'yudao', 'module', 'bar', 'dal', 'dataobject')
+  const knownTables = new Set()
+  for (const f of readdirSync(doDir)) {
+    if (!f.endsWith('.java')) continue
+    const txt = readFileSync(join(doDir, f), 'utf8')
+    const m = txt.match(/@TableName\(\s*(?:value\s*=\s*)?"([^"]+)"/)
+    if (m) knownTables.add(m[1])
+  }
+  const reqMatch = drillSh.match(/REQUIRED_TABLES=\(([^)]+)\)/)
+  assert.ok(reqMatch, 'restore-drill.sh 应声明 REQUIRED_TABLES')
+  for (const tbl of reqMatch[1].trim().split(/\s+/)) {
+    assert.ok(knownTables.has(tbl), `restore-drill.sh 引用的表 ${tbl} 必须在真实实体 @TableName 中存在`)
+  }
+  assert.ok(drillSh.includes('FROM bar_member_card') && drillSh.includes('principal_balance < 0'),
+    'restore-drill.sh 会员余额巡检必须使用真实表 bar_member_card 与列 principal_balance')
+})
+
+test('v1.3.2 短信网关 SSRF 白名单、云打印生产 Fail-Closed、自动重试锁与 MCP 资金写默认锁', () => {
+  const svcDir = join(here, '..', 'backend', 'yudao-module-bar', 'src', 'main', 'java', 'cn', 'iocoder', 'yudao', 'module', 'bar', 'service')
+  const smsGw = readFileSync(join(svcDir, 'sms', 'BarSmsGateway.java'), 'utf8')
+  const printerSvc = readFileSync(join(svcDir, 'BarPrinterService.java'), 'utf8')
+  const retryJob = readFileSync(join(svcDir, 'BarPrinterRetryJob.java'), 'utf8')
+  const mcpSvc = readFileSync(join(svcDir, 'BarMcpGatewayService.java'), 'utf8')
+  const guard = readFileSync(join(svcDir, 'BarProdSecurityGuard.java'), 'utf8')
+
+  assert.ok(smsGw.includes('dysmsapi([.-][a-z0-9-]+)?\\\\.aliyuncs\\\\.com') && smsGw.includes('sms(\\\\.[a-z0-9-]+)?\\\\.tencentcloudapi\\\\.com'),
+    'BarSmsGateway 必须用正则收紧至官方短信专属子域')
+  assert.ok(smsGw.includes('!"https".equalsIgnoreCase'), 'BarSmsGateway 必须强制 HTTPS')
+  assert.ok(printerSvc.includes('!driver.isLiveConfigured() && isProdProfile()'), 'BarPrinterService 生产环境未配密钥必须 Fail-Closed')
+  assert.ok(printerSvc.includes('PRINTER_VENDOR_NOT_READY'), 'BarPrinterService 生产运行期必须拦截启用未配密钥厂商')
+  assert.ok(printerSvc.includes('j.getUpdateTime() != null ? j.getUpdateTime() : j.getCreateTime()'),
+    'BarPrinterService 滞留判定必须以 update_time 为准，防止重试在途并发双打')
+  assert.ok(retryJob.includes('UNLOCK_LUA') && retryJob.includes('runSweepOnce(LocalDateTime.now(), false)'), 'BarPrinterRetryJob 必须带 Lua 分布式锁且定时任务严禁扫描 mock')
+  assert.ok(mcpSvc.includes('bar.mcp.allow-financial-write') && mcpSvc.includes(':false'), 'BarMcpGatewayService 资金写操作默认必须关闭')
+  assert.ok(guard.includes('smsGateway.isLiveConfigured()') && guard.includes('getEnabledUnconfiguredVendors()') && guard.includes('isPlaceholderValue'),
+    'BarProdSecurityGuard 须检查真实短信、云打印真密钥并拦截模板占位值')
 })

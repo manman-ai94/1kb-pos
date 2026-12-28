@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
+import cn.iocoder.yudao.module.bar.service.BarPrinterRetryJob;
 import cn.iocoder.yudao.module.bar.service.BarPrinterService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,6 +37,8 @@ public class BarPrinterController {
 
     @Resource
     private BarPrinterService printerService;
+    @Resource
+    private BarPrinterRetryJob printerRetryJob;
 
     @GetMapping("/vendors")
     @PreAuthorize(BarRoles.ADMIN)
@@ -115,6 +118,14 @@ public class BarPrinterController {
     @Operation(summary = "重试失败的云打印任务")
     public CommonResult<BarPrinterService.ActionResultVO> retryJob(@Valid @RequestBody IdReqVO req) {
         return success(printerService.retryJob(req.getId()));
+    }
+
+    @PostMapping("/platform/retry-sweep")
+    @PreAuthorize("@ss.hasAnyRoles('super_admin')")
+    @Operation(summary = "1.3.2 平台手动触发一轮云打印失败/滞留任务自动补打扫描")
+    public CommonResult<Integer> platformRetrySweep(
+            @RequestParam(value = "includeMock", required = false, defaultValue = "false") boolean includeMock) {
+        return success(printerRetryJob.runSweepOnce(java.time.LocalDateTime.now(), includeMock));
     }
 
     private static BarPrinterService.SaveCmd toCmd(SaveReqVO req) {

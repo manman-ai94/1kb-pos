@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.system.service.tenant.TenantService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.YearMonth;
@@ -40,6 +41,10 @@ public class BarMcpGatewayService {
 
     private static final int CONFIRM_TTL_DEFAULT = 300;
     private static final int CONFIRM_TTL_REFUND = 120;
+
+    /** 1.3.2 资金写操作硬开关：默认关闭，防止生产 AI 代理越权触发不可逆孤儿单原路退款；需显式开启才放行 */
+    @Value("${bar.mcp.allow-financial-write:${BARPOS_MCP_ALLOW_FINANCIAL_WRITE:false}}")
+    private boolean allowFinancialWrite;
 
     @Resource
     private BarMcpAuthService authService;
@@ -134,6 +139,9 @@ public class BarMcpGatewayService {
                 continue;
             }
             if (!authService.isRiskAllowed(token.getRiskCap(), meta.risk())) {
+                continue;
+            }
+            if ("1kb_platform_refund_orphan".equals(meta.name()) && !allowFinancialWrite) {
                 continue;
             }
             Map<String, Object> item = new LinkedHashMap<>();
@@ -424,6 +432,10 @@ public class BarMcpGatewayService {
     }
 
     private Object execPlatformRefundOrphan(BarMcpTokenDO token, Map<String, Object> args) {
+        if (!allowFinancialWrite) {
+            throw exception(MCP_TOKEN_FORBIDDEN,
+                    "当前环境已关闭 MCP 资金写操作（1kb_platform_refund_orphan），请通过平台管理后台人工核验后操作");
+        }
         Long payTxnId = asLong(args.get("payTxnId"));
         String reason = StrUtil.blankToDefault(StrUtil.trimToNull(asString(args.get("reason"))), "MCP 确认孤儿单原路退回");
         if (payTxnId == null || payTxnId <= 0) {

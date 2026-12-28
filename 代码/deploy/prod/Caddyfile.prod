@@ -1,0 +1,57 @@
+# 1Kb 酒吧收银系统 · 独立生产环境 Caddyfile
+# 自动申请与续签 HTTPS 证书（Let's Encrypt / ZeroSSL）
+# 严禁放行底座未审计接口、/actuator、/druid、/doc.html、/v3/api-docs、/infra/ws
+
+{$BARPOS_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 6MB
+	}
+
+	# 全局安全响应头
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# 拦截路径穿越/矩阵参数绕过（分号与反斜杠）
+	@odd path_regexp [;\\]
+	handle @odd {
+		respond "Not Found" 404
+	}
+
+	# 显式封堵监控、文档、WebSocket 与底座管理端点
+	@blocked path /actuator* /druid* /doc.html* /v3/api-docs* /swagger-ui* /infra/ws* /admin-api/infra/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	# 仅放行 1Kb 业务接口（含支付通道回调 /admin-api/bar/pay/notify/*）及续期/登出
+	@api path /admin-api/bar/* /admin-api/system/auth/refresh-token /admin-api/system/auth/logout
+	handle @api {
+		reverse_proxy onekb-prod-api:48080 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	# PC 管理总控与商家导表后台（独立只读静态目录；所有非 /assets/* 的 HTML/SPA 深层路由统一禁用缓存）
+	redir /admin /admin/ permanent
+	handle_path /admin/* {
+		root * /srv/admin
+		@admin_no_cache not path /assets/*
+		header @admin_no_cache Cache-Control "no-store"
+		header {
+			X-Frame-Options "DENY"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+		}
+		try_files {path} /index.html
+		file_server
+	}
+
+	handle {
+		respond "Not Found" 404
+	}
+}

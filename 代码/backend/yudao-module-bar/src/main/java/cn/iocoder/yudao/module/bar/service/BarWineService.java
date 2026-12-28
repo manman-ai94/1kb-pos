@@ -2805,6 +2805,9 @@ public class BarWineService implements BarVoidCheckHook {
         }
     }
 
+    @org.springframework.beans.factory.annotation.Value("${bar.report.max-days:${BARPOS_REPORT_MAX_DAYS:366}}")
+    private long wineStockMaxDays = 366L;
+
     private LocalDate[] resolveStockRange(String range, LocalDate startDate, LocalDate endDate) {
         LocalDate today = bizDayService.today();
         String r = StrUtil.blankToDefault(StrUtil.trim(range), "today").toLowerCase(Locale.ROOT);
@@ -2818,8 +2821,9 @@ public class BarWineService implements BarVoidCheckHook {
                 if (s.isAfter(e)) {
                     throw invalidParamException("开始日期不能晚于结束日期");
                 }
-                if (ChronoUnit.DAYS.between(s, e) > 366) {
-                    throw invalidParamException("自定义查询区间最多 366 天");
+                long maxSpan = Math.max(1L, Math.min(366L, wineStockMaxDays));
+                if (ChronoUnit.DAYS.between(s, e) > maxSpan) {
+                    throw invalidParamException("自定义查询区间最多 " + maxSpan + " 天");
                 }
                 yield new LocalDate[]{s, e};
             }

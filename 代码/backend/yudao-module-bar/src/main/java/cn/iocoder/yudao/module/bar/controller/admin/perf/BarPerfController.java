@@ -255,6 +255,9 @@ public class BarPerfController {
         return success(perfService.batchSaveWaiterFixed(changes));
     }
 
+    @org.springframework.beans.factory.annotation.Value("${bar.report.max-days:${BARPOS_REPORT_MAX_DAYS:366}}")
+    private long reportMaxDays = 366L;
+
     @GetMapping("/waiter-summary")
     @Operation(summary = "1.3.0 Slice 4（K3）：按动态营业日区间实时核算服务员阶梯提成与单品固定提成")
     public CommonResult<BarWaiterPerfService.Summary> waiterSummary(
@@ -265,7 +268,9 @@ public class BarPerfController {
         LocalDate today = bizDayService.today();
         LocalDate from = parseBizDate(fromDate, today);
         LocalDate to = parseBizDate(toDate, from);
-        if (from.isAfter(to) || java.time.temporal.ChronoUnit.DAYS.between(from, to) > 365 || to.isAfter(today.plusDays(1))) {
+        long maxSpan = Math.max(1L, Math.min(365L, reportMaxDays));
+        if (from.isAfter(to) || from.isBefore(today.minusYears(5))
+                || java.time.temporal.ChronoUnit.DAYS.between(from, to) > maxSpan || to.isAfter(today.plusDays(1))) {
             throw exception(PERF_RANGE_INVALID);
         }
         BarWaiterPerfService.Summary summary = waiterPerfService.summarize(new DateRange(from, to));

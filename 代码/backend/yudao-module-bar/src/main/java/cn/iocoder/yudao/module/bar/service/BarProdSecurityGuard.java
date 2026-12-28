@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.bar.service.paychannel.BarPayChannelMock;
+import cn.iocoder.yudao.module.bar.service.sms.BarSmsGateway;
 import cn.iocoder.yudao.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2AccessTokenMapper;
@@ -18,8 +19,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -54,6 +55,15 @@ public class BarProdSecurityGuard implements ApplicationRunner {
     @Value("${BARPOS_SENSITIVE_AES_KEY:}")
     private String sensitiveAesKey;
 
+    @Value("${BARPOS_DB_PASSWORD:}")
+    private String dbPassword;
+
+    @Value("${BARPOS_REDIS_PASSWORD:}")
+    private String redisPassword;
+
+    @Value("${SBA_PASSWORD:}")
+    private String sbaPassword;
+
     @Resource
     private Environment environment;
     @Resource
@@ -66,6 +76,14 @@ public class BarProdSecurityGuard implements ApplicationRunner {
     private PasswordEncoder passwordEncoder;
     @Resource
     private JdbcTemplate jdbcTemplate;
+    @Resource
+    private BarSmsGateway smsGateway;
+    @Lazy
+    @Resource
+    private BarPrinterService printerService;
+    @Lazy
+    @Resource
+    private BarPayChannelRouteService payChannelRouteService;
 
     /** 1.3.1 L3 加固：严格判定是否为生产环境（空 profile 或含任意非 local/tiyan 的组合 profile 如 local,prod 一律按生产严管） */
     boolean isProdProfile() {
@@ -93,6 +111,9 @@ public class BarProdSecurityGuard implements ApplicationRunner {
                 throw new IllegalStateException("生产安全自检不通过，拒绝启动：" + String.join("；", r.getFailures()));
             }
             log.info("==================== [生产上线安全自检全部通过] ====================");
+            if (r.getWarnings() != null && !r.getWarnings().isEmpty()) {
+                log.warn("[安全自检运行告警({})] {}", r.getWarnings().size(), String.join("；", r.getWarnings()));
+            }
         } else if (!r.isPassed()) {
             log.info("[安全自检提示 · 非生产环境放行] 待生产上锁项({})：{}", r.getFailures().size(), String.join("；", r.getFailures()));
         }
@@ -104,8 +125,11 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         r.setProdProfile(isProd);
         r.setFakePay(fakePay);
         r.setSmsMockEnabled(smsMockEnabled || smsCashierDemoMock);
-        r.setPayChannel(payChannel);
+        String rawCh = payChannel == null ? "" : payChannel.trim().toLowerCase();
+        String effectiveCh = payChannelRouteService != null ? payChannelRouteService.globalChannelCode() : (rawCh.isEmpty() ? BarPayChannelMock.CODE : rawCh);
+        r.setPayChannel(effectiveCh);
         List<String> fails = new ArrayList<>();
+        List<String> warns = new ArrayList<>();
         if (fakePay) {
             fails.add("BAR_FAKE_PAY(bar.fake-pay) 处于开启状态，生产环境严禁开启模拟到账");
         }
@@ -115,9 +139,27 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         if (smsCashierDemoMock) {
             fails.add("bar.sms.cashier-demo-mock 处于开启状态，生产环境严禁开启收银演示模拟短信码");
         }
-        String ch = payChannel == null ? "" : payChannel.trim().toLowerCase();
-        if (BarPayChannelMock.CODE.equals(ch) || "mock_backup".equals(ch)) {
-            fails.add("BARPOS_PAY_CHANNEL 当前为 " + ch + "，生产环境必须切到真实支付通道");
+        if (rawCh.isEmpty() || isPlaceholderValue(rawCh)) {
+            fails.add("BARPOS_PAY_CHANNEL 为空或仍为模板占位符，生产环境必须显式配置真实支付通道码");
+        } else if (BarPayChannelMock.CODE.equals(effectiveCh) || "mock_backup".equals(effectiveCh)) {
+            fails.add("BARPOS_PAY_CHANNEL 当前为 " + effectiveCh + "，生产环境必须切到真实支付通道");
+        } else if (payChannelRouteService != null && payChannelRouteService.findChannel(effectiveCh) == null) {
+            fails.add("BARPOS_PAY_CHANNEL=" + effectiveCh + " 对应通道实现不存在，请检查支付通道编码");
+        }
+        try {
+            Integer mockRouteCnt = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM bar_pay_merchant_route r "
+                            + "INNER JOIN system_tenant t ON t.id = r.tenant_id AND t.deleted = 0 AND t.status = 0 "
+                            + "WHERE r.deleted = 0 AND r.status = 1 AND r.channel_code IN ('mock', 'mock_backup')",
+                    Integer.class);
+            if (mockRouteCnt != null && mockRouteCnt > 0) {
+                fails.add("存在 " + mockRouteCnt + " 条启用中的模拟支付路由（bar_pay_merchant_route=mock），生产上线前必须停用或切换真通道");
+            }
+        } catch (Exception e) {
+            log.warn("[安全自检] 查询 bar_pay_merchant_route 失败：{}", e.getMessage());
+            if (isProd) {
+                fails.add("查询门店支付路由表失败，生产启动自检拒绝放行");
+            }
         }
         List<Long> builtInTenants = resolveBuiltInAndDemoTenantIds();
         List<String> activeDemos = builtInTenants.isEmpty() ? List.of() : TenantUtils.executeIgnore(() -> DataPermissionUtils.executeIgnore(() ->
@@ -166,12 +208,46 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         if (registerEnabled) {
             fails.add("底座系统参数 system.user.register-enabled 未关闭或校验失败（应设为 false）");
         }
-        if (sensitiveAesKey == null || sensitiveAesKey.trim().length() < 32) {
-            fails.add("BARPOS_SENSITIVE_AES_KEY 未配置强密钥（生产环境敏感证照 AES-256-GCM 加密必须独立注入至少 32 位密钥）");
+        if (sensitiveAesKey == null || sensitiveAesKey.trim().length() < 32 || isPlaceholderValue(sensitiveAesKey)) {
+            fails.add("BARPOS_SENSITIVE_AES_KEY 未配置独立强密钥或仍为模板占位符（生产环境敏感证照 AES-256-GCM 必须注入至少 32 位随机密钥）");
         }
+        if (isPlaceholderValue(dbPassword) || isPlaceholderValue(redisPassword) || isPlaceholderValue(sbaPassword)) {
+            fails.add("检测到数据库/Redis/监控口令仍使用模板占位符（REPLACE_WITH_/placeholder/change_me），请替换为独立随机强密码");
+        }
+        String smsProvider = smsGateway.activeProvider();
+        boolean smsLive = smsGateway.isLiveConfigured();
+        r.setSmsProvider(smsProvider);
+        r.setSmsLiveConfigured(smsLive);
+        if (!smsLive) {
+            fails.add("真实验证码短信通道未就绪（当前 provider=" + smsProvider + "，生产环境须配置 BARPOS_SMS_PROVIDER=aliyun 或 tencent 及对应密钥、签名与默认验证码模板）");
+        }
+        List<String> livePrinters = printerService.getLiveConfiguredVendors();
+        List<String> missingPrinters;
+        try {
+            missingPrinters = printerService.getEnabledUnconfiguredVendors();
+        } catch (Exception e) {
+            log.warn("[安全自检] 查询已启用云打印机厂商失败：{}", e.getMessage());
+            missingPrinters = isProd ? List.of("query_error") : List.of();
+        }
+        r.setLivePrinterVendors(livePrinters);
+        r.setUnconfiguredPrinterVendors(missingPrinters);
+        // 1.3.2 L3 加固：租户侧云打印机表数据归入运行时告警 warnings，避免单租户脏数据触发多租户全局 JVM 拒启（运行期 create/toggle/print 已全部 Fail-Closed）
+        if (!missingPrinters.isEmpty()) {
+            warns.add("存在已启用但未配置真实云厂商密钥的打印机厂商：" + String.join("、", missingPrinters) + "（生产运行期已禁止模拟出票并将标失败，请尽快补配密钥或停用对应打印机）");
+        }
+        r.setWarnings(warns);
         r.setFailures(fails);
         r.setPassed(fails.isEmpty());
         return r;
+    }
+
+    /** 拦截模板占位值（如 prod.env.example 中的 REPLACE_WITH_* / placeholder / change_me） */
+    static boolean isPlaceholderValue(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim().toLowerCase();
+        if (s.isEmpty()) return false;
+        return s.startsWith("replace_with") || s.startsWith("placeholder") || s.startsWith("change_me")
+                || s.contains("replace_with_");
     }
 
     /** 一键停用平台与演示租户中的全部芋道底座默认演示账号，绝不误伤普通商家门店同名员工账号（Opus P2-4） */
@@ -243,6 +319,11 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         private List<String> activeDefaultAccounts;
         private boolean adminUsingDefaultPassword;
         private boolean baseRegisterEnabled;
+        private String smsProvider;
+        private boolean smsLiveConfigured;
+        private List<String> livePrinterVendors;
+        private List<String> unconfiguredPrinterVendors;
+        private List<String> warnings;
         private List<String> failures;
     }
 

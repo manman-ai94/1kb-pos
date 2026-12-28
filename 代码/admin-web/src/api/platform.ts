@@ -378,6 +378,11 @@ export interface SecurityCheckReport {
   activeDefaultAccounts: string[]
   adminUsingDefaultPassword: boolean
   baseRegisterEnabled: boolean
+  smsProvider?: string
+  smsLiveConfigured?: boolean
+  livePrinterVendors?: string[]
+  unconfiguredPrinterVendors?: string[]
+  warnings?: string[]
   failures: string[]
 }
 
