@@ -1,0 +1,31 @@
+{
+  "size": {
+    "total": 3097615,
+    "packages": [
+      {
+        "name": "TOTAL",
+        "size": 3097615
+      },
+      {
+        "name": "main",
+        "size": 1789083
+      },
+      {
+        "name": "/sub-extra/",
+        "size": 63578
+      },
+      {
+        "name": "/sub-manage/",
+        "size": 428931
+      },
+      {
+        "name": "/sub-report/",
+        "size": 333171
+      },
+      {
+        "name": "/sub-shop/",
+        "size": 482852
+      }
+    ]
+  }
+}
