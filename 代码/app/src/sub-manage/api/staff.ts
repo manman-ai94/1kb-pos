@@ -100,6 +100,8 @@ export interface StaffRow {
   creditLeft?: number | null
   monthAmount?: number | null
   editable: boolean
+  /** 1.4.0 #19：非店主编辑平级/上级非店主员工时为 true（仅允许修改姓名/工号/部门） */
+  basicProfileEditable?: boolean
 }
 
 export interface StaffOpLogRow {
@@ -118,6 +120,8 @@ export interface StaffApplyRow {
   nickname: string
   mobile: string
   hasWxBound?: boolean
+  /** 1.4.0 #15：是否已通过短信验证（true=已验短信，false=免短信不可绑微信） */
+  smsVerified?: boolean
   deptId?: number | null
   deptName?: string
   positionId?: number | null
@@ -144,6 +148,37 @@ export interface StaffApplyApproveResp {
   mobile: string
   staffNo: string
   initPassword?: string | null
+}
+
+export interface StaffApplyOptionsResp {
+  depts: { id: number; name: string }[]
+  positions: { id: number; name: string }[]
+}
+
+export interface StaffApplyBatchApproveItem {
+  applyId: number
+  userId: number
+  nickname: string
+  username: string
+  mobile: string
+  staffNo: string
+  initPassword: string
+}
+
+export interface StaffApplyBatchFailItem {
+  applyId: number
+  nickname: string
+  reason: string
+}
+
+export interface StaffApplyBatchApproveResp {
+  succeeded: StaffApplyBatchApproveItem[]
+  failed: StaffApplyBatchFailItem[]
+}
+
+export interface StaffApplyBatchActionResp {
+  succeeded: number[]
+  failed: StaffApplyBatchFailItem[]
 }
 
 export const getDeptTree = () => request<DeptNode[]>('GET', '/bar/dept/tree')
@@ -213,16 +248,24 @@ export const getStaffOpLog = (params: { operatorId?: number; actionType?: string
     pageSize: params.pageSize || 20,
   })
 
+export const getStaffApplyOptions = () =>
+  request<StaffApplyOptionsResp>('GET', '/bar/staff/apply/options')
 export const getStaffApplyList = (status: 0 | 2 = 0) =>
   request<StaffApplyListResp>('GET', '/bar/staff/apply/list', { status })
 export const updateStaffApply = (body: { id: number; nickname: string; mobile: string; deptId?: number | null; positionId?: number | null }) =>
   request<boolean>('POST', '/bar/staff/apply/update', body)
 export const approveStaffApply = (id: number) =>
   request<StaffApplyApproveResp>('POST', '/bar/staff/apply/approve', { id })
+export const batchApproveStaffApply = (ids: number[]) =>
+  request<StaffApplyBatchApproveResp>('POST', '/bar/staff/apply/batch-approve', { ids })
 export const rejectStaffApply = (id: number, rejectReason?: string) =>
   request<boolean>('POST', '/bar/staff/apply/reject', { id, rejectReason: rejectReason || undefined })
+export const batchRejectStaffApply = (ids: number[], rejectReason?: string) =>
+  request<StaffApplyBatchActionResp>('POST', '/bar/staff/apply/batch-reject', { ids, rejectReason: rejectReason || undefined })
 export const restoreStaffApply = (id: number) =>
   request<boolean>('POST', '/bar/staff/apply/restore', { id })
+export const batchRestoreStaffApply = (ids: number[]) =>
+  request<StaffApplyBatchActionResp>('POST', '/bar/staff/apply/batch-restore', { ids })
 export const getSimpleCategories = () => request<{ id: number; name: string }[]>('GET', '/bar/category/list')
 export const getSimpleProducts = async () => {
   const PAGE = 100

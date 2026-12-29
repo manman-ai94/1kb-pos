@@ -160,7 +160,7 @@ test('1) 套餐 CRUD + 禁套娃 + productType不可变 + 强制不可存 + 删�
 })
 
 test('2) 换品校验 + 1秒默认入单 + 自定义换品 + samePlace 幂等防篡改 + 出品按子品计杯', async () => {
-  const o1 = ok(await post(waiterA, '/bar/order/open', { tableId: T.C1, guests: 3 }), '开C1')
+  const o1 = ok(await post(waiterA, '/bar/order/open', { tableId: T.C1, guests: 3, staffId: waiterA.userId }), '开C1')
 
   // 非法换品拦截（份数不对、未知 skuId、负值、重复 groupId）
   const badPick1 = await post(waiterA, '/bar/order/place', {
@@ -260,7 +260,7 @@ test('3) 3A 动态会员价 + 4A 会员卡结账 + 5A 提成不重算 + 低消 +
 
   // 给 C2 设低消 ¥500
   ok(await put(A, '/bar/table/update', { id: T.C2, areaId: areaAId, no: 'C2', seats: 4, minSpend: 50000 }), '设C2低消500')
-  const o2 = ok(await post(waiterA, '/bar/order/open', { tableId: T.C2, guests: 2 }), '开C2')
+  const o2 = ok(await post(waiterA, '/bar/order/open', { tableId: T.C2, guests: 2, staffId: waiterA.userId }), '开C2')
   ok(await post(waiterA, '/bar/order/place', {
     orderId: o2, requestId: rid(),
     items: [{ productId: comboId, quantity: 1 }],
@@ -288,7 +288,7 @@ test('3) 3A 动态会员价 + 4A 会员卡结账 + 5A 提成不重算 + 低消 +
   const mineBefore = ok(await get(waiterA, '/bar/perf/mine'), '查服务员提成基线')
 
   // 验证存酒：C3 套餐里有 1 支可存的麦卡伦子杯；存酒列表只暴露麦卡伦（不暴露套餐父行），存酒后禁退套餐！
-  const o3 = ok(await post(waiterA, '/bar/order/open', { tableId: T.C3, guests: 2 }), '开C3')
+  const o3 = ok(await post(waiterA, '/bar/order/open', { tableId: T.C3, guests: 2, staffId: waiterA.userId }), '开C3')
   ok(await post(waiterA, '/bar/order/place', {
     orderId: o3, requestId: rid(),
     items: [{ productId: comboId, quantity: 1 }],

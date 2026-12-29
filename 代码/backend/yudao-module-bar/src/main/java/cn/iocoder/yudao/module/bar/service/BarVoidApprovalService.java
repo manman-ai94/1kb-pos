@@ -548,21 +548,21 @@ public class BarVoidApprovalService {
         if (rawTargets == null || rawTargets.isEmpty()) {
             throw exception(SWAP_PRODUCT_INVALID);
         }
-        // 合并相同目标商品的数量（每项 1-99，最多 20 款）
+        // 合并相同目标商品的数量（每项 1-99999，最多 20 款）
         Map<Long, Integer> targetQtyMap = new LinkedHashMap<>();
         for (SwapTarget t : rawTargets) {
             if (t == null || t.productId() == null) {
                 throw exception(SWAP_PRODUCT_INVALID);
             }
             int q = t.quantity() == null ? 1 : t.quantity();
-            if (q < 1 || q > 99) {
-                throw exception(ADJUST_QUANTITY_INVALID, 99);
+            if (q < 1 || q > BarOrderService.MAX_ITEM_QUANTITY) {
+                throw exception(ADJUST_QUANTITY_INVALID, BarOrderService.MAX_ITEM_QUANTITY);
             }
-            int merged = Math.addExact(targetQtyMap.getOrDefault(t.productId(), 0), q);
-            if (merged > 99) {
-                throw exception(ADJUST_QUANTITY_INVALID, 99);
+            long merged = (long) targetQtyMap.getOrDefault(t.productId(), 0) + q;
+            if (merged > BarOrderService.MAX_ITEM_QUANTITY) {
+                throw exception(ADJUST_QUANTITY_INVALID, BarOrderService.MAX_ITEM_QUANTITY);
             }
-            targetQtyMap.put(t.productId(), merged);
+            targetQtyMap.put(t.productId(), (int) merged);
         }
         if (targetQtyMap.size() > 20) {
             throw exception(SWAP_PRODUCT_INVALID);
@@ -630,7 +630,9 @@ public class BarVoidApprovalService {
                 }
                 // 校验存酒拦截（含套餐子杯已存酒）
                 checkSwapVoidHooks(order, item, BarOrderItemDO.isCombo(item), avail);
-                boolean itemPaid = Boolean.TRUE.equals(item.getPaidMark()) || onTablePaid;
+                // 1.4.0 #4（Carbon P1-2）：复台后已结清批次（settled_mark=true）商品按已付换品约束处理，严禁走未付低价换品
+                boolean itemPaid = Boolean.TRUE.equals(item.getPaidMark()) || onTablePaid
+                        || (itemBatch != null && Boolean.TRUE.equals(itemBatch.getSettledMark()));
                 if (itemPaid) {
                     anyPaid = true;
                 } else {
@@ -642,9 +644,9 @@ public class BarVoidApprovalService {
                     }
                 }
                 requireNoPendingOnItem(order.getId(), oid);
-                int amt = Math.multiplyExact(nz(item.getUnitPrice()), avail);
-                oldTotal = Math.addExact(oldTotal, amt);
-                totalOldQty = Math.addExact(totalOldQty, avail);
+                int amt = BarOrderService.safeLineAmount(nz(item.getUnitPrice()), avail);
+                oldTotal = BarOrderService.safeAddAmount(oldTotal, amt);
+                totalOldQty = BarOrderService.safeAddQty(totalOldQty, avail);
                 SwapOldEntry oe = new SwapOldEntry();
                 oe.setItemId(item.getId());
                 oe.setProductName(item.getProductName());
@@ -694,9 +696,9 @@ public class BarVoidApprovalService {
                 }
                 // Helium P1-5：单价必须与实际扣减的 swapSku 价格一致，防低价默认规格下架后误按低价卖高价规格
                 int unit = swapSku != null ? nz(swapSku.getPrice()) : nz(prod.getPrice());
-                int amt = Math.multiplyExact(unit, q);
-                newTotal = Math.addExact(newTotal, amt);
-                totalNewQty = Math.addExact(totalNewQty, q);
+                int amt = BarOrderService.safeLineAmount(unit, q);
+                newTotal = BarOrderService.safeAddAmount(newTotal, amt);
+                totalNewQty = BarOrderService.safeAddQty(totalNewQty, q);
                 SwapNewEntry ne = new SwapNewEntry();
                 ne.setProductId(prod.getId());
                 ne.setProductName(prod.getName());
@@ -714,6 +716,8 @@ public class BarVoidApprovalService {
             if (!unpaidSwap && newTotal < oldTotal) {
                 throw exception(SWAP_PRICE_TOO_LOW);
             }
+            // v1.4.0 Slice 1 (#8 Helium P2-1)：前置校验换品后整单金额不越界
+            BarOrderService.safeAddAmount(Math.max(0L, (long) nz(order.getTotalAmount()) - oldTotal), newTotal);
             int diff = unpaidSwap ? 0 : (newTotal - oldTotal);
 
             SwapPayload payload = new SwapPayload();
@@ -828,8 +832,8 @@ public class BarVoidApprovalService {
                         throw exception(ADJUST_QUANTITY_INVALID, 0);
                     }
                     requireNoPendingOnItem(order.getId(), id);
-                    totalAmt = Math.addExact(totalAmt, Math.multiplyExact(nz(it.getUnitPrice()), charged));
-                    totalQty += charged;
+                    totalAmt = BarOrderService.safeAddAmount(totalAmt, BarOrderService.safeLineAmount(nz(it.getUnitPrice()), charged));
+                    totalQty = BarOrderService.safeAddQty(totalQty, charged);
                     labels.add(it.getProductName() + "×" + charged);
                     if (firstItemId == null) {
                         firstItemId = id;
@@ -844,8 +848,8 @@ public class BarVoidApprovalService {
                     }
                     permService.requireGiftProductAllowed(pi.getProductId());
                     int q = pi.getQuantity() == null ? 1 : pi.getQuantity();
-                    if (q < 1 || q > 99) {
-                        throw exception(ADJUST_QUANTITY_INVALID, 99);
+                    if (q < 1 || q > BarOrderService.MAX_ITEM_QUANTITY) {
+                        throw exception(ADJUST_QUANTITY_INVALID, BarOrderService.MAX_ITEM_QUANTITY);
                     }
                     // Carbon P0-2 & P1-2：复用下单权威 SKU + 规格/套餐计价与换品强校验，杜绝低价骗批或毒丸挂审
                     BarOrderService.NormalPreview np;
@@ -859,8 +863,8 @@ public class BarVoidApprovalService {
                         throw exception(SWAP_PRODUCT_INVALID);
                     }
                     int unitP = rc != null ? np.basePrice() : np.unitPrice();
-                    totalAmt = Math.addExact(totalAmt, Math.multiplyExact(unitP, q));
-                    totalQty += q;
+                    totalAmt = BarOrderService.safeAddAmount(totalAmt, BarOrderService.safeLineAmount(unitP, q));
+                    totalQty = BarOrderService.safeAddQty(totalQty, q);
                     String rawSpec = rc != null ? rc.getSpecText() : np.specText();
                     String spText = rawSpec != null && !rawSpec.isBlank() ? "(" + rawSpec + ")" : "";
                     labels.add(np.product().getName() + spText + "×" + q);
@@ -1061,7 +1065,7 @@ public class BarVoidApprovalService {
         Map<Long, Long> prodIdBySku = new HashMap<>();
         for (BarComboService.ResolvedChild ch : rc.getChildren()) {
             if (ch.getSkuId() == null) continue;
-            needBySku.merge(ch.getSkuId(), Math.multiplyExact(Math.max(1, ch.getSetQty()), comboQty), Math::addExact);
+            needBySku.merge(ch.getSkuId(), BarOrderService.safeMulQty(Math.max(1, ch.getSetQty()), comboQty), BarOrderService::safeAddQty);
             prodIdBySku.put(ch.getSkuId(), ch.getProductId());
         }
         if (needBySku.isEmpty()) return;
@@ -1127,7 +1131,7 @@ public class BarVoidApprovalService {
             ne.setProductName(peek.getSwapProductName());
             ne.setUnitPrice(nz(peek.getSwapUnitPrice()));
             ne.setQuantity(Math.max(1, nz(peek.getSwapQuantity())));
-            ne.setAmount(Math.multiplyExact(ne.getUnitPrice(), ne.getQuantity()));
+            ne.setAmount(BarOrderService.safeLineAmount(ne.getUnitPrice(), ne.getQuantity()));
             payload.setNewItems(new ArrayList<>(List.of(ne)));
         }
 
@@ -1153,12 +1157,12 @@ public class BarVoidApprovalService {
                 throw exception(ADJUST_QUANTITY_INVALID, Math.max(0, avail));
             }
             checkSwapVoidHooks(order, oldItem, BarOrderItemDO.isCombo(oldItem), swapOldQty);
-            int oldAmt = Math.multiplyExact(nz(oldItem.getUnitPrice()), swapOldQty);
+            int oldAmt = BarOrderService.safeLineAmount(nz(oldItem.getUnitPrice()), swapOldQty);
             oe.setProductName(oldItem.getProductName());
             oe.setUnitPrice(nz(oldItem.getUnitPrice()));
             oe.setQuantity(swapOldQty);
             oe.setAmount(oldAmt);
-            oldTotal = Math.addExact(oldTotal, oldAmt);
+            oldTotal = BarOrderService.safeAddAmount(oldTotal, oldAmt);
             oldDbItems.add(oldItem);
         }
 
@@ -1188,11 +1192,11 @@ public class BarVoidApprovalService {
                 newSkuMap.put(prod.getId(), swapSku);
             }
             int unit = nz(ne.getUnitPrice());
-            int amt = Math.multiplyExact(unit, q);
+            int amt = BarOrderService.safeLineAmount(unit, q);
             ne.setQuantity(q);
             ne.setAmount(amt);
-            newTotal = Math.addExact(newTotal, amt);
-            totalNewQty = Math.addExact(totalNewQty, q);
+            newTotal = BarOrderService.safeAddAmount(newTotal, amt);
+            totalNewQty = BarOrderService.safeAddQty(totalNewQty, q);
         }
         if (!isUnpaidSwap && newTotal < oldTotal) {
             throw exception(SWAP_PRICE_TOO_LOW);
@@ -1221,7 +1225,8 @@ public class BarVoidApprovalService {
         LocalDateTime now = LocalDateTime.now();
 
         // 1) 逐行退掉全部原商品（含套餐子杯联动）并记录调账留痕
-        Long primaryOrderedBy = null;
+        // 1.4.0 K2（Helium P1-2 / Carbon P1-4）：严格拆分 batch.orderedBy（实际点单人，用于点单业绩/出品）与 item.orderedBy（营销归属=order.staffId，自来客允许 null）
+        Long primaryBatchOrderedBy = null;
         List<Long> oldItemIds = new ArrayList<>();
         List<BarSoldoutService.RestoreTarget> oldRestoreTargets = new ArrayList<>();
         Set<Long> touchedPrepayBatches = new LinkedHashSet<>();
@@ -1230,9 +1235,6 @@ public class BarVoidApprovalService {
         for (int i = 0; i < oldDbItems.size(); i++) {
             BarOrderItemDO oldItem = oldDbItems.get(i);
             SwapOldEntry oe = payload.getOldItems().get(i);
-            if (primaryOrderedBy == null && oldItem.getOrderedBy() != null) {
-                primaryOrderedBy = oldItem.getOrderedBy();
-            }
             oldItemIds.add(oldItem.getId());
             int swapOldQty = oe.getQuantity();
             int oldAmt = oe.getAmount();
@@ -1282,6 +1284,9 @@ public class BarVoidApprovalService {
                 batchLessCount = childVoidSum;
             }
             if (oldBatch != null) {
+                if (primaryBatchOrderedBy == null && oldBatch.getOrderedBy() != null) {
+                    primaryBatchOrderedBy = oldBatch.getOrderedBy();
+                }
                 if (payload.getSelfOrderSwap() == null && Boolean.TRUE.equals(oldBatch.getSelfOrder())) {
                     inheritedSelfOrder = true;
                 }
@@ -1344,13 +1349,13 @@ public class BarVoidApprovalService {
         Map<Long, Integer> approveNewQtyByProd = new LinkedHashMap<>();
         for (SwapNewEntry ne : payload.getNewItems()) {
             if (ne != null && ne.getProductId() != null && ne.getQuantity() > 0) {
-                approveNewQtyByProd.merge(ne.getProductId(), ne.getQuantity(), Integer::sum);
+                approveNewQtyByProd.merge(ne.getProductId(), ne.getQuantity(), BarOrderService::safeAddQty);
             }
         }
         tableRuleService.validateOrderItemsInTx(order, approveNewQtyByProd, null);
 
         // 2) 更新订单总额 + 先插入新换品批次和明细（支持店内套餐父行 + KIND_IN_SET 子杯行），再调 quote 重算
-        int nextTotal = Math.max(0, nz(order.getTotalAmount()) - oldTotal + newTotal);
+        int nextTotal = BarOrderService.safeAddAmount(Math.max(0L, (long) nz(order.getTotalAmount()) - oldTotal), newTotal);
         BarOrderDO oUpd = new BarOrderDO();
         oUpd.setId(order.getId());
         oUpd.setTotalAmount(nextTotal);
@@ -1371,7 +1376,7 @@ public class BarVoidApprovalService {
         newBatch.setPrepayPending(isPrepaySwap);
         newBatch.setPrepayExpireAt(isPrepaySwap ? inheritedPrepayExpireAt : null);
         newBatch.setPrepayCanceled(false);
-        newBatch.setOrderedBy(primaryOrderedBy != null ? primaryOrderedBy : peek.getApplicantId());
+        newBatch.setOrderedBy(primaryBatchOrderedBy != null ? primaryBatchOrderedBy : peek.getApplicantId());
         newBatch.setOrderedAt(now);
         newBatch.setShiftId(held == null ? null : held.id());
         newBatch.setBizDate(held == null ? null : held.bizDate());
@@ -1419,7 +1424,8 @@ public class BarVoidApprovalService {
             newItem.setGiftQuantity(0);
             newItem.setAmount(ne.getAmount());
             newItem.setPromoOff(0);
-            newItem.setOrderedBy(primaryOrderedBy != null ? primaryOrderedBy : peek.getApplicantId());
+            // 1.4.0 K2（Helium P1-2 / Carbon P1-4）：新品营销归属严格取订单当前 staffId（自来客为 null），严禁回退 peek.getApplicantId() 窃取自来客提成
+            newItem.setOrderedBy(order.getStaffId());
             newItem.setHeld(false);
             newItem.setSwapDiffPending(false);
             newItem.setSwapDiffAmount(null);
@@ -1453,7 +1459,7 @@ public class BarVoidApprovalService {
                     cup.setUnitPrice(0);
                     cup.setOrigUnitPrice(0);
                     cup.setSetQty(ch.getSetQty());
-                    int cupQty = Math.multiplyExact(ch.getSetQty(), ne.getQuantity());
+                    int cupQty = BarOrderService.safeMulQty(ch.getSetQty(), ne.getQuantity());
                     cup.setQuantity(cupQty);
                     cup.setVoidQuantity(0);
                     cup.setVoidMadeQuantity(0);

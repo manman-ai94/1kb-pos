@@ -23,7 +23,7 @@ const setup = async (shop, count) => {
 }
 // 开一张桌点几杯 68 的酒，返回 [订单编号, 明细编号]
 const orderOn = async (who, tableId, productId, quantity) => {
-  const id = ok(await post(who, '/bar/order/open', { tableId, guests: 2 }), '开台')
+  const id = ok(await post(who, '/bar/order/open', { tableId, guests: 2, staffId: who.userId }), '开台')
   ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId, quantity }] }), '点单')
   const d = ok(await get(who, '/bar/order/get', { id }), '取订单')
   return [id, d.batches[0].items[0].id]

@@ -28,7 +28,7 @@ const yuan = (fen) => { const v = Math.abs(fen); const whole = Math.floor(v / 10
 const RENT = 3000000
 const rentToday = Math.floor((RENT * D) / DAYS) - Math.floor((RENT * (D - 1)) / DAYS)
 const orderOn = async (who, tableId, productId, quantity) => {
-  const id = ok(await post(who, '/bar/order/open', { tableId, guests: 2 }), '开台')
+  const id = ok(await post(who, '/bar/order/open', { tableId, guests: 2, staffId: who.userId }), '开台')
   ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId, quantity }] }), '点单')
   return id
 }

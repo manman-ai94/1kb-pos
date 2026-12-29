@@ -214,6 +214,9 @@ export interface ReopenCandidate {
   guests: number
   amount: number
   payAmount: number
+  creditAmount?: number
+  hasUnpaidCredit?: boolean
+  creditSigner?: string | null
   remark?: string | null
   itemsSummary: string[]
 }

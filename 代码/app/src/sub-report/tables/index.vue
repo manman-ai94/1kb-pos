@@ -15,9 +15,24 @@ import {
   type TableStatusSummary,
   type TableStatusAreaRow,
   type TableStatusRow,
+  type TableStatusOrderRow,
 } from '../api/report'
 
 const MODULE_IDS = ['rpt_table']
+
+type SettleFilterId = 'all' | 'settled' | 'unsettled'
+
+const SETTLE_FILTERS: { id: SettleFilterId; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'settled', label: '已结' },
+  { id: 'unsettled', label: '未结' },
+]
+
+function settleFilterCount(id: SettleFilterId): number {
+  if (id === 'settled') return settledCount.value
+  if (id === 'unsettled') return unsettledCount.value
+  return areaFilteredTables.value.length
+}
 
 const loading = ref(false)
 const errMsg = ref('')
@@ -25,6 +40,7 @@ const data = ref<TableStatusReportResp | null>(null)
 const todayStr = ref('')
 const curDate = ref('')
 const activeAreaId = ref<number | null>(null) // null = 全部区域；0 = 未分配区域的「其他」
+const settleFilter = ref<SettleFilterId>('all')
 const activeTable = ref<TableStatusRow | null>(null)
 
 const accessDenied = computed(() => me.loaded && !hasReportPerm(MODULE_IDS))
@@ -163,11 +179,53 @@ const activeSummary = computed<TableStatusSummary>(() => {
   return data.value.summary || empty
 })
 
-const filteredTables = computed<TableStatusRow[]>(() => {
+const areaFilteredTables = computed<TableStatusRow[]>(() => {
   const list = (data.value && data.value.tables) || []
   if (activeAreaId.value === null) return list
   return list.filter((t) => Number(t.areaId) === activeAreaId.value)
 })
+
+const settledCount = computed(() => areaFilteredTables.value.filter((t) => !!t.settled).length)
+const unsettledCount = computed(() => areaFilteredTables.value.filter((t) => !t.settled).length)
+
+const filteredTables = computed<TableStatusRow[]>(() => {
+  const list = areaFilteredTables.value
+  if (settleFilter.value === 'settled') return list.filter((t) => !!t.settled)
+  if (settleFilter.value === 'unsettled') return list.filter((t) => !t.settled)
+  return list
+})
+
+function tableStaffText(tr: TableStatusRow): string {
+  if (tr.staffNames && tr.staffNames.length) return tr.staffNames.join('、')
+  return '自来客'
+}
+
+function tableSettleBadge(tr: TableStatusRow): string {
+  if (tr.settled) return '已结'
+  if (!tr.hasOpenOrder && tr.pendingPayAmount <= 0 && tr.creditAmount > 0) return '签单未回'
+  return '未结'
+}
+
+function ordWaiterText(ord: TableStatusOrderRow): string {
+  if (ord.waiterNames && ord.waiterNames.length) return ord.waiterNames.join('、')
+  return '—'
+}
+
+function ordPaidSegments(ord: TableStatusOrderRow): string[] {
+  const segs: string[] = []
+  if (ord.paidBreakdown && ord.paidBreakdown.length) {
+    for (const pb of ord.paidBreakdown) {
+      if (pb.amount > 0) segs.push(`${pb.label} ${money(pb.amount)}`)
+    }
+  } else if (ord.paidAmount > 0) {
+    segs.push(`已付 ${money(ord.paidAmount)}`)
+  }
+  if (ord.creditAmount > 0) segs.push(`签单 ${money(ord.creditAmount)}`)
+  if (ord.pendingPayAmount > 0) segs.push(`待付 ${money(ord.pendingPayAmount)}`)
+  if (ord.refundedAmount > 0) segs.push(`退 ${money(ord.refundedAmount)}`)
+  if (!segs.length) segs.push(`已付 ${money(0)}`)
+  return segs
+}
 
 onLoad((opts: any) => {
   const qDate = opts && opts.date ? String(opts.date).trim() : ''
@@ -233,7 +291,7 @@ onShow(() => {
           <view v-if="errMsg" class="ts-err-bar" data-qa="tables-err-banner" @click="fetchReport(curDate || undefined)">
             <text>{{ errMsg }}（当前仍展示 {{ data.date }} 数据）· 点击重试</text>
           </view>
-          <!-- 顶部 9 宫格总览（严格 K5 口径） -->
+          <!-- 顶部 9 宫格总览（#7e：去顶部解释小字并压小卡片高度） -->
           <view class="ts-card" data-qa="tables-kpi-card">
             <view class="ts-kpi-grid ts-mono">
               <view class="ts-kpi" data-qa="tables-kpi-consume">
@@ -273,16 +331,6 @@ onShow(() => {
                 <text class="ts-kpi-v ts-kpi-hi">{{ activeSummary.turnoverRateText }}</text>
               </view>
             </view>
-            <view class="ts-kpi-note ts-mono">
-              <text>有消费物理桌计开台；同桌第 2 轮起有消费主单计翻台（搭台子单与无消费撤台不计）</text>
-              <text v-if="activeSummary.prepayPendingAmount > 0 || activeSummary.creditAmount > 0 || activeSummary.refundedAmount > 0" class="ts-kpi-sub">
-                {{ [
-                  activeSummary.prepayPendingAmount > 0 ? ('含先结待付 ' + money(activeSummary.prepayPendingAmount)) : '',
-                  activeSummary.creditAmount > 0 ? ('签单挂账 ' + money(activeSummary.creditAmount)) : '',
-                  activeSummary.refundedAmount > 0 ? ('已扣结后退款 ' + money(activeSummary.refundedAmount)) : '',
-                ].filter(Boolean).join(' · ') }}
-              </text>
-            </view>
           </view>
 
           <!-- 区域筛选胶囊 -->
@@ -303,13 +351,25 @@ onShow(() => {
             >{{ a.name }} ({{ a.summary.openedTables }}/{{ a.summary.totalTables }})</view>
           </view>
 
+          <!-- #7d：区域下方「全部 / 已结 / 未结」筛选 -->
+          <view class="ts-settle-bar ts-mono" data-qa="tables-settle-filter">
+            <view
+              v-for="sf in SETTLE_FILTERS"
+              :key="sf.id"
+              class="ts-settle-pill"
+              :class="settleFilter === sf.id ? 'ts-settle-on' : ''"
+              :data-qa="'tables-filter-' + sf.id"
+              @click="settleFilter = sf.id"
+            >{{ sf.label }} ({{ settleFilterCount(sf.id) }})</view>
+          </view>
+
           <!-- 桌台消费排行 -->
           <view class="ts-sec-head">
             <text class="ts-sec-t">桌台消费排行</text>
             <text class="ts-sec-s ts-mono">共 {{ filteredTables.length }} 桌 · 点桌台看订单明细</text>
           </view>
 
-          <view v-if="!filteredTables.length" class="ts-empty" data-qa="tables-empty">当日该区域暂无桌台消费记录</view>
+          <view v-if="!filteredTables.length" class="ts-empty" data-qa="tables-empty">当日该筛选条件下暂无桌台消费记录</view>
 
           <view v-else class="ts-list">
             <view
@@ -325,11 +385,12 @@ onShow(() => {
                   <view class="ts-row-top">
                     <text class="ts-tno ts-mono">{{ tr.tableNo }} 桌</text>
                     <text class="ts-tag">{{ tr.areaName }}</text>
+                    <text class="ts-tag" :class="tr.settled ? 'ts-tag-settled' : 'ts-tag-unsettled'" :data-qa="'tables-settled-' + tr.tableNo">{{ tableSettleBadge(tr) }}</text>
                     <text v-if="tr.turnoverCount > 0" class="ts-tag ts-tag-turn ts-mono">翻台 ×{{ tr.turnoverCount }}</text>
                     <text v-if="tr.subOrderCount > 0" class="ts-tag ts-tag-sub">含搭台</text>
                     <text v-if="tr.mainSittingCount === 0 && tr.prepayPendingAmount > 0" class="ts-tag ts-tag-prep">先付待付</text>
                   </view>
-                  <text class="ts-row-meta ts-mono">{{ tr.mainSittingCount > 0 ? (tr.mainSittingCount + ' 轮主单') : '先付预占' }} · 共 {{ tr.orderCount }} 单 · {{ tr.guests }} 位客人</text>
+                  <text class="ts-row-meta">营销：{{ tableStaffText(tr) }} · 共 {{ tr.orderCount }} 单</text>
                 </view>
               </view>
               <view class="ts-row-r ts-mono">
@@ -347,7 +408,7 @@ onShow(() => {
       </view>
     </scroll-view>
 
-    <!-- 桌台订单明细下钻弹层（全暗黑自绘） -->
+    <!-- 桌台订单明细下钻弹层（全暗黑自绘；#7a 分渠道已付 + #7b 负责→营销、已结清位→点单人） -->
     <view v-if="!accessDenied && activeTable" class="ts-mask">
       <view class="ts-backdrop" @click="activeTable = null" @touchmove.stop.prevent></view>
       <view class="ts-sheet" data-qa="tables-orders-modal">
@@ -355,7 +416,7 @@ onShow(() => {
           <view class="ts-sheet-back" data-qa="tables-orders-close" @click="activeTable = null">‹</view>
           <view class="ts-sheet-title-wrap">
             <text class="ts-sheet-title ts-mono">{{ activeTable.tableNo }} 桌 · 消费订单明细</text>
-            <text class="ts-sheet-sub ts-mono">{{ activeTable.areaName }} · {{ activeTable.mainSittingCount > 0 ? (activeTable.mainSittingCount + ' 轮主单') : '先付预占' }} · 消费 {{ money(activeTable.totalConsumeAmount) }}</text>
+            <text class="ts-sheet-sub ts-mono">{{ activeTable.areaName }} · 营销：{{ tableStaffText(activeTable) }} · 消费 {{ money(activeTable.totalConsumeAmount) }}</text>
           </view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="ts-sheet-scroll" style="height:0;min-height:0;">
@@ -366,11 +427,14 @@ onShow(() => {
                 <view class="ts-ord-head-l">
                   <text class="ts-ord-no">单号 {{ ord.orderNo }}</text>
                   <text v-if="ord.subNo > 0" class="ts-tag ts-tag-sub">搭台 #{{ ord.subNo }}</text>
-                  <text class="ts-ord-st" :class="ord.status === 1 && ord.creditAmount <= 0 ? 'ts-st-ok' : 'ts-st-warn'">{{ ord.statusText }}</text>
+                  <text class="ts-ord-st ts-st-ok" :data-qa="'tables-ord-waiter-' + ord.orderId">点单：{{ ordWaiterText(ord) }}</text>
                 </view>
                 <text class="ts-ord-time">{{ fmtTimeHm(ord.openedAt) }}{{ ord.closedAt ? ' – ' + fmtTimeHm(ord.closedAt) : '' }}</text>
               </view>
-              <text class="ts-ord-meta">负责：{{ ord.staffName || '自来客' }} · {{ ord.payText }}</text>
+              <view class="ts-ord-meta-row">
+                <text class="ts-ord-meta">营销：{{ ord.staffName || '自来客' }}</text>
+                <text v-if="ord.status !== 1 || ord.creditAmount > 0" class="ts-ord-st ts-st-warn">{{ ord.statusText }}</text>
+              </view>
               <view v-if="ord.items && ord.items.length" class="ts-ord-items">
                 <view v-for="(it, ii) in ord.items" :key="ii" class="ts-ord-item" :class="it.voided ? 'ts-item-void' : ''">
                   <view class="ts-ord-item-l">
@@ -384,7 +448,9 @@ onShow(() => {
                 </view>
               </view>
               <view class="ts-ord-foot ts-mono">
-                <text class="ts-ord-f-l">已付 {{ money(ord.paidAmount) }}{{ ord.creditAmount > 0 ? (' · 签单 ' + money(ord.creditAmount)) : '' }}{{ ord.pendingPayAmount > 0 ? (' · 待付 ' + money(ord.pendingPayAmount)) : '' }}{{ ord.refundedAmount > 0 ? (' · 退 ' + money(ord.refundedAmount)) : '' }}</text>
+                <view class="ts-ord-f-l ts-ord-paid-wrap" :data-qa="'tables-ord-paid-' + ord.orderId">
+                  <text v-for="(seg, si) in ordPaidSegments(ord)" :key="si" class="ts-ord-paid-seg">{{ seg }}</text>
+                </view>
                 <text class="ts-ord-f-r">消费 {{ money(ord.consumeAmount) }}</text>
               </view>
             </view>
@@ -544,33 +610,33 @@ onShow(() => {
 .ts-card {
   background: linear-gradient(160deg, #14141E 0%, #0E0E14 100%);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 16px;
-  padding: 12px;
+  border-radius: 13px;
+  padding: 8px 9px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 .ts-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 5px;
 }
 .ts-kpi {
-  padding: 10px 8px;
-  border-radius: 11px;
+  padding: 6px 6px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 .ts-kpi-k {
-  font-size: 10px;
+  font-size: 9.5px;
   color: #8E95A8;
   line-height: 1.2;
 }
 .ts-kpi-v {
-  font-size: 14.5px;
+  font-size: 13px;
   font-weight: 600;
   color: #CFD6E6;
 }
@@ -584,17 +650,49 @@ onShow(() => {
 .ts-val-blue {
   color: #8AB8FF;
 }
-.ts-kpi-note {
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  font-size: 10px;
-  color: #7D8498;
+.ts-settle-bar {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  line-height: 1.4;
+  align-items: center;
+  gap: 6px;
 }
-.ts-kpi-sub {
+.ts-settle-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: #9DA4B8;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ts-settle-on {
+  background: #C4253D;
+  border-color: #C4253D;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.ts-tag-settled {
+  background: rgba(207, 214, 230, 0.14);
+  color: #E5E8F0;
+}
+.ts-tag-unsettled {
+  background: rgba(196, 37, 61, 0.2);
+  color: #F08093;
+}
+.ts-ord-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ts-ord-paid-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.ts-ord-paid-seg {
+  font-size: 11px;
   color: #B4BCCF;
 }
 .ts-areas {

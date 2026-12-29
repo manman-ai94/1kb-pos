@@ -123,18 +123,40 @@ export function decMenuDraft(menuId) {
   }
 }
 
-// 0.7.0 #10 购物车抽屉里调整单条数量
+export const MAX_ORDER_QTY = 99999;
+
+// 0.7.0 #10 购物车抽屉里调整单条数量（v1.4.0 #8 放开至 99999，保留估清余量 remainQty 约束）
 export function changeDraftItemQty(draftUid, delta) {
   const idx = state.orderDraft.findIndex(d => d.uid === draftUid);
   if (idx === -1) return;
-  const next = (Number(state.orderDraft[idx].qty) || 1) + delta;
-  if (next <= 0) state.orderDraft.splice(idx, 1);
-  else state.orderDraft[idx].qty = Math.min(99, next);
+  const d = state.orderDraft[idx];
+  const next = (Number(d.qty) || 1) + delta;
+  if (next <= 0) {
+    state.orderDraft.splice(idx, 1);
+    return;
+  }
+  if (delta > 0 && state.orderingMode !== 'store') {
+    const m = (state.menu || []).find(x => x.id === d.menuId);
+    if (m) {
+      const sku = d._skuId && Array.isArray(m._skus) ? m._skus.find(s => Number(s.id) === Number(d._skuId)) : null;
+      const skuRem = sku && sku.remainQty != null ? Number(sku.remainQty) : (m.remainQty != null ? Number(m.remainQty) : null);
+      if (skuRem != null) {
+        const sameSkuSum = (state.orderDraft || [])
+          .filter(x => x.menuId === d.menuId && (!d._skuId || Number(x._skuId || 0) === Number(d._skuId)))
+          .reduce((s, x) => s + (Number(x.qty) || 0), 0);
+        if (sameSkuSum + delta > skuRem) {
+          showToast(`「${d.name}」今日仅剩 ${skuRem} 份`, true);
+          return;
+        }
+      }
+    }
+  }
+  d.qty = Math.min(MAX_ORDER_QTY, next);
 }
 
-// 0.8.0 #10 点单界面手动输入商品数量（0 表示移出购物车，最大 99）
+// 0.8.0 #10 & v1.4.0 #8 点单界面手动输入商品数量（0 表示移出购物车，上限 99999）
 export function setMenuDraftQty(menuId, targetQty) {
-  const n = Math.max(0, Math.min(99, Math.floor(Number(targetQty) || 0)));
+  const n = Math.max(0, Math.min(MAX_ORDER_QTY, Math.floor(Number(targetQty) || 0)));
   if (n === 0) {
     state.orderDraft = state.orderDraft.filter(d => d.menuId !== menuId);
     return;
@@ -157,11 +179,11 @@ export function setMenuDraftQty(menuId, targetQty) {
   }
 }
 
-// 0.8.0 #10 购物车抽屉里直接设定某一条的数量
+// 0.8.0 #10 & v1.4.0 #8 购物车抽屉里直接设定某一条的数量（上限 99999）
 export function setDraftItemQty(draftUid, targetQty) {
   const idx = state.orderDraft.findIndex(d => d.uid === draftUid);
   if (idx === -1) return;
-  const n = Math.max(0, Math.min(99, Math.floor(Number(targetQty) || 0)));
+  const n = Math.max(0, Math.min(MAX_ORDER_QTY, Math.floor(Number(targetQty) || 0)));
   if (n <= 0) state.orderDraft.splice(idx, 1);
   else state.orderDraft[idx].qty = n;
 }

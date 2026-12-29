@@ -1170,7 +1170,7 @@ public class BarPerfService {
                         // 每份填 0 的套餐是"不算提成"，既不按比例，也不算进套餐份数
                         st.setQuantity += charged;
                         if (paid) {
-                            int v = perfPart(Math.multiplyExact(perSet, charged), rowPerf, rowShare);
+                            int v = perfPart((long) perSet * charged, rowPerf, rowShare);
                             st.setCommission += v;
                             stat.commission += v;
                             c.rowCommission.merge(x.key(), v, Integer::sum);
@@ -1197,7 +1197,7 @@ public class BarPerfService {
                         // 每份填 0 的酒款是"不算提成"，既不按比例，也不算进指定酒款的份数；打了折也给整份
                         st.fixedQuantity += charged;
                         if (paid) {
-                            int v = perfPart(Math.multiplyExact(perUnit, charged), rowPerf, rowShare);
+                            int v = perfPart((long) perUnit * charged, rowPerf, rowShare);
                             st.fixedCommission += v;
                             stat.commission += v;
                             c.rowCommission.merge(x.key(), v, Integer::sum);
@@ -1255,10 +1255,10 @@ public class BarPerfService {
                 int pComm = 0;
                 if (paidPromoter) {
                     int fixedPart = ((pMode == 1 || pMode == 3) && pAmt > 0)
-                            ? perfPart(Math.multiplyExact(pAmt, charged), rowPerf, rowShare) : 0;
+                            ? perfPart((long) pAmt * charged, rowPerf, rowShare) : 0;
                     int ratePart = ((pMode == 2 || pMode == 3) && pRate > 0 && rowPerf > 0)
                             ? (int) Math.min(Integer.MAX_VALUE, roundDiv((long) rowPerf * pRate, 10000L)) : 0;
-                    pComm = Math.addExact(fixedPart, ratePart);
+                    pComm = (int) Math.min(Integer.MAX_VALUE, (long) fixedPart + ratePart);
                 }
                 StaffCalc pst = c.staff.computeIfAbsent(promoterId, k -> new StaffCalc());
                 pst.promoQuantity += charged;
@@ -1277,11 +1277,29 @@ public class BarPerfService {
      * 按份给的提成 v，只给算数的那几成（0.6.4，见类开头第 13 条）：v × 算数的 ÷ 分到的，四舍五入。
      * 没扣过卡的单（算数的 = 分到的）原样给整份
      */
-    private static int perfPart(int v, int rowPerf, int rowShare) {
-        if (rowPerf >= rowShare || rowShare <= 0) {
-            return v;
+    private static int perfPart(long v, int rowPerf, int rowShare) {
+        if (v <= 0) {
+            return 0;
         }
-        return (int) roundDiv((long) v * Math.max(rowPerf, 0), rowShare);
+        if (rowPerf >= rowShare || rowShare <= 0) {
+            return (int) Math.min(Integer.MAX_VALUE, v);
+        }
+        long p = Math.max(rowPerf, 0);
+        if (p == 0) {
+            return 0;
+        }
+        long res;
+        if (v <= Long.MAX_VALUE / p) {
+            res = roundDiv(v * p, rowShare);
+        } else {
+            java.math.BigInteger num = java.math.BigInteger.valueOf(v)
+                    .multiply(java.math.BigInteger.valueOf(p))
+                    .add(java.math.BigInteger.valueOf(rowShare / 2L));
+            res = num.divide(java.math.BigInteger.valueOf(rowShare))
+                    .min(java.math.BigInteger.valueOf(Integer.MAX_VALUE))
+                    .longValue();
+        }
+        return (int) Math.min(Integer.MAX_VALUE, res);
     }
 
     /** 这条记录按哪个时刻生效的规则算：这张单第一次结清的那一刻 */

@@ -9,7 +9,7 @@ import { state, fmt, showToast } from '../core'
 import {
   live,
   whoNow,
-  shopCan,
+  shopCanModule,
   shopSetSkuSoldout,
   shopBatchSetSoldout,
   shopClearAllSoldout,
@@ -17,7 +17,8 @@ import {
 
 const s = state as any
 const shop = computed(() => (s.shop && s.shop.who === whoNow() ? s.shop : { cats: [], products: [], menuReady: false }))
-const isAdmin = computed(() => shopCan())
+const isAdmin = computed(() => shopCanModule('soldout'))
+const canTimeWindow = computed(() => shopCanModule('time_window'))
 const cats = computed<any[]>(() => shop.value.cats || [])
 
 const catId = ref(0)
@@ -133,7 +134,7 @@ const winEnd2 = ref('')
 const winHasSecond = ref(false)
 
 function openWindowModal(r: any) {
-  if (!isAdmin.value) return showToast('时段品设置仅店长/老板可操作', true)
+  if (!canTimeWindow.value) return showToast('时段品设置需开通时段品权限', true)
   winTargetRow.value = r
   winEnabled.value = r.windowMode === 1
   const w0 = r.windows && r.windows[0]
@@ -376,7 +377,7 @@ function goBackSoldout() {
             </view>
 
             <view
-              v-if="!batchMode && isAdmin"
+              v-if="!batchMode && canTimeWindow"
               class="as-btn so-win-pill shrink-0"
               :class="r.windowMode === 1 ? 'so-win-pill-on' : ''"
               :data-qa="'soldout-win-' + r.skuId"

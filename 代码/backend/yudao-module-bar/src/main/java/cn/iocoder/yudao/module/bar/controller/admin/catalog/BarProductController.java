@@ -42,14 +42,14 @@ public class BarProductController {
 
     @PostMapping("/create")
     @Operation(summary = "新增商品")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('goods')")
     public CommonResult<Long> create(@Valid @RequestBody BarProductSaveReqVO reqVO) {
         return success(catalogService.createProduct(reqVO));
     }
 
     @PutMapping("/update")
     @Operation(summary = "修改商品")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('goods')")
     public CommonResult<Boolean> update(@Valid @RequestBody BarProductSaveReqVO reqVO) {
         catalogService.updateProduct(reqVO);
         return success(true);
@@ -57,14 +57,14 @@ public class BarProductController {
 
     @PostMapping("/batch-update")
     @Operation(summary = "1.0.5 Batch 1：商品精简批量调整（分类/上下架/存酒/档口/开关）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('goods')")
     public CommonResult<Integer> batchUpdate(@Valid @RequestBody BarProductBatchReqVO reqVO) {
         return success(catalogService.batchUpdateProducts(reqVO));
     }
 
     @PostMapping("/batch-promo")
     @Operation(summary = "1.1.2 #10a-c：批量设置促销品、促销员与促销提成（固定额/比例）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('promo_goods')")
     public CommonResult<Integer> batchPromo(@Valid @RequestBody BarProductPromoBatchReqVO reqVO) {
         return success(catalogService.batchUpdatePromoProducts(reqVO));
     }
@@ -77,7 +77,7 @@ public class BarProductController {
 
     @PostMapping("/photo-upload")
     @Operation(summary = "1.0.5 Batch 1：上传商品封面/配图（≤4MB，仅 JPG/PNG/WEBP，保存商品时由后端挂靠防图床滥用）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('goods')")
     public CommonResult<PhotoVO> photoUpload(@RequestParam("file") MultipartFile file) throws IOException {
         BarPhotoService.checkSize(file.getSize());
         BarPhotoService.Saved saved = photoService.save(BarPhotoDO.BIZ_PRODUCT, file.getBytes());
@@ -88,8 +88,8 @@ public class BarProductController {
     }
 
     @PutMapping("/update-status")
-    @Operation(summary = "改状态：在售、沽清、下架。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @Operation(summary = "改状态：在售、沽清、下架。要后台管理或商品白名单")
+    @PreAuthorize("@barPermService.canModule('goods')")
     public CommonResult<Boolean> updateStatus(@Valid @RequestBody BarStatusReqVO reqVO) {
         catalogService.updateProductStatus(reqVO.getId(), reqVO.getStatus());
         return success(true);
@@ -119,7 +119,7 @@ public class BarProductController {
 
     @DeleteMapping("/delete")
     @Operation(summary = "删除商品")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('goods')")
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         catalogService.deleteProduct(id);
         return success(true);

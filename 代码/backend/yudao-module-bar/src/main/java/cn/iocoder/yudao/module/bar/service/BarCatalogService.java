@@ -66,26 +66,37 @@ public class BarCatalogService {
     @org.springframework.context.annotation.Lazy
     private BarStaffOpLogService opLogService;
 
-    /** 1.1.0 L3 P1-5：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径（含只读看账 canSeeBooks） */
+    /** 1.1.0 L3 P1-5 & 1.4.0 #18 (Helium P2-NEW-1)：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径（遵守显式白名单） */
     private boolean canSeeCostPrice() {
         if (cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
             return false;
         }
         BarPermService.Perms p = permService.current();
         if (p == null) return false;
+        if (p.isOwner() || p.isReadOnly()) return true;
+        boolean hasStockWb = BarPermService.hasWbModule(p, "stock", "stock_in", "stock_out", "stock_check");
         boolean appStock = p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveStock());
-        return p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks() || appStock;
+        if (BarPermService.hasExplicitWbModules(p)) {
+            return hasStockWb && (appStock || p.isCanAdmin() || p.isCanSeeBooks());
+        }
+        return p.isCanAdmin() || p.isCanSeeBooks() || appStock;
     }
 
-    /** 1.1.2 Helium P1-1：成本进价写权限与只读看账严格拆离（排除 canSeeBooks 与平台只读） */
+    /** 1.1.2 Helium P1-1 & 1.4.0 #18 (Helium P2-NEW-1)：成本进价写权限与只读看账严格拆离（排除 canSeeBooks 与平台只读，遵守显式白名单） */
     private boolean canEditCostPrice() {
         if (cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
             return false;
         }
         BarPermService.Perms p = permService.current();
         if (p == null || p.isReadOnly()) return false;
+        if (p.isOwner()) return true;
         boolean appStock = p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveStock());
-        return p.isOwner() || p.isCanAdmin() || appStock;
+        if (BarPermService.hasExplicitWbModules(p)) {
+            boolean hasAnyStockWb = BarPermService.hasWbModule(p, "stock", "stock_in", "stock_out", "stock_check");
+            boolean hasEditStockWb = BarPermService.hasWbModule(p, "stock", "stock_in");
+            return (hasAnyStockWb && appStock) || (hasEditStockWb && p.isCanAdmin());
+        }
+        return p.isCanAdmin() || appStock;
     }
 
     // ========== 分类 ==========

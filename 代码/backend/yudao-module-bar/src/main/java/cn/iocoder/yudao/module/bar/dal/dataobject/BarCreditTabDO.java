@@ -21,6 +21,8 @@ public class BarCreditTabDO extends BaseDO {
     public static final int STATUS_REPAID = 1;
     /** 作废：这张单原位全退冲回了 */
     public static final int STATUS_VOID = 2;
+    /** 1.4.0 #20（Helium P0-2）：主动撤销签单（在桌撤销或离桌复台原子撤销），与 STATUS_VOID 彻底区分 */
+    public static final int STATUS_REVOKED = 3;
 
     @TableId
     private Long id;
@@ -33,6 +35,8 @@ public class BarCreditTabDO extends BaseDO {
     private String note;
     private Integer status;
     private Long signedBy;
+    /** 1.4.0 #21：挂账归属员工 userId（额度扣减与三出口释放主体） */
+    private Long creditStaffId;
     private LocalDateTime signedAt;
     private Long shiftId;
     private LocalDate bizDate;
@@ -43,6 +47,10 @@ public class BarCreditTabDO extends BaseDO {
     private String repaidPayMethodName;
     private Long repaidBy;
     private LocalDateTime repaidAt;
+    /** 1.4.0 #20：主动撤销签单审计字段 */
+    private Long revokedBy;
+    private LocalDateTime revokedAt;
+    private String revokeReason;
     private String requestId;
 
 }

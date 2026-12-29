@@ -43,14 +43,14 @@ public class BarSoldoutController {
 
     @PostMapping("/batch-set")
     @Operation(summary = "批量估清 / 批量限量 / 批量恢复")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('soldout')")
     public CommonResult<Integer> batchSet(@Valid @RequestBody BatchSoldoutReqVO reqVO) {
         return success(soldoutService.batchSetSoldout(reqVO.getSkuIds(), reqVO.getMode(), reqVO.getQty()));
     }
 
     @PostMapping("/clear-all")
     @Operation(summary = "一键取消全店当日估清（保留时段品配置）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('soldout')")
     public CommonResult<Integer> clearAll() {
         return success(soldoutService.clearAllSoldout());
     }
@@ -63,7 +63,7 @@ public class BarSoldoutController {
 
     @PostMapping("/window-rules/save")
     @Operation(summary = "1.0.12 Part A：新增或修改时段品规则（支持绑定分类覆盖未来新品 + 批量绑定商品）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('time_window')")
     public CommonResult<Long> saveWindowRule(@Valid @RequestBody SaveTimeWindowRuleReqVO reqVO) {
         return success(soldoutService.saveTimeWindowRule(
                 reqVO.getId(), reqVO.getName(), reqVO.getWindows(),
@@ -72,7 +72,7 @@ public class BarSoldoutController {
 
     @PostMapping("/window-rules/toggle")
     @Operation(summary = "1.0.12 Part A：启用或停用时段品规则")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('time_window')")
     public CommonResult<Boolean> toggleWindowRule(@Valid @RequestBody ToggleTimeWindowRuleReqVO reqVO) {
         soldoutService.toggleTimeWindowRule(reqVO.getId(), Boolean.TRUE.equals(reqVO.getEnabled()));
         return success(true);
@@ -80,7 +80,7 @@ public class BarSoldoutController {
 
     @PostMapping("/window-rules/delete")
     @Operation(summary = "1.0.12 Part A：删除时段品规则")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('time_window')")
     public CommonResult<Boolean> deleteWindowRule(@Valid @RequestBody IdReqVO reqVO) {
         soldoutService.deleteTimeWindowRule(reqVO.getId());
         return success(true);

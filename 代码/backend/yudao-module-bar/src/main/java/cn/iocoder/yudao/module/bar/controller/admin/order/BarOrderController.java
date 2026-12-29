@@ -224,6 +224,8 @@ public class BarOrderController {
         List<BarOrderItemDO> allItems = allBatches.isEmpty() ? List.of() : orderService.getItemListByBatchIds(allBatches.stream().map(BarOrderBatchDO::getId).toList());
         Map<Long, List<BarOrderItemDO>> itemsByOrder = allItems.stream().collect(Collectors.groupingBy(BarOrderItemDO::getOrderId));
         Map<Long, BarOrderService.ReopenPreview> previews = orderService.previewReopenCandidates(tableId, list);
+        Map<Long, Integer> unpaidCreditAmt = payService.creditOf(oids);
+        Map<Long, String> unpaidCreditSigner = payService.unpaidCreditSignerOf(oids);
         BarPermService.Perms cpRc = permService.current();
         boolean maskRcOrd = !cpRc.isOwner() && cpRc.getExtPerms() != null && Boolean.TRUE.equals(cpRc.getExtPerms().getHideOrderAmount());
         return success(list.stream().map(o -> {
@@ -244,6 +246,10 @@ public class BarOrderController {
             vo.setGuests(o.getGuests());
             vo.setAmount(maskRcOrd ? 0 : o.getTotalAmount());
             vo.setPayAmount(maskRcOrd ? 0 : (o.getPayAmount() != null ? o.getPayAmount() : o.getTotalAmount()));
+            int cAmt = unpaidCreditAmt.getOrDefault(o.getId(), 0);
+            vo.setCreditAmount(maskRcOrd ? 0 : cAmt);
+            vo.setHasUnpaidCredit(cAmt > 0);
+            vo.setCreditSigner(unpaidCreditSigner.get(o.getId()));
             vo.setRemark(o.getRemark());
             List<String> summary = itemsByOrder.getOrDefault(o.getId(), List.of()).stream()
                     .filter(i -> BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET)
@@ -718,7 +724,7 @@ public class BarOrderController {
             int unpaid = credits.getOrDefault(r.getOrderId(), 0);
             int creditAmt = !settle ? 0 : pending ? Math.max(unpaid, signed.getOrDefault(r.getOrderId(), 0)) : unpaid;
             vo.setCredit(creditAmt);
-            vo.setCreditRepaid(pending && unpaid == 0 && voided == 0);
+            vo.setCreditRepaid(pending && !isReopened && unpaid == 0 && voided == 0);
             int rk = reserveKinds.getOrDefault(r.getOrderId(), 0);
             vo.setReserveKind(rk);
             // 1.0.2 #6 补齐物理桌台、营销归属、下单时间、可复台判定、在柜存酒提醒与精确分通道可退明细
@@ -777,8 +783,6 @@ public class BarOrderController {
                 blockWhy = "仍在桌上未清台";
             } else if (after > 0) {
                 blockWhy = "已发生退款不可复台";
-            } else if (unpaid > 0) {
-                blockWhy = "签单未回款不可复台";
             } else if (!reopenable.contains(r.getOrderId())) {
                 blockWhy = "已跨班或无权限复台";
             } else {
@@ -830,17 +834,17 @@ public class BarOrderController {
     }
 
     @GetMapping("/day-log")
-    @Operation(summary = "某个营业日的退单、赠送、退款明细，晚的在前。不填日期是今天，最多往前 7 天。要有交班权限或者能看营业数")
+    @Operation(summary = "某个营业日的退单、赠送、退款明细，晚的在前。不填日期是今天，最多往前 7 天。要有交班权限、能看营业数或工作台白名单")
     public CommonResult<DayLogRespVO> dayLog(@RequestParam(value = "date", required = false) String date) {
-        permService.requireShiftOrSales();
+        permService.requireShiftOrReportModule("退送与退款明细", "audit_log", "rpt_order", "shift_close");
         LocalDate day = orderService.requireRecentDay(date);
         return success(dayLogOf(adjustService.getAdjustListByDate(day), payService.getRefundListByDate(day)));
     }
 
     @GetMapping("/range-log")
-    @Operation(summary = "6.2 老板看板翻到过去时用：一段营业日（两头都含，最多 62 天）的退单、赠送、退款明细，晚的在前。要看营业数")
+    @Operation(summary = "6.2 老板看板翻到过去时用：一段营业日（两头都含，最多 62 天）的退单、赠送、退款明细，晚的在前。要看营业数或白名单")
     public CommonResult<DayLogRespVO> rangeLog(@RequestParam("from") String from, @RequestParam("to") String to) {
-        permService.requireSeeSales();
+        permService.requireReportModule("退送与退款明细", "audit_log", "rpt_order");
         LocalDate first, last;
         try {
             first = LocalDate.parse(from.trim());
@@ -1110,11 +1114,13 @@ public class BarOrderController {
             vo.setPrepayPending(Boolean.TRUE.equals(batch.getPrepayPending()));
             vo.setPrepayCanceled(Boolean.TRUE.equals(batch.getPrepayCanceled()));
             vo.setPrepayExpireAt(batch.getPrepayExpireAt());
+            boolean batchSettled = Boolean.TRUE.equals(batch.getSettledMark());
+            vo.setSettledMark(batchSettled);
             vo.setOrderedByName(userName(batch.getOrderedBy(), names));
             BarOrderDO order = orders.get(batch.getOrderId());
             vo.setTableNo(order != null ? order.getTableNo() : "");
             List<BarOrderItemDO> bItems = items.getOrDefault(batch.getId(), List.of());
-            // 0.9.11 Bug#5 后端整数分汇总本批次已结金额、未结金额与已付渠道摘要（杜绝前端自行加减错账）
+            // 0.9.11 Bug#5 & 1.4.0 #4（Helium P0-1）：后端整数分汇总本批次已结金额、未结金额（采信 batch.settledMark 但不污染 item.paidMark）
             int paidSum = 0;
             int unpaidSum = 0;
             java.util.LinkedHashSet<String> methodLabels = new java.util.LinkedHashSet<>();
@@ -1144,7 +1150,7 @@ public class BarOrderController {
                     int promoOff = it.getPromoOff() == null ? 0 : it.getPromoOff();
                     int memberOff = it.getMemberPriceOff() == null ? 0 : it.getMemberPriceOff();
                     int net = Math.max(0, Math.multiplyExact(unit, charged) - promoOff - memberOff);
-                    if (Boolean.TRUE.equals(it.getPaidMark()) || orderPaid) {
+                    if (Boolean.TRUE.equals(it.getPaidMark()) || orderPaid || batchSettled) {
                         paidSum += net;
                         String pm = paidMethods.get(it.getId());
                         String lbl = paidMethodLabel(pm);
@@ -1410,7 +1416,7 @@ public class BarOrderController {
         /** 团购套餐：哪个团购项目。点酒时不填 */
         private Long grouponId;
         @NotNull(message = "请填数量")
-        @Min(value = 1, message = "数量至少是 1") @Max(value = 99, message = "数量最多 99")
+        @Min(value = 1, message = "数量至少是 1") @Max(value = BarOrderService.MAX_ITEM_QUANTITY, message = "数量最多 99999")
         private Integer quantity;
         @Valid
         private List<SpecVO> specs;
@@ -1982,6 +1988,8 @@ public class BarOrderController {
         private Boolean prepayPending;
         private Boolean prepayCanceled;
         private LocalDateTime prepayExpireAt;
+        /** 1.4.0 #4（Helium P0-1）：整单/后结已结清标记（复台保持已结，不污染 item.paidMark） */
+        private Boolean settledMark;
         private Long orderedBy;
         private String orderedByName;
         private LocalDateTime orderedAt;
@@ -2197,6 +2205,10 @@ public class BarOrderController {
         private Integer guests;
         private Integer amount;
         private Integer payAmount;
+        /** 1.4.0 #20（K3）：未回款签单额与挂账人（供复台二次确认提示） */
+        private Integer creditAmount;
+        private Boolean hasUnpaidCredit;
+        private String creditSigner;
         private String remark;
         private List<String> itemsSummary;
     }

@@ -64,6 +64,7 @@ test('#6-1 退品/退款权限三分流：无权挂审 / 仅退品权直接退�
   assert.equal(rFull.refundedAmount, 20000, '应原路退回 200 元')
   const d3 = ok(await get(fullMgr, '/bar/order/get', { id: o3 }), '查V3')
   assert.equal(d3.overpaid, 0, '退清后无残留待退')
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(fullMgr, '/bar/order/cancel', { id: o3 }), '一步退清后直接可撤台')
 })
 

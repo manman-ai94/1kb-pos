@@ -15,6 +15,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.AUTH_LOGIN_LOCKED;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.AUTH_SHOP_LOOKUP_LOCKED;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SMS_RATE_LIMITED;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.STAFF_APPLY_RATE_LIMITED;
 
 /**
  * 1.0.0 Batch 1（Helium P2-#15 原子 Lua + 有界内存兜底加固）：
@@ -30,13 +31,19 @@ public class BarLoginRateLimiter {
     private static final String KEY_SHOP_LOOKUP_BAD = "bar:auth:lookup:bad:";
     private static final String KEY_SHOP_LOOKUP_ALL = "bar:auth:lookup:all:";
     private static final String KEY_STAFF_REG_IP = "bar:auth:staff-reg:ip:";
+    private static final String KEY_STAFF_REG_TENANT_MIN = "bar:auth:staff-reg:tm:";
+    private static final String KEY_STAFF_REG_TENANT_HOUR = "bar:auth:staff-reg:th:";
+    private static final String KEY_STAFF_REG_UNVERIFIED_MOBILE = "bar:auth:staff-reg:um:";
     private static final String KEY_WX_PHONE_IP = "bar:auth:wx-phone:ip:";
     private static final String KEY_PICK_TOKEN = "bar:auth:pick:";
     private static final String KEY_FIRST_PWD_TOKEN = "bar:auth:first-pwd:";
     private static final int FALLBACK_MAX = 4096;
     private static final int SHOP_LOOKUP_MAX_BAD_PER_IP = 10;
     private static final int SHOP_LOOKUP_MAX_ALL_PER_IP = 60;
-    private static final int STAFF_REG_MAX_PER_IP = 20;
+    private static final int STAFF_REG_MAX_PER_IP = 30;
+    private static final int STAFF_REG_MAX_PER_TENANT_MIN = 5;
+    private static final int STAFF_REG_MAX_PER_TENANT_HOUR = 20;
+    private static final int STAFF_REG_UNVERIFIED_MAX_PER_MOBILE_DAY = 3;
     private static final int WX_PHONE_MAX_PER_IP = 30;
     private static final long PICK_TOKEN_TTL_SEC = 120L;
     private static final long FIRST_PWD_TTL_SEC = 900L;
@@ -216,11 +223,55 @@ public class BarLoginRateLimiter {
         }
     }
 
-    /** 1.3.0 Slice 6B：公开员工注册提交 IP 限流（15 分钟最多 20 次） */
+    /** 1.3.0 Slice 6B：公开员工注册提交全局 IP 限流（15 分钟最多 30 次） */
     public void checkAndRecordStaffRegister(String ip) {
         String addr = cleanIp(ip);
         if (increment(KEY_STAFF_REG_IP + addr) > STAFF_REG_MAX_PER_IP) {
-            throw exception(SMS_RATE_LIMITED);
+            throw exception(STAFF_APPLY_RATE_LIMITED);
+        }
+    }
+
+    /** 1.4.0 #15 (Carbon P1-6)：只读前置频控检查（在销毁一次性短信验证码前先行拦截超限请求，避免真员工验证码被白白烧掉） */
+    public void checkStaffRegisterTenantAllowed(Long tenantId, String ip, String mobile, boolean smsVerified) {
+        long tid = tenantId == null ? 0L : tenantId;
+        String addr = cleanIp(ip);
+        String minKey = KEY_STAFF_REG_TENANT_MIN + tid + ":" + addr;
+        String hourKey = KEY_STAFF_REG_TENANT_HOUR + tid + ":" + addr;
+        if (getCount(minKey) >= STAFF_REG_MAX_PER_TENANT_MIN || getCount(hourKey) >= STAFF_REG_MAX_PER_TENANT_HOUR) {
+            throw exception(STAFF_APPLY_RATE_LIMITED);
+        }
+        String cleanMob = mobile == null ? "" : mobile.trim();
+        String mobKey = KEY_STAFF_REG_UNVERIFIED_MOBILE + tid + ":" + cleanMob;
+        if (!smsVerified && getCount(mobKey) >= STAFF_REG_UNVERIFIED_MAX_PER_MOBILE_DAY) {
+            throw exception(STAFF_APPLY_RATE_LIMITED);
+        }
+    }
+
+    /**
+     * 1.4.0 #15 (K7 + Helium P0-4 / P2-3)：门店维度员工注册双重频控：
+     * 1) (ip + tenantId) 每分钟 ≤ 5 次、每小时 ≤ 20 次；
+     * 2) 免短信注册 (mobile + tenantId) 24 小时 ≤ 3 次（防刷池与撞库枚举）。
+     * 严格按 分钟桶 -> 小时桶 -> 手机号桶 顺序递增，前桶超限立刻拦截，绝不误扣后续桶配额。
+     */
+    public void checkAndRecordStaffRegisterTenant(Long tenantId, String ip, String mobile, boolean smsVerified) {
+        long tid = tenantId == null ? 0L : tenantId;
+        String addr = cleanIp(ip);
+        String minKey = KEY_STAFF_REG_TENANT_MIN + tid + ":" + addr;
+        String hourKey = KEY_STAFF_REG_TENANT_HOUR + tid + ":" + addr;
+        String cleanMob = mobile == null ? "" : mobile.trim();
+        String mobKey = KEY_STAFF_REG_UNVERIFIED_MOBILE + tid + ":" + cleanMob;
+        if (getCount(hourKey) >= STAFF_REG_MAX_PER_TENANT_HOUR
+                || (!smsVerified && getCount(mobKey) >= STAFF_REG_UNVERIFIED_MAX_PER_MOBILE_DAY)) {
+            throw exception(STAFF_APPLY_RATE_LIMITED);
+        }
+        if (increment(minKey, 60L) > STAFF_REG_MAX_PER_TENANT_MIN) {
+            throw exception(STAFF_APPLY_RATE_LIMITED);
+        }
+        if (increment(hourKey, 3600L) > STAFF_REG_MAX_PER_TENANT_HOUR) {
+            throw exception(STAFF_APPLY_RATE_LIMITED);
+        }
+        if (!smsVerified && increment(mobKey, 86400L) > STAFF_REG_UNVERIFIED_MAX_PER_MOBILE_DAY) {
+            throw exception(STAFF_APPLY_RATE_LIMITED);
         }
     }
 
@@ -357,32 +408,48 @@ public class BarLoginRateLimiter {
     }
 
     private long increment(String key) {
-        long ttlSec = Math.max(60L, lockMinutes * 60L);
+        return increment(key, Math.max(60L, lockMinutes * 60L));
+    }
+
+    private long increment(String key, long ttlSec) {
+        long safeTtl = Math.max(1L, ttlSec);
         try {
             if (redis != null) {
-                Long n = redis.execute(INCR_EXPIRE_SCRIPT, List.of(key), String.valueOf(ttlSec));
+                Long n = redis.execute(INCR_EXPIRE_SCRIPT, List.of(key), String.valueOf(safeTtl));
                 return n == null ? 1L : n;
             }
         } catch (Exception ignored) {
         }
         long now = System.currentTimeMillis();
         if (fallback.size() >= FALLBACK_MAX) {
-            fallback.entrySet().removeIf(e -> e.getValue().expireAt < now);
-            if (fallback.size() >= FALLBACK_MAX) {
-                fallback.clear();
-            }
+            pruneFallbackCounters(now);
         }
         LocalCounter c = fallback.compute(key, (k, old) -> {
             if (old == null || old.expireAt < now) {
                 LocalCounter nc = new LocalCounter();
                 nc.count = 1;
-                nc.expireAt = now + ttlSec * 1000L;
+                nc.expireAt = now + safeTtl * 1000L;
                 return nc;
             }
             old.count++;
             return old;
         });
         return c.count;
+    }
+
+    /** Helium P2-4：Redis 降级淘汰策略与 localPickStore 对齐——先清过期，再仅淘汰最早过期的 1/4，严禁 clear() 一键清零所有限流锁 */
+    private void pruneFallbackCounters(long now) {
+        fallback.entrySet().removeIf(e -> e.getValue().expireAt < now);
+        if (fallback.size() < FALLBACK_MAX) {
+            return;
+        }
+        int toEvict = Math.max(1, FALLBACK_MAX / 4);
+        fallback.entrySet().stream()
+                .sorted(java.util.Comparator.comparingLong(e -> e.getValue().expireAt))
+                .limit(toEvict)
+                .map(java.util.Map.Entry::getKey)
+                .toList()
+                .forEach(fallback::remove);
     }
 
     private void delete(String key) {

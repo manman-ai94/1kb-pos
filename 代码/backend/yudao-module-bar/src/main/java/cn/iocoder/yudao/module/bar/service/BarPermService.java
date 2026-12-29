@@ -73,12 +73,18 @@ public class BarPermService {
     /** 损坏 JSON fail-closed 哨兵 ID（绝不命中任何真实业务主键，避免异常降级为全量放行） */
     private static final Long FAIL_CLOSED_SENTINEL_ID = -1L;
 
+    /** 1.4.0 #18/#19 (Helium P0-5)：高危 OWNER-only 模块，绝不可通过工作台白名单向非店主授出或放行 */
+    public static final java.util.Set<String> OWNER_ONLY_WB_MODULES = java.util.Set.of("pay_way", "comm_rule", "param_set");
+
     @Resource
     private PermissionService permissionService;
     @Resource
     private BarStaffMapper staffMapper;
     @Resource
     private BarPositionMapper positionMapper;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarDeptService deptService;
 
     /**
      * 店里的某个账号是不是店主。只用来问"店里的某个员工"（比如员工名单上这一行是不是店主）；
@@ -178,6 +184,165 @@ public class BarPermService {
     /** 店主，或者岗位开了"后台管理"的人。给 BarRoles.ADMIN（@PreAuthorize）用 */
     public boolean canAdmin() {
         return current().isCanAdmin();
+    }
+
+    /** 1.4.0 #18：当前岗位是否显式配置了工作台模块白名单（非 null 即严格按名单判定） */
+    public static boolean hasExplicitWbModules(Perms p) {
+        return p != null && p.getExtPerms() != null && p.getExtPerms().getWorkbenchModules() != null;
+    }
+
+    /**
+     * 1.4.0 #18/#19 (Helium P0-5)：仅当岗位显式配置了工作台白名单且命中目标模块（且非 OWNER-only 高危模块）时返回 true。
+     * 向下兼容历史 rpt_sales / rpt_output 映射到 rpt_goods。
+     */
+    public static boolean hasWbModule(Perms p, String... moduleIds) {
+        if (!hasExplicitWbModules(p) || moduleIds == null || moduleIds.length == 0) {
+            return false;
+        }
+        java.util.List<String> mods = p.getExtPerms().getWorkbenchModules();
+        for (String id : moduleIds) {
+            if (id == null || id.isBlank() || OWNER_ONLY_WB_MODULES.contains(id)) {
+                continue;
+            }
+            if (mods.contains(id)) {
+                return true;
+            }
+            if ("rpt_goods".equals(id) && (mods.contains("rpt_sales") || mods.contains("rpt_output"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 1.4.0 #18/#19：统一普通后台模块访问判定（给 @PreAuthorize 与 Service 复用）。
+     * - 店主 / 平台只读放行；
+     * - 若岗位显式配置了 workbenchModules 白名单：严格按名单命中目标模块放行（无需强卡 canAdmin，缺项则即使 canAdmin=true 也拒绝）；
+     * - 若未配置白名单（null）：回退到既有 canAdmin 开关。
+     */
+    public boolean canModule(String... moduleIds) {
+        Perms p = current();
+        if (p == null) {
+            return false;
+        }
+        if (p.isOwner() || p.isReadOnly()) {
+            return true;
+        }
+        if (hasExplicitWbModules(p)) {
+            return hasWbModule(p, moduleIds);
+        }
+        return p.isCanAdmin();
+    }
+
+    /**
+     * Controller 前置粗门：允许 canAdmin 或白名单命中者进入 Service，再由 Service 的 requireModule 抛出业务码 PERM_DENIED(1100007000)
+     *（兼容打印机/入职审批既有测试对缺白名单返回 PERM_DENIED 的契约，同时直接挡住无权普通员工）。
+     */
+    public boolean canAdminOrWb(String... moduleIds) {
+        Perms p = current();
+        if (p == null) {
+            return false;
+        }
+        if (p.isOwner() || p.isReadOnly()) {
+            return true;
+        }
+        if (hasExplicitWbModules(p)) {
+            return p.isCanAdmin() || hasWbModule(p, moduleIds);
+        }
+        return p.isCanAdmin();
+    }
+
+    public void requireModule(String label, String... moduleIds) {
+        if (!canModule(moduleIds)) {
+            throw exception(PERM_DENIED, label);
+        }
+    }
+
+    /**
+     * 1.4.0 #18：统一报表模块访问判定（Helium P0-5）。
+     * - 店主 / 平台只读放行；
+     * - 显式配置了 workbenchModules 白名单时严格按命中目标报表模块放行（不强卡 canSeeSales；缺项必拦）；
+     * - 未配置白名单（null）时严格走既有 requireBoardData（canSeeSales + boardVisible + boardShowBizData）。
+     */
+    public boolean canReportModule(String... moduleIds) {
+        Perms p = current();
+        if (p == null) {
+            return false;
+        }
+        if (p.isOwner() || p.isReadOnly()) {
+            return true;
+        }
+        if (hasExplicitWbModules(p)) {
+            return hasWbModule(p, moduleIds);
+        }
+        if (!p.isCanSeeSales()) {
+            return false;
+        }
+        if (p.getExtPerms() != null) {
+            if (Boolean.FALSE.equals(p.getExtPerms().getBoardVisible())
+                    || Boolean.FALSE.equals(p.getExtPerms().getBoardShowBizData())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public void requireReportModule(String label, String... moduleIds) {
+        if (!canReportModule(moduleIds)) {
+            throw exception(PERM_DENIED, label);
+        }
+    }
+
+    /** 签单未回/风控日志/当日退送日志等“交班或看营业数”类接口的白名单联合校验 */
+    public void requireShiftOrReportModule(String label, String... moduleIds) {
+        Perms p = current();
+        if (p == null) {
+            throw exception(PERM_DENIED, label);
+        }
+        if (p.isOwner() || p.isReadOnly()) {
+            return;
+        }
+        if (hasExplicitWbModules(p)) {
+            if (moduleIds != null) {
+                for (String id : moduleIds) {
+                    if ("shift_close".equals(id)) {
+                        // Helium P2-5：仅凭 shift_close 白名单放行时，必须同时具备岗位 canShift=true
+                        if (p.isCanShift() && hasWbModule(p, "shift_close")) {
+                            return;
+                        }
+                    } else if (hasWbModule(p, id)) {
+                        return;
+                    }
+                }
+            }
+            throw exception(PERM_DENIED, label);
+        }
+        if (!p.isCanShift() && !p.isCanSeeSales()) {
+            throw exception(PERM_DENIED, label);
+        }
+    }
+
+    /** 活动折扣（discount）白名单联合校验：未设白名单走 canPromo，设白名单则严格看含 discount（具体折扣深度仍由 promoWithin 守卫） */
+    public void requirePromoModule() {
+        Perms p = current();
+        if (p == null) {
+            throw exception(PERM_DENIED, "建优惠");
+        }
+        if (p.isOwner() || p.isReadOnly()) {
+            return;
+        }
+        if (hasExplicitWbModules(p)) {
+            if (hasWbModule(p, "discount")) {
+                return;
+            }
+            throw exception(PERM_DENIED, "建优惠");
+        }
+        requirePromo();
+    }
+
+    /** 目标账号是否挂有底座角色（挂有底座角色者仅店主可碰） */
+    public boolean hasBaseRoles(Long userId) {
+        return userId != null && !permissionService.getUserRoleIdListByUserId(userId).isEmpty();
     }
 
     public void requireVoid() {
@@ -362,14 +527,33 @@ public class BarPermService {
         if (me.isOwner()) {
             return true;
         }
-        if (!permissionService.getUserRoleIdListByUserId(userId).isEmpty()) {
+        if (hasBaseRoles(userId)) {
             return false;
         }
         if (!within(me, position)) {
             return false;
         }
-        // 1.3.0 Slice 2 防越权：受限主管不得管理/重设密码/编辑拥有更宽分类范围或更高挂账额度的员工
+        // 1.4.0 #19 (K5 + Helium P1-5)：同职位平级非店主员工不可互相修改手机号/密码/职位/停用，自动降级走纯基础档案白名单
+        if (position != null && Objects.equals(me.getPositionId(), position.getId())) {
+            return false;
+        }
+        // 1.3.0 Slice 2 & 1.4.0 防越权：受限主管不得完整管理/重设密码/编辑拥有更宽部门/分类范围、更高月赠额/赠品白名单或更高挂账额度的员工
         BarStaffDO target = staffMapper.selectOne(BarStaffDO::getUserId, userId);
+        if (me.getViewDeptIds() != null && !me.getViewDeptIds().isEmpty()) {
+            java.util.Set<Long> myDeptTree = deptService.expandSubtreeIds(me.getViewDeptIds());
+            java.util.List<Long> targetDepts = target == null ? null : parseLongListFailClosed(target.getViewDeptIds());
+            if (targetDepts == null || targetDepts.isEmpty()) {
+                return false;
+            }
+            java.util.Set<Long> targetDeptTree = deptService.expandSubtreeIds(targetDepts);
+            if (!myDeptTree.containsAll(targetDeptTree)) {
+                return false;
+            }
+            Long targetOwnDept = target != null && target.getDeptId() != null ? target.getDeptId() : resolveDefaultDeptIdReadOnly();
+            if (targetOwnDept == null || !myDeptTree.contains(targetOwnDept)) {
+                return false;
+            }
+        }
         if (me.getViewCategoryIds() != null && !me.getViewCategoryIds().isEmpty()) {
             java.util.List<Long> targetCats = target == null ? null : parseLongListFailClosed(target.getViewCategoryIds());
             if (targetCats == null || targetCats.isEmpty()) {
@@ -378,6 +562,26 @@ public class BarPermService {
             java.util.Set<Long> myCats = new java.util.HashSet<>(me.getViewCategoryIds());
             if (!myCats.containsAll(targetCats)) {
                 return false;
+            }
+        }
+        if (position != null && on(position.getCanGift())) {
+            Integer targetMonthlyCap = (target != null && Integer.valueOf(1).equals(target.getCustomGiftCap()))
+                    ? target.getMonthlyGiftCap() : position.getMonthlyGiftCap();
+            if (me.getMonthlyGiftCap() != null && (targetMonthlyCap == null || targetMonthlyCap > me.getMonthlyGiftCap())) {
+                return false;
+            }
+            java.util.List<Long> targetGiftProducts = (target != null && target.getGiftProductIdsOverride() != null)
+                    ? parseLongList(target.getGiftProductIdsOverride()) : position.getGiftProductIds();
+            if (me.getGiftProductIds() != null) {
+                if (targetGiftProducts == null) {
+                    return false;
+                }
+                java.util.Set<Long> myAllowed = new java.util.HashSet<>(me.getGiftProductIds());
+                for (Long pid : targetGiftProducts) {
+                    if (pid != null && !myAllowed.contains(pid)) {
+                        return false;
+                    }
+                }
             }
         }
         if (target != null && Boolean.TRUE.equals(target.getCreditSignEnabled())) {
@@ -390,6 +594,16 @@ public class BarPermService {
             }
         }
         return true;
+    }
+
+    private Long resolveDefaultDeptIdReadOnly() {
+        java.util.List<cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO> all = deptService.listAllReadOnly();
+        if (all == null || all.isEmpty()) {
+            return null;
+        }
+        return all.stream().filter(d -> Boolean.TRUE.equals(d.getIsDefault()))
+                .map(cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO::getId)
+                .findFirst().orElse(all.get(0).getId());
     }
 
     /**
@@ -439,14 +653,21 @@ public class BarPermService {
         }
         ExtPerms myExt = me.getExtPerms() != null ? me.getExtPerms() : ExtPerms.defaultsFor(me);
         ExtPerms targetExt = parseExtPerms(p.getExtPermsJson(), p);
-        String extErr = extBeyond(myExt, targetExt);
+        boolean pAuditWine = p.getCanAuditWine() != null ? on(p.getCanAuditWine()) : on(p.getCanAdmin());
+        boolean targetHasPrivilegedWb = on(p.getCanAdmin()) || on(p.getCanSeeSales()) || on(p.getCanSeeBooks())
+                || on(p.getCanPromo()) || on(p.getCanShift()) || pAuditWine
+                || on(targetExt.getBoardVisible()) || on(targetExt.getBoardShowBizData())
+                || on(targetExt.getApproveVoid()) || on(targetExt.getApproveSwap())
+                || on(targetExt.getApproveOverGift()) || on(targetExt.getApproveWine())
+                || on(targetExt.getApproveStock()) || on(targetExt.getApproveRecycle());
+        String extErr = extBeyond(myExt, targetExt, targetHasPrivilegedWb);
         if (extErr != null) {
             return exception(PERM_GRANT_SWITCH, extErr);
         }
         return null;
     }
 
-    private static String extBeyond(ExtPerms me, ExtPerms t) {
+    private static String extBeyond(ExtPerms me, ExtPerms t, boolean targetHasPrivilegedWb) {
         if (me == null || t == null) return null;
         // 金额遮罩：自己被遮罩隐藏的项目，绝不可给别人取消隐藏（提权偷窥金额）
         if (Boolean.TRUE.equals(me.getHideTableCardAmount()) && !Boolean.TRUE.equals(t.getHideTableCardAmount())) return "查看桌台卡片金额";
@@ -480,12 +701,18 @@ public class BarPermService {
         if (on(t.getApproveViewLogs()) && !on(me.getApproveViewLogs())) return "查看审核记录";
         if (on(t.getApproveStock()) && !on(me.getApproveStock())) return "出入库审核";
         if (on(t.getApproveRecycle()) && !on(me.getApproveRecycle())) return "回收酒水审核";
-        // 工作台模块白名单：自己受限于列表时，不可授出全量或超出自己列表的模块
+        // 工作台模块白名单：自己受限于列表时，不可授出含任何管理/报表/审核开关的全量模块岗位或超出自己列表的模块；
+        // 纯基层一线岗位（无任何后台/报表/优惠/交班/审核开关）未配白名单仅展示日常登录可用功能，不构成工作台越权，允许审批员/人事正常分派「服务员」等预设岗
         if (me.getWorkbenchModules() != null) {
-            if (t.getWorkbenchModules() == null) return "全量工作台模块";
-            java.util.Set<String> mySet = new java.util.HashSet<>(me.getWorkbenchModules());
-            for (String m : t.getWorkbenchModules()) {
-                if (m != null && !mySet.contains(m)) return "超出本人权限的工作台模块(" + m + ")";
+            if (t.getWorkbenchModules() == null) {
+                if (targetHasPrivilegedWb) {
+                    return "全量工作台模块";
+                }
+            } else {
+                java.util.Set<String> mySet = new java.util.HashSet<>(me.getWorkbenchModules());
+                for (String m : t.getWorkbenchModules()) {
+                    if (m != null && !mySet.contains(m)) return "超出本人权限的工作台模块(" + m + ")";
+                }
             }
         }
         return null;

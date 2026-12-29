@@ -43,14 +43,14 @@ public class BarCreditSignerController {
 
     @PostMapping("/create")
     @Operation(summary = "加一个常用签单人：名字 1 到 16 个字，同店不重名，一家店最多 50 个。回编号。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('signer_mgr')")
     public CommonResult<Long> create(@Valid @RequestBody CreateVO reqVO) {
         return success(signerService.create(reqVO.getName()));
     }
 
     @PostMapping("/delete")
     @Operation(summary = "从名单里删一个人（不影响已有的签单记录）。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('signer_mgr')")
     public CommonResult<Boolean> delete(@Valid @RequestBody IdVO reqVO) {
         signerService.delete(reqVO.getId());
         return success(true);

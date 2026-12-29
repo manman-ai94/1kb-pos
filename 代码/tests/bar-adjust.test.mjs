@@ -13,7 +13,7 @@ const post = (who, path, body) => call('POST', path, { ...who, body })
 const get = (who, path, query) => call('GET', path, { ...who, query })
 const info = async (who, orderId) => ok(await get(who, '/bar/pay/info', { orderId }), '取账')
 const detail = async (who, id) => ok(await get(who, '/bar/order/get', { id }), '取订单')
-const open = async (who, tableId) => ok(await post(who, '/bar/order/open', { tableId, guests: 2 }), '开台')
+const open = async (who, tableId) => ok(await post(who, '/bar/order/open', { tableId, guests: 2, staffId: who.userId }), '开台')
 const place = async (who, orderId, items) => ok(await post(who, '/bar/order/place', { orderId, items }), '点单')
 // 开一张桌并点好酒，返回 [订单编号, 这一轮里每样酒的编号]
 const orderWith = async (who, tableId, items) => {
@@ -114,6 +114,7 @@ test('整轮都退掉之后这张桌可以撤台；送过酒的不能撤（2026-
   const mine = ok(await get(staff, '/bar/order/open-list'), '取进行中的单').find((o) => o.id === id)
   assert.equal(mine.pendingBatchCount, 0)
   assert.equal(mine.itemCount, 0)
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(staff, '/bar/order/cancel', { id }), '全退掉了可以撤台')
   assert.equal((await detail(staff, id)).status, 2)
 
@@ -241,10 +242,12 @@ const method = (b, m) => (b.methods.find((x) => x.method === m) || { amount: 0 }
 const perf = (b, who) => (b.staff.find((x) => x.userId === who.id) || { amount: 0, orderCount: 0 })
 
 test('业绩：结清才算，按各人点的酒把应收摊开，一分不差', async () => {
-  // 小周点一杯 68，阿杰点一杯 68.5，打 8.5 折：应收 116.03
+  // 小周点一杯 68，阿杰点一杯 68.5，打 8.5 折：应收 116.03（v1.4.0 K2：通过并台构造单桌双营销归属）
   const id = await open(c1, t.c1)
   await place(c1, id, [{ productId: p.cgt, quantity: 1 }])
-  await place(c2, id, [{ productId: p.codd, quantity: 1 }])
+  const idOther = await open(c2, t.c2)
+  await place(c2, idOther, [{ productId: p.codd, quantity: 1 }])
+  ok(await post(c1, '/bar/order/merge', { fromId: idOther, toId: id }), '并台合并两人酒水')
   ok(await post(c1, '/bar/pay/discount', { orderId: id, discountRate: 85, reduceAmount: 0, wipeZero: false }), '8.5 折')
   assert.equal((await info(c1, id)).payable, 11603)
   t.c1cash = ok(await pay(c1, id, CASH, 5000), '收 50 现金')

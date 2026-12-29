@@ -892,8 +892,8 @@ public class BarMemberService implements BarMemberHook {
         String newPhoneMigrated = null;
         String oldPhone = card.getPhone();
         if (phone != null && !phone.isBlank()) {
-            // 1.0.11 #7（1A 老板拍板）：仅店主/管理员可改手机号，全店唯一，同事务迁移未核销礼券 phone
-            if (!permService.current().isCanAdmin()) {
+            // 1.0.11 #7 & 1.4.0 #18（Carbon P0-1）：仅店主/会员管理权（member_card）可改手机号，全店唯一，同事务迁移未核销礼券 phone
+            if (!permService.canModule("member_card")) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("仅店主或管理员可修改会员手机号");
             }
             String ph = phone.trim();
@@ -1006,8 +1006,8 @@ public class BarMemberService implements BarMemberHook {
         if (!lc.matches("^V[0-9]$")) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级编码只能为 V0 到 V9");
         }
-        // 高危内控防 0 元开顶级折扣卡：非 V0 等级或自定义价/折扣仅管理员/店主可办
-        if ((!"V0".equals(lc) || priceType != null || discountRate != null) && !permService.current().isCanAdmin()) {
+        // 高危内控防 0 元开顶级折扣卡：非 V0 等级或自定义价/折扣仅管理员/店主（member_card）可办
+        if ((!"V0".equals(lc) || priceType != null || discountRate != null) && !permService.canModule("member_card")) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("仅管理员/店主可直接办理高阶等级或定制折扣卡，普通收银仅可办 V0 卡");
         }
         // 1.0.10-rc2 P1-6：当前读复核非 V0 等级存在性，防并发删级造成悬空等级
@@ -1048,7 +1048,7 @@ public class BarMemberService implements BarMemberHook {
         return fresh.getId();
     }
 
-    /** 1.0.10 今日-10：会员交易记录全维查询（限 31 天时间窗防拖库 + 0 N+1 + 非店主手机号脱敏 + 返回 orderId 供看历史订单快照防翻台串单） */
+    /** 1.0.10 今日-10 & 1.4.0 #9：会员交易记录全维查询（限 31 天时间窗防拖库 + 0 N+1 + 非店主手机号脱敏 + 职位金额隐私遮罩 + 交易后余额快照与 undoStatus） */
     public record MemberTxnQueryRow(
             Long id,
             Long cardId,
@@ -1069,6 +1069,13 @@ public class BarMemberService implements BarMemberHook {
             String waiterName,
             String itemsSummary,
             Boolean undone,
+            Integer undoStatus,
+            Integer afterPrincipal,
+            Integer afterGift,
+            Long afterBalance,
+            Integer afterPoints,
+            Boolean amountMasked,
+            Boolean balanceMasked,
             LocalDateTime operatedAt,
             String bizDate,
             String note
@@ -1076,11 +1083,68 @@ public class BarMemberService implements BarMemberHook {
 
     public List<MemberTxnQueryRow> queryTxns(LocalDate startDate, LocalDate endDate, String customerName, String phone,
                                              String tableNo, Long staffId, String waiterName, String productName, boolean isOwner) {
+        return queryTxns(startDate, endDate, customerName, phone, tableNo, staffId, waiterName, productName,
+                null, (Long) null, (Long) null, isOwner, false, false);
+    }
+
+    public List<MemberTxnQueryRow> queryTxns(LocalDate startDate, LocalDate endDate, String customerName, String phone,
+                                             String tableNo, Long staffId, String waiterName, String productName,
+                                             String txnType, Integer minAmountFen, Integer maxAmountFen, boolean isOwner) {
+        return queryTxns(startDate, endDate, customerName, phone, tableNo, staffId, waiterName, productName,
+                txnType,
+                minAmountFen == null ? null : minAmountFen.longValue(),
+                maxAmountFen == null ? null : maxAmountFen.longValue(),
+                isOwner, false, false);
+    }
+
+    private static boolean isTopupMaskType(int tp) {
+        return tp == BarMemberTxnDO.TYPE_TOPUP
+                || tp == BarMemberTxnDO.TYPE_UNDO
+                || tp == BarMemberTxnDO.TYPE_MIGRATION_INIT;
+    }
+
+    private static boolean isOrderMaskType(int tp) {
+        return tp == BarMemberTxnDO.TYPE_SPEND
+                || tp == BarMemberTxnDO.TYPE_BACK;
+    }
+
+    public List<MemberTxnQueryRow> queryTxns(LocalDate startDate, LocalDate endDate, String customerName, String phone,
+                                             String tableNo, Long staffId, String waiterName, String productName,
+                                             String txnType, Long minAmountFen, Long maxAmountFen,
+                                             boolean isOwner, boolean hideTopup, boolean hideOrder) {
         LocalDate today = bizDayService.today();
         LocalDate from = startDate != null ? startDate : today.minusDays(6);
         LocalDate to = endDate != null ? endDate : today;
         if (to.isBefore(from) || java.time.temporal.ChronoUnit.DAYS.between(from, to) > 31) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("交易记录查询时间跨度最多 31 天");
+        }
+        String normType = (txnType == null || txnType.isBlank()) ? "all" : txnType.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!"all".equals(normType) && !"topup".equals(normType) && !"spend".equals(normType) && !"revoke".equals(normType)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("交易类型仅支持 all、topup、spend 或 revoke");
+        }
+        if ((minAmountFen != null && minAmountFen < 0L) || (maxAmountFen != null && maxAmountFen < 0L)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("金额筛选区间不能为负数");
+        }
+        final long MAX_QUERY_AMOUNT_FEN = 100_000_000_00L; // 单笔上限 10 亿元，防整型溢出与恶意超大值
+        if ((minAmountFen != null && minAmountFen > MAX_QUERY_AMOUNT_FEN)
+                || (maxAmountFen != null && maxAmountFen > MAX_QUERY_AMOUNT_FEN)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("金额筛选上限不能超过 10 亿元");
+        }
+        if (minAmountFen != null && maxAmountFen != null && minAmountFen > maxAmountFen) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("最小金额不能大于最大金额");
+        }
+        // Carbon L3 P1-1：职位开启金额隐藏时严禁通过 minAmountFen/maxAmountFen 做二分侧信道反推受遮罩交易金额
+        boolean effHideTopup = !isOwner && hideTopup;
+        boolean effHideOrder = !isOwner && hideOrder;
+        boolean hideBalance = effHideTopup || effHideOrder;
+        boolean hasAmtFilter = minAmountFen != null || maxAmountFen != null;
+        if (hasAmtFilter) {
+            if ((effHideTopup && effHideOrder)
+                    || ("topup".equals(normType) && effHideTopup)
+                    || ("spend".equals(normType) && effHideOrder)) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                        cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "当前职位已隐藏金额，不可按金额区间筛选");
+            }
         }
         String cnKw = customerName == null ? "" : customerName.trim().toLowerCase(java.util.Locale.ROOT);
         String phKw = phone == null ? "" : phone.replaceAll("\\D", "").trim();
@@ -1088,7 +1152,7 @@ public class BarMemberService implements BarMemberHook {
         String waiterKw = waiterName == null ? "" : waiterName.trim().toLowerCase(java.util.Locale.ROOT);
         String prodKw = productName == null ? "" : productName.trim().toLowerCase(java.util.Locale.ROOT);
 
-        // Helium P1-7：将可索引的会员名/手机号与酒水商品名过滤下推至 DB 层，避免先 LIMIT 500 导致活跃店漏查历史记录
+        // Helium P1-7 & Carbon P2-1：将会员名/手机号、酒水商品名、桌台号、营销员过滤下推至 DB 层，避免高活跃店先 LIMIT 2000 漏查
         Set<Long> preCardIds = null;
         if (!cnKw.isEmpty() || !phKw.isEmpty()) {
             List<BarMemberCardDO> candCards = cardMapper.selectList(new LambdaQueryWrapperX<BarMemberCardDO>()
@@ -1108,16 +1172,95 @@ public class BarMemberService implements BarMemberHook {
                 return List.of();
             }
         }
-        // 1.0.10-rc2 P1-5：禁止对全表 bar_order_item 无时间无倒序 LIMIT 2000 漏近单；
-        // 先按 biz_date 区间与 cardId/tableNo/staffId/orderId 非空过滤拉取区间内交易，再在关联 orderIds 内查全类型未全退明细（含普通/套餐/子杯）
+        Set<Long> preProdOrderIds = null;
+        if (!prodKw.isEmpty()) {
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> prodHits = orderItemMapper.selectList(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>()
+                            .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId)
+                            .like(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getProductName, productName.trim()));
+            preProdOrderIds = new java.util.HashSet<>();
+            for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO it : prodHits) {
+                if (it.getOrderId() != null) preProdOrderIds.add(it.getOrderId());
+            }
+            if (preProdOrderIds.isEmpty()) {
+                return List.of();
+            }
+        }
+        Set<Long> preTableOrderIds = null;
+        if (!tbKw.isEmpty()) {
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> tbOrders = orderMapper.selectList(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                            .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getTableNo, tbKw));
+            preTableOrderIds = new java.util.HashSet<>();
+            for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o : tbOrders) {
+                if (o.getId() != null) preTableOrderIds.add(o.getId());
+            }
+        }
+        Set<Long> preStaffOrderIds = null;
+        if (staffId != null) {
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> stOrders = orderMapper.selectList(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                            .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getStaffId, staffId));
+            preStaffOrderIds = new java.util.HashSet<>();
+            for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o : stOrders) {
+                if (o.getId() != null) preStaffOrderIds.add(o.getId());
+            }
+        }
+        // 1.0.10-rc2 P1-5 & 1.4.0 #9：将 txnType 与 |principalDelta + giftDelta| 金额区间同步下推 DB 层防高活跃店 LIMIT 截断
         com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BarMemberTxnDO> txnQ = new LambdaQueryWrapperX<BarMemberTxnDO>()
                 .ge(BarMemberTxnDO::getBizDate, from)
                 .le(BarMemberTxnDO::getBizDate, to);
         if (preCardIds != null) {
             txnQ.in(BarMemberTxnDO::getCardId, preCardIds);
         }
-        if (!prodKw.isEmpty()) {
-            txnQ.isNotNull(BarMemberTxnDO::getOrderId);
+        if ("topup".equals(normType)) {
+            txnQ.eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP);
+        } else if ("spend".equals(normType)) {
+            txnQ.eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND);
+        } else if ("revoke".equals(normType)) {
+            txnQ.and(w -> w.in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_BACK, BarMemberTxnDO.TYPE_UNDO)
+                    .or(w2 -> w2.eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP).eq(BarMemberTxnDO::getUndoStatus, 1)));
+        }
+        if (hasAmtFilter) {
+            if (effHideTopup) {
+                txnQ.notIn(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP, BarMemberTxnDO.TYPE_UNDO, BarMemberTxnDO.TYPE_MIGRATION_INIT);
+            }
+            if (effHideOrder) {
+                txnQ.notIn(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK);
+            }
+        }
+        if (minAmountFen != null) {
+            txnQ.apply("ABS(CAST(COALESCE(principal_delta, 0) AS SIGNED) + CAST(COALESCE(gift_delta, 0) AS SIGNED)) >= {0}", minAmountFen);
+        }
+        if (maxAmountFen != null) {
+            txnQ.apply("ABS(CAST(COALESCE(principal_delta, 0) AS SIGNED) + CAST(COALESCE(gift_delta, 0) AS SIGNED)) <= {0}", maxAmountFen);
+        }
+        if (preProdOrderIds != null) {
+            if (preProdOrderIds.size() <= 2000) {
+                txnQ.in(BarMemberTxnDO::getOrderId, preProdOrderIds);
+            } else {
+                txnQ.isNotNull(BarMemberTxnDO::getOrderId);
+            }
+        }
+        if (preTableOrderIds != null && preTableOrderIds.size() <= 2000) {
+            final Set<Long> tbOids = preTableOrderIds;
+            txnQ.and(w -> {
+                w.eq(BarMemberTxnDO::getTableNo, tbKw);
+                if (!tbOids.isEmpty()) {
+                    w.or().in(BarMemberTxnDO::getOrderId, tbOids);
+                }
+            });
+        }
+        if (preStaffOrderIds != null && preStaffOrderIds.size() <= 2000) {
+            final Set<Long> stOids = preStaffOrderIds;
+            txnQ.and(w -> {
+                w.eq(BarMemberTxnDO::getStaffId, staffId);
+                if (!stOids.isEmpty()) {
+                    w.or(w2 -> w2.isNull(BarMemberTxnDO::getStaffId).in(BarMemberTxnDO::getOrderId, stOids));
+                }
+            });
         }
         List<BarMemberTxnDO> txns = txnMapper.selectList(txnQ
                 .orderByDesc(BarMemberTxnDO::getOperatedAt)
@@ -1167,6 +1310,13 @@ public class BarMemberService implements BarMemberHook {
         for (BarMemberTxnDO tx : txns) {
             BarMemberCardDO card = cardMap.get(tx.getCardId());
             if (card == null) continue;
+            int tp = tx.getType() == null ? 0 : tx.getType();
+            boolean maskAmt = (effHideTopup && isTopupMaskType(tp)) || (effHideOrder && isOrderMaskType(tp));
+            if (hasAmtFilter && maskAmt) continue;
+            long absAmt = Math.abs((long) (tx.getPrincipalDelta() == null ? 0 : tx.getPrincipalDelta())
+                    + (long) (tx.getGiftDelta() == null ? 0 : tx.getGiftDelta()));
+            if (minAmountFen != null && absAmt < minAmountFen) continue;
+            if (maxAmountFen != null && absAmt > maxAmountFen) continue;
             if (!cnKw.isEmpty() && (card.getName() == null || !card.getName().toLowerCase(java.util.Locale.ROOT).contains(cnKw))) {
                 continue;
             }
@@ -1205,16 +1355,25 @@ public class BarMemberService implements BarMemberHook {
                     .collect(java.util.stream.Collectors.joining("、"));
             String phoneDisp = isOwner ? card.getPhone()
                     : ("****" + (card.getPhoneTail() == null ? "" : card.getPhoneTail()));
+            int resolvedUndoStatus = tx.getUndoStatus() == null
+                    ? (Boolean.TRUE.equals(tx.getUndone()) ? 2 : 0)
+                    : tx.getUndoStatus();
+            Integer pDelta = maskAmt ? 0 : tx.getPrincipalDelta();
+            Integer gDelta = maskAmt ? 0 : tx.getGiftDelta();
+            Integer ap = hideBalance ? null : tx.getAfterPrincipal();
+            Integer ag = hideBalance ? null : tx.getAfterGift();
+            Long ab = (ap != null && ag != null) ? ((long) ap + (long) ag) : null;
             out.add(new MemberTxnQueryRow(
                     tx.getId(), card.getId(), card.getName(), phoneDisp, card.getCardNo(),
-                    tx.getType(), tx.getPrincipalDelta(), tx.getGiftDelta(), tx.getPointsDelta(),
+                    tx.getType(), pDelta, gDelta, tx.getPointsDelta(),
                     tx.getPayMethod(), tx.getPayMethodId(),
                     tx.getPayMethod() == null ? null : BarPayMethodService.displayName(tx.getPayMethodName(), tx.getPayMethod(), null),
                     tx.getOrderId(), resolvedTable, mktId, mktName, wName,
-                    summary, Boolean.TRUE.equals(tx.getUndone()), tx.getOperatedAt(),
+                    summary, Boolean.TRUE.equals(tx.getUndone()), resolvedUndoStatus,
+                    ap, ag, ab, tx.getAfterPoints(), maskAmt, hideBalance, tx.getOperatedAt(),
                     tx.getBizDate() == null ? null : tx.getBizDate().toString(), tx.getNote()
             ));
-            if (out.size() >= 100) break;
+            if (out.size() >= 200) break;
         }
         return out;
     }
@@ -1629,6 +1788,14 @@ public class BarMemberService implements BarMemberHook {
         t.setPrincipalDelta(principalDelta);
         t.setGiftDelta(giftDelta);
         t.setPointsDelta(pointsDelta);
+        // 1.4.0 #9（Helium P1-4 硬锁）：在持卡 FOR UPDATE 且卡表已更新后读取当前权威余额落入快照
+        // （含通道撤回 step 3 已预扣完成的 cardAfter，绝不二次扣减）
+        BarMemberCardDO cardAfter = cardId == null ? null : cardMapper.selectById(cardId);
+        if (cardAfter != null) {
+            t.setAfterPrincipal(cardAfter.getPrincipalBalance() == null ? 0 : cardAfter.getPrincipalBalance());
+            t.setAfterGift(cardAfter.getGiftBalance() == null ? 0 : cardAfter.getGiftBalance());
+            t.setAfterPoints(cardAfter.getPoints() == null ? 0 : cardAfter.getPoints());
+        }
         t.setPayMethod(payMethod);
         t.setPayMethodId(payMethodId);
         t.setPayMethodName(payMethodName);

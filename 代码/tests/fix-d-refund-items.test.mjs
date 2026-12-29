@@ -28,9 +28,22 @@ const REQUEST_ID_REUSED = 1100017001
 
 const info = async (orderId) => ok(await get(A, '/bar/pay/info', { orderId }), '取账')
 const rows = async (orderId) => ok(await get(A, '/bar/order/get', { id: orderId }), '取订单').batches.flatMap((b) => b.items)
-const open = async (who) => ok(await post(who, '/bar/order/open', { tableId: tables.shift(), guests: 2 }), '开台')
-const place = async (who, orderId, lines) =>
-  ok(await post(who, '/bar/order/place', { orderId, items: lines.map(([productId, quantity]) => ({ productId, quantity })) }), '点单')
+const orderOwner = new Map()
+let tmpTableId
+const open = async (who) => {
+  const id = ok(await post(who, '/bar/order/open', { tableId: tables.shift(), guests: 2, staffId: who.userId }), '开台')
+  orderOwner.set(id, who.userId)
+  return id
+}
+const place = async (who, orderId, lines) => {
+  const items = lines.map(([productId, quantity]) => ({ productId, quantity }))
+  if (orderOwner.get(orderId) === who.userId || !tmpTableId) {
+    return ok(await post(who, '/bar/order/place', { orderId, items }), '点单')
+  }
+  const tmpId = ok(await post(who, '/bar/order/open', { tableId: tmpTableId, guests: 2, staffId: who.userId }), '开辅助桌')
+  ok(await post(who, '/bar/order/place', { orderId: tmpId, items }), '点单')
+  return ok(await post(A, '/bar/order/merge', { fromId: tmpId, toId: orderId }), '并入主桌')
+}
 const itemOf = async (orderId, productId, who) => (await rows(orderId)).find((r) => r.productId === productId && (!who || r.orderedBy === who.userId)).id
 // 收现金收齐（自动结清），回这一笔收款的编号
 const payAll = async (orderId) => ok(await post(A, '/bar/pay/pay', { orderId, method: CASH, amount: (await info(orderId)).remaining, requestId: rid() }), '收齐')
@@ -69,7 +82,8 @@ before(async () => {
   ;({ A } = ctx.shops)
   await setModules(ctx.root, A, ['perf', 'output'])
   const areaId = ok(await post(A, '/bar/area/create', { name: '大厅' }), '建区域')
-  tables = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: 20, seats: 4 }), '建桌台')
+  tables = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: 21, seats: 4 }), '建桌台')
+  tmpTableId = tables.pop()
   const cat = ok(await post(A, '/bar/category/create', { name: '酒水' }), '建分类')
   p.mac = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '麦卡伦 12 年', price: 128000 }), '建商品')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')

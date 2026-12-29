@@ -152,7 +152,7 @@ const unpaidOrders = computed<any[]>(() => {
         openedTime: q.openedTime || '',
         staff: String(q.staff || '').trim(),
         marketing: String(q.marketing || '').trim(),
-        tag: '吧台直点',
+        tag: q.tag || '吧台直点',
         reversed: false,
         _got: 0,
         total: Number(q.payable != null ? q.payable : (q.total || 0)),

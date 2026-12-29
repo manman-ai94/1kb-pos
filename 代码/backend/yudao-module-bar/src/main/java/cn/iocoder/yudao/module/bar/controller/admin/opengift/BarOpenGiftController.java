@@ -31,7 +31,7 @@ public class BarOpenGiftController {
 
     @GetMapping("/get")
     @Operation(summary = "开台例送的规则。从没存过：关着、没选酒、1 份、全店。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr', 'open_gift')")
     public CommonResult<RuleVO> get() {
         BarOpenGiftService.View v = openGiftService.get();
         RuleVO vo = new RuleVO();
@@ -46,7 +46,7 @@ public class BarOpenGiftController {
 
     @PostMapping("/save")
     @Operation(summary = "存开台例送的规则：开着就必须选一款本店在售的酒；数量 1 到 20；区域都是本店的（空数组 = 全店）。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr', 'open_gift')")
     public CommonResult<Boolean> save(@Valid @RequestBody RuleVO reqVO) {
         openGiftService.save(reqVO.getEnabled(), reqVO.getProductId(), reqVO.getQuantity(), reqVO.getAreaIds());
         return success(true);

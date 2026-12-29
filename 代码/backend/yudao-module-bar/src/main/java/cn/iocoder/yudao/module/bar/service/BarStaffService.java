@@ -117,6 +117,8 @@ public class BarStaffService {
     private BarBizDayService bizDayService;
     @Resource
     private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
+    @Resource
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
 
     private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> MOBILE_UNLOCK_LUA =
             new org.springframework.data.redis.core.script.DefaultRedisScript<>(
@@ -331,6 +333,28 @@ public class BarStaffService {
         if (position.getMonthlyGiftCap() != null && (position.getMonthlyGiftCap() < 1 || position.getMonthlyGiftCap() > GIFT_CAP_MAX * 10)) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("月度赠送额度须在 0.01 元到 100 万元之间");
         }
+        // 1.4.0 #18/#19 (Helium P0-5 + P2-9)：OWNER-only 高危模块严禁授出到任何非店主职位的工作台白名单（忽略大小写与空白）
+        if (StrUtil.isNotBlank(position.getExtPermsJson())) {
+            BarPermService.ExtPerms parsed = BarPermService.parseExtPerms(position.getExtPermsJson(), position);
+            if (parsed != null && parsed.getWorkbenchModules() != null) {
+                for (String mod : parsed.getWorkbenchModules()) {
+                    if (mod == null) continue;
+                    String norm = mod.trim().toLowerCase(java.util.Locale.ROOT);
+                    if (BarPermService.OWNER_ONLY_WB_MODULES.contains(norm)) {
+                        throw exception(WB_MODULE_OWNER_ONLY, ownerOnlyModuleLabel(norm));
+                    }
+                }
+            }
+        }
+    }
+
+    private static String ownerOnlyModuleLabel(String mod) {
+        return switch (mod) {
+            case "pay_way" -> "支付方式";
+            case "comm_rule" -> "提成规则";
+            case "param_set" -> "参数设置";
+            default -> mod;
+        };
     }
 
     /**
@@ -361,6 +385,16 @@ public class BarStaffService {
         DataPermissionUtils.executeIgnore(() -> users.addAll(userMapper.selectList()));
         users.sort(Comparator.comparing(AdminUserDO::getId));
         return users;
+    }
+
+    /** 1.4.0 #21（Helium P2-7）：按主键单查当前租户下单个账号（自动受租户隔离约束，避免事务持锁内全表扫用户） */
+    public AdminUserDO getTenantUser(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        final AdminUserDO[] holder = new AdminUserDO[1];
+        DataPermissionUtils.executeIgnore(() -> holder[0] = userMapper.selectById(userId));
+        return holder[0];
     }
 
     /** 每个员工在哪个岗位。键是员工编号 */
@@ -405,41 +439,74 @@ public class BarStaffService {
     }
 
     /**
-     * 添加员工：建一个能登录的账号，并分好岗位。首次登录要先改密码。
-     * 账号名在所有店里不能重复（BarAccountRules 查）；在职账号满了不能加（停用的不算）
+     * 1.4.0 #19 (K5 + Helium P0-5)：非店主 staff_mgr/role_mgr 对平级/上级非店主员工（!staffWithin）仅开放纯基础档案编辑
+     *（仅允许改 nickname / staffNo / deptId，硬禁改 mobile / password / positionId / status / 权限 / 额度 / 数据范围）。
+     * 店主、本人、挂有底座角色的账号及超出本人可见部门范围的员工一律返回 false。
      */
-    @Transactional(rollbackFor = Exception.class)
+    public boolean staffBasicProfileEditable(Perms me, Long myUserId, Long userId, boolean owner,
+                                             BarPositionDO position, BarStaffDO meta, Long defaultDeptId) {
+        if (me == null || me.isReadOnly() || me.isOwner() || owner || Objects.equals(userId, myUserId)) {
+            return false;
+        }
+        if (permService.hasBaseRoles(userId)) {
+            return false;
+        }
+        if (permService.staffWithin(me, userId, position)) {
+            // 下属员工已经拥有完整 editable=true，无需走受限基础档案模式
+            return false;
+        }
+        if (me.getViewDeptIds() != null && !me.getViewDeptIds().isEmpty()) {
+            Long effDept = meta != null && meta.getDeptId() != null ? meta.getDeptId() : defaultDeptId;
+            if (effDept == null) {
+                return false;
+            }
+            Set<Long> myTree = deptService.expandSubtreeIds(me.getViewDeptIds());
+            if (!myTree.contains(effDept)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 添加员工：建一个能登录的账号，并分好岗位。首次登录要先改密码。
+     * 账号名在所有店里不能重复（BarAccountRules 查）；在职账号满了不能加（停用的不算）。
+     * Helium P2-NEW-2：外层 Redis 手机号分布式锁 + 内层 TransactionTemplate，确保事务 COMMIT 晚于业务完成且早于释锁。
+     */
     public Long createStaff(String username, String password, String nickname, String mobile, Long positionId) {
-        shopSettingService.lockShopSettingForUpdate();
-        BarPositionDO position = requirePosition(positionId);
-        Perms me = permService.current();
-        if (!me.isOwner() && !permService.within(me, position)) {
-            throw exception(POSITION_ABOVE_ME);
-        }
-        requireQuota();
         String cleanPhone = StrUtil.blankToDefault(StrUtil.trim(mobile), null);
-        if (cleanPhone != null) {
-            assertMobileUniqueInShop(cleanPhone, null);
-        }
-        UserSaveReqVO reqVO = new UserSaveReqVO();
-        reqVO.setUsername(username.trim());
-        reqVO.setPassword(password);
-        reqVO.setNickname(nickname.trim());
-        reqVO.setMobile(cleanPhone);
-        reqVO.setPostIds(Collections.emptySet());
-        // 绕开数据范围：不然店长建账号时，底座查手机号重复、数名额都只看得到他自己
-        Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
-        setPosition(userId, positionId, true);
-        assignDefaultMetaIfEmpty(userId, position, me);
-        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
-                userId, "新增员工「" + nickname.trim() + "」");
-        return userId;
+        java.util.function.Supplier<Long> action = () -> transactionTemplate.execute(tx -> {
+            shopSettingService.lockShopSettingForUpdate();
+            BarPositionDO position = requirePosition(positionId);
+            Perms me = permService.current();
+            if (!me.isOwner() && !permService.within(me, position)) {
+                throw exception(POSITION_ABOVE_ME);
+            }
+            requireQuota();
+            if (cleanPhone != null) {
+                assertMobileUniqueInShop(cleanPhone, null);
+            }
+            UserSaveReqVO reqVO = new UserSaveReqVO();
+            reqVO.setUsername(username.trim());
+            reqVO.setPassword(password);
+            reqVO.setNickname(nickname.trim());
+            reqVO.setMobile(cleanPhone);
+            reqVO.setPostIds(Collections.emptySet());
+            // 绕开数据范围：不然店长建账号时，底座查手机号重复、数名额都只看得到他自己
+            Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
+            setPosition(userId, positionId, true);
+            assignDefaultMetaIfEmpty(userId, position, me);
+            opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                    userId, "新增员工「" + nickname.trim() + "」");
+            return userId;
+        });
+        return cleanPhone != null ? withGlobalMobileLock(cleanPhone, action) : action.get();
     }
 
     /**
      * 1.1.0 Batch 2：升级版添加员工（手机号必填、密码留空自动生成安全初始密码并回传一次、自动补零工号 01 起可改唯一、部门/可看范围/个人赠品白名单/个人月赠额）。
+     * Helium P2-NEW-2：外层 Redis 手机号锁 + 内层 TransactionTemplate，杜绝锁先于事务 COMMIT 释放。
      */
-    @Transactional(rollbackFor = Exception.class)
     public CreateStaffV2Result createStaffV2(CreateStaffV2Cmd cmd) {
         if (cmd == null) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("参数不能为空");
@@ -448,7 +515,7 @@ public class BarStaffService {
         if (!mobile.matches("1\\d{10}")) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("新建员工必须填写 11 位手机号");
         }
-        return withGlobalMobileLock(mobile, () -> {
+        return withGlobalMobileLock(mobile, () -> transactionTemplate.execute(tx -> {
             // 事务首行先持门店锁再读名额与手机号唯一性，杜绝 REPEATABLE READ MVCC 快照并发超额建号
             shopSettingService.lockShopSettingForUpdate();
             BarPositionDO position = requirePosition(cmd.positionId());
@@ -513,15 +580,120 @@ public class BarStaffService {
             opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
                     userId, "新建员工「" + cmd.nickname().trim() + "」(工号 " + resolvedStaffNo + ")");
             return new CreateStaffV2Result(userId, uname, resolvedStaffNo, autoPwd ? finalPwd : null);
-        });
+        }));
     }
 
-    /** 1.1.0 Batch 2：升级版编辑员工（含部门、工号唯一、可看部门范围、员工级赠品白名单、个人月度赠额与 custom_gift_cap 独立锁） */
+    /**
+     * 1.1.0 Batch 2 & 1.4.0 #19 (K5 + Helium P0-5)：升级版编辑员工。
+     * - 店主或编辑下属（staffWithin）：完整放行（含姓名/手机/密码/职位/部门/工号/范围/赠额/挂账）；
+     * - 非店主编辑平级/上级非店主且无底座角色员工（!staffWithin）：严格限定纯基础档案白名单（仅允许改 nickname / staffNo / deptId），
+     *   携带任何 mobile / positionId / password / 数据范围 / 赠额 / 挂账字段一律硬拒 STAFF_ABOVE_ME；
+     * - 店主账号与本人账号 100% 不可被非店主触碰。
+     */
     @Transactional(rollbackFor = Exception.class)
     public void updateStaffV2(UpdateStaffV2Cmd cmd) {
-        updateStaff(cmd.userId(), cmd.nickname(), cmd.mobile(), cmd.positionId(), cmd.password());
+        shopSettingService.lockShopSettingForUpdate();
+        AdminUserDO targetUser = requireStaff(cmd.userId());
+        Long myId = SecurityFrameworkUtils.getLoginUserId();
         boolean owner = permService.isOwner(cmd.userId());
         Perms me = permService.current();
+        BarPositionDO currentPos = owner ? null : positionOf(cmd.userId());
+
+        if (!me.isOwner()) {
+            if (owner) {
+                throw exception(STAFF_IS_OWNER);
+            }
+            if (Objects.equals(cmd.userId(), myId)) {
+                throw exception(STAFF_SELF_EDIT);
+            }
+            if (!permService.staffWithin(me, cmd.userId(), currentPos)) {
+                if (permService.hasBaseRoles(cmd.userId())) {
+                    throw exception(STAFF_ABOVE_ME);
+                }
+                // 防改店长手机号/密码/职位夺权硬锁：平级/上级仅允许纯基础档案白名单（nickname / staffNo / deptId）
+                if (cmd.mobile() != null
+                        || cmd.positionId() != null
+                        || StrUtil.isNotBlank(cmd.password())
+                        || cmd.viewDeptIdsProvided()
+                        || cmd.viewCategoryIdsProvided()
+                        || cmd.giftOverrideProvided()
+                        || cmd.monthlyCapProvided()
+                        || cmd.creditSignProvided()) {
+                    throw exception(STAFF_ABOVE_ME);
+                }
+                BarStaffDO existingRow = staffMapper.selectOne(BarStaffDO::getUserId, cmd.userId());
+                List<cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO> allDepts = deptService.listAllReadOnly();
+                Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO> deptById = allDepts.stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO::getId, d -> d, (a, b) -> a));
+                Long defDept = allDepts.stream().filter(d -> Boolean.TRUE.equals(d.getIsDefault()))
+                        .map(cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO::getId)
+                        .findFirst().orElse(allDepts.isEmpty() ? null : allDepts.get(0).getId());
+                Long curDept = existingRow != null && existingRow.getDeptId() != null ? existingRow.getDeptId() : defDept;
+                if (me.getViewDeptIds() != null && !me.getViewDeptIds().isEmpty()) {
+                    Set<Long> myTree = deptService.expandSubtreeIds(me.getViewDeptIds());
+                    if (curDept == null || !myTree.contains(curDept)) {
+                        throw exception(STAFF_ABOVE_ME);
+                    }
+                }
+                Long resolvedDeptId = null;
+                String deptChangeLog = "";
+                if (cmd.deptId() != null) {
+                    resolvedDeptId = resolveDeptId(cmd.deptId());
+                    requireDeptWithinScope(me, resolvedDeptId);
+                    // Carbon P2-1：禁将平级/上级员工调入关闭订台或关闭提成的部门变相剥夺业务权限
+                    if (!Objects.equals(curDept, resolvedDeptId)) {
+                        cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO oldDept = curDept == null ? null : deptById.get(curDept);
+                        cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO newDept = deptById.get(resolvedDeptId);
+                        boolean oldCanBook = oldDept == null || !Boolean.FALSE.equals(oldDept.getCanBook());
+                        boolean newCanBook = newDept == null || !Boolean.FALSE.equals(newDept.getCanBook());
+                        boolean oldComm = oldDept == null || !Boolean.FALSE.equals(oldDept.getCommissionEnabled());
+                        boolean newComm = newDept == null || !Boolean.FALSE.equals(newDept.getCommissionEnabled());
+                        if ((oldCanBook && !newCanBook) || (oldComm && !newComm)) {
+                            throw exception(STAFF_ABOVE_ME);
+                        }
+                        String oldNm = oldDept != null ? oldDept.getName() : "默认部门";
+                        String newNm = newDept != null ? newDept.getName() : String.valueOf(resolvedDeptId);
+                        deptChangeLog = "（部门 " + oldNm + " → " + newNm + "）";
+                    }
+                }
+                AdminUserDO basicUser = new AdminUserDO();
+                basicUser.setId(targetUser.getId());
+                basicUser.setNickname(cmd.nickname().trim());
+                DataPermissionUtils.executeIgnore(() -> userMapper.updateById(basicUser));
+
+                BarStaffDO row = existingRow;
+                if (row == null) {
+                    row = new BarStaffDO();
+                    row.setUserId(cmd.userId());
+                    row.setPositionId(null);
+                    row.setMustChangePwd(false);
+                    staffMapper.insert(row);
+                }
+                LambdaUpdateWrapper<BarStaffDO> uw = new LambdaUpdateWrapper<BarStaffDO>()
+                        .eq(BarStaffDO::getId, row.getId());
+                if (resolvedDeptId != null) {
+                    uw.set(BarStaffDO::getDeptId, resolvedDeptId);
+                }
+                if (StrUtil.isNotBlank(cmd.staffNo())) {
+                    String sn = resolveUniqueStaffNo(cmd.staffNo(), row.getId());
+                    uw.set(BarStaffDO::getStaffNo, sn);
+                    uw.set(BarStaffDO::getStaffNoActive, sn);
+                }
+                if (StrUtil.isNotBlank(uw.getSqlSet())) {
+                    try {
+                        staffMapper.update(null, uw);
+                    } catch (org.springframework.dao.DuplicateKeyException e) {
+                        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该工号已被其他员工使用");
+                    }
+                }
+                opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                        cmd.userId(), "修改员工「" + cmd.nickname().trim() + "」基础档案" + deptChangeLog);
+                return;
+            }
+        }
+
+        updateStaff(cmd.userId(), cmd.nickname(), cmd.mobile(), cmd.positionId(), cmd.password());
         if (!owner) {
             validateStaffOverridesWithin(me, cmd.giftProductIdsOverride(), cmd.monthlyGiftCap(), cmd.customGiftCap(),
                     cmd.viewDeptIdsProvided(), cmd.viewDeptIds(),
@@ -546,7 +718,7 @@ public class BarStaffService {
             requireDeptWithinScope(me, resolvedDeptId);
             uw.set(BarStaffDO::getDeptId, resolvedDeptId);
         }
-        if (cmd.staffNo() != null) {
+        if (StrUtil.isNotBlank(cmd.staffNo())) {
             String sn = resolveUniqueStaffNo(cmd.staffNo(), row.getId());
             uw.set(BarStaffDO::getStaffNo, sn);
             uw.set(BarStaffDO::getStaffNoActive, sn);

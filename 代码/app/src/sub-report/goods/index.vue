@@ -144,7 +144,7 @@ async function fetchReport(qFrom?: string, qTo?: string) {
     }
   } catch (e: any) {
     if (seq !== reqSeq) return
-    const msg = (e && (e.msg || e.message)) || '商品售卖报表加载失败，请重试'
+    const msg = (e && (e.msg || e.message)) || '商品状况报表加载失败，请重试'
     errMsg.value = msg
     if (data.value) toast(msg)
   } finally {
@@ -228,6 +228,34 @@ const filteredItems = computed<GoodsItemRow[]>(() => {
   if (activeCatId.value === null) return list
   return list.filter((it) => Number(it.categoryId) === activeCatId.value)
 })
+/** 1.4.0 #1d：顶部汇总卡片随左侧分类切换动态展示该分类合计，切回「全部」展示全授权范围总计 */
+const displaySummary = computed(() => {
+  if (activeCat.value) {
+    return {
+      isCat: true,
+      catName: activeCat.value.name,
+      grossAmount: activeCat.value.grossAmount,
+      netAmount: activeCat.value.netAmount,
+      giftAmount: activeCat.value.giftAmount,
+      soldQty: activeCat.value.soldQty,
+      giftQty: activeCat.value.giftQty,
+      couponQty: activeCat.value.couponQty,
+      totalQty: activeCat.value.totalQty,
+    }
+  }
+  const d = data.value
+  return {
+    isCat: false,
+    catName: '全部',
+    grossAmount: d ? d.totalGrossAmount : 0,
+    netAmount: d ? d.totalNetAmount : 0,
+    giftAmount: d ? d.totalGiftAmount : 0,
+    soldQty: d ? d.totalSoldQty : 0,
+    giftQty: d ? d.totalGiftQty : 0,
+    couponQty: d ? d.totalCouponQty : 0,
+    totalQty: d ? d.totalQty : 0,
+  }
+})
 
 onLoad((opts: any) => {
   if (opts && opts.mode === 'output') mode.value = 'output'
@@ -261,7 +289,7 @@ onShow(() => {
         <view class="gs-back" data-qa="goods-back" @click="goBack">‹</view>
         <view class="gs-title-wrap">
           <view class="gs-title-row">
-            <text class="gs-title">商品售卖状况</text>
+            <text class="gs-title">商品状况</text>
             <text v-if="data && data.categoryRestricted" class="gs-scope-tag" data-qa="goods-cat-restricted">分类范围</text>
           </view>
           <text class="gs-sub gs-mono">{{ (data && data.bizPeriodLabel) || '按营业日统计' }}</text>
@@ -271,33 +299,37 @@ onShow(() => {
 
     <!-- 无权拦截 -->
     <view v-if="accessDenied" class="gs-denied" data-qa="goods-denied">
-      <text class="gs-denied-t">暂无商品售卖报表查看权限</text>
+      <text class="gs-denied-t">暂无商品状况报表查看权限</text>
       <text class="gs-denied-d">当前职位未开启经营数据查看权限，或当前设备处于公共收银锁屏态</text>
       <view class="gs-denied-btn" @click="goBack">返回上一页</view>
     </view>
 
     <template v-else>
-    <!-- 顶部汇总：全授权范围折前 / 折后 / 赠送（跨单品/套餐/出品切换恒定） -->
+    <!-- 顶部汇总：默认展示全授权范围合计；点击左侧分类后动态切换为该分类合计（#1d） -->
     <view class="gs-sum-wrap" data-qa="goods-summary">
+      <view v-if="displaySummary.isCat" class="gs-sum-cat-head" data-qa="goods-summary-cat">
+        <text class="gs-sum-cat-tag">分类合计 · {{ displaySummary.catName }}</text>
+        <text class="gs-sum-cat-reset" @click="activeCatId = null">查看全部</text>
+      </view>
       <view class="gs-sum-grid">
         <view class="gs-sum-cell">
-          <text class="gs-sum-k">折前金额</text>
-          <text class="gs-sum-v gs-mono" data-qa="goods-total-gross">{{ money(data ? data.totalGrossAmount : 0) }}</text>
+          <text class="gs-sum-k">{{ mode === 'output' && displaySummary.isCat ? '直售折前' : '折前金额' }}</text>
+          <text class="gs-sum-v gs-mono" data-qa="goods-total-gross">{{ money(displaySummary.grossAmount) }}</text>
         </view>
         <view class="gs-sum-sep"></view>
         <view class="gs-sum-cell">
-          <text class="gs-sum-k">折后金额</text>
-          <text class="gs-sum-v gs-sum-v-hi gs-mono" data-qa="goods-total-net">{{ money(data ? data.totalNetAmount : 0) }}</text>
+          <text class="gs-sum-k">{{ mode === 'output' && displaySummary.isCat ? '直售折后' : '折后金额' }}</text>
+          <text class="gs-sum-v gs-sum-v-hi gs-mono" data-qa="goods-total-net">{{ money(displaySummary.netAmount) }}</text>
         </view>
         <view class="gs-sum-sep"></view>
         <view class="gs-sum-cell">
           <text class="gs-sum-k">赠送金额</text>
-          <text class="gs-sum-v gs-sum-v-red gs-mono" data-qa="goods-total-gift">{{ money(data ? data.totalGiftAmount : 0) }}</text>
+          <text class="gs-sum-v gs-sum-v-red gs-mono" data-qa="goods-total-gift">{{ money(displaySummary.giftAmount) }}</text>
         </view>
       </view>
       <view v-if="data" class="gs-sum-foot gs-mono">
-        <text v-if="mode === 'sales'">售 {{ data.totalSoldQty }} · 赠 {{ data.totalGiftQty }} · 验券 {{ data.totalCouponQty }} · 共 {{ data.totalQty }} 份</text>
-        <text v-else>纯单品出品共 {{ data.totalQty }} 份（含套餐拆包还原 · 售 {{ data.totalSoldQty }} · 赠 {{ data.totalGiftQty }} · 券 {{ data.totalCouponQty }}）</text>
+        <text v-if="mode === 'sales'">售 {{ displaySummary.soldQty }} · 赠 {{ displaySummary.giftQty }} · 验券 {{ displaySummary.couponQty }} · 共 {{ displaySummary.totalQty }} 份</text>
+        <text v-else>单品出品共 {{ displaySummary.totalQty }} 份（含套餐拆包与规格换算 · 售 {{ displaySummary.soldQty }} · 赠 {{ displaySummary.giftQty }} · 券 {{ displaySummary.couponQty }}{{ displaySummary.isCat ? ' · 金额不含套餐打包' : '' }}）</text>
       </view>
     </view>
 
@@ -350,7 +382,7 @@ onShow(() => {
 
     <!-- 左分类 + 右商品卡片 -->
     <view class="gs-split">
-      <!-- 左侧分类导轨 -->
+      <!-- 左侧分类导轨（#1a：去除分类数字，保持清爽） -->
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="gs-rail" style="height:100%;">
         <view class="gs-rail-inner">
           <view
@@ -360,7 +392,6 @@ onShow(() => {
             @click="activeCatId = null"
           >
             <text class="gs-cat-name">全部</text>
-            <text v-if="data" class="gs-cat-cnt gs-mono">{{ data.totalQty }}</text>
           </view>
           <view
             v-for="c in categories"
@@ -371,7 +402,6 @@ onShow(() => {
             @click="activeCatId = Number(c.id)"
           >
             <text class="gs-cat-name">{{ c.name }}</text>
-            <text v-if="c.totalQty > 0" class="gs-cat-cnt gs-mono">{{ c.totalQty }}</text>
           </view>
         </view>
       </scroll-view>
@@ -379,7 +409,7 @@ onShow(() => {
       <!-- 右侧商品列表 -->
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="gs-main" style="height:100%;">
         <view class="gs-list">
-          <view v-if="loading && !data" class="gs-empty">正在核算商品售卖…</view>
+          <view v-if="loading && !data" class="gs-empty">正在核算商品状况…</view>
           <view v-else-if="errMsg && !data" class="gs-empty gs-empty-err" @click="fetchReport(fromDate || undefined, toDate || undefined)">
             <text>{{ errMsg }}</text>
             <text class="gs-retry">点击重试</text>
@@ -388,68 +418,51 @@ onShow(() => {
             <view v-if="errMsg && data" class="gs-err-bar" data-qa="goods-err-banner" @click="fetchReport(fromDate || undefined, toDate || undefined)">
               <text>{{ errMsg }}（仍显示 {{ data.fromDate === data.toDate ? data.fromDate : data.fromDate + ' ~ ' + data.toDate }} 数据）· 重试</text>
             </view>
-            <!-- 选中单个分类时的后端小计条 -->
-            <view v-if="activeCat" class="gs-cat-bar gs-mono" data-qa="goods-cat-subtotal">
-              <text class="gs-cat-bar-name">{{ activeCat.name }}</text>
-              <text v-if="mode === 'sales'" class="gs-cat-bar-val">折后 {{ money(activeCat.netAmount) }} · {{ activeCat.totalQty }} 份</text>
-              <text v-else class="gs-cat-bar-val">出品 {{ activeCat.totalQty }} 份</text>
-            </view>
-            <!-- 单品/套餐子视角后端小计条 -->
-            <view v-else-if="mode === 'sales' && itemType !== 'all' && data" class="gs-cat-bar gs-mono" data-qa="goods-type-subtotal">
+            <!-- 单品/套餐子视角后端小计条（仅在「全部」分类下展示；选单分类时顶部主卡已切换为该分类合计） -->
+            <view v-if="!activeCat && mode === 'sales' && itemType !== 'all' && data" class="gs-cat-bar gs-mono" data-qa="goods-type-subtotal">
               <text class="gs-cat-bar-name">{{ itemType === 'single' ? '仅单品小计' : '仅套餐小计' }}</text>
               <text class="gs-cat-bar-val">折前 {{ money(data.filteredGrossAmount) }} · 折后 {{ money(data.filteredNetAmount) }}</text>
             </view>
 
             <view v-if="!filteredItems.length" class="gs-empty" data-qa="goods-empty">该范围内暂无{{ mode === 'sales' ? '售卖' : '出品' }}记录</view>
 
-            <!-- 销售态卡片 -->
+            <!-- 销售态卡片（#1b：压缩至与出品态同高紧凑双栏卡片） -->
             <template v-if="mode === 'sales'">
               <view
                 v-for="(it, idx) in filteredItems"
                 :key="'s-' + it.productId + '-' + (it.combo ? '1' : '0') + '-' + idx"
-                class="gs-card"
+                class="gs-card gs-card-compact"
                 :data-qa="'goods-item-' + idx"
               >
-                <view class="gs-card-head">
+                <view class="gs-out-l">
                   <view class="gs-card-title-l">
                     <text class="gs-rank gs-mono" :class="idx === 0 ? 'gs-rank-1' : idx < 3 ? 'gs-rank-top' : ''">{{ idx + 1 }}</text>
                     <text class="gs-name">{{ it.name }}</text>
                     <text v-if="it.combo" class="gs-combo-tag">{{ it.comboSource === 'groupon' ? '团购套餐' : '套餐' }}</text>
                   </view>
-                </view>
-
-                <view class="gs-qty-grid gs-mono">
-                  <view class="gs-q-cell">
-                    <text class="gs-q-k">销售</text>
-                    <text class="gs-q-v">{{ it.soldQty }}</text>
-                  </view>
-                  <view class="gs-q-cell">
-                    <text class="gs-q-k">赠送</text>
-                    <text class="gs-q-v" :class="it.giftQty > 0 ? 'gs-q-red' : ''">{{ it.giftQty }}</text>
-                  </view>
-                  <view class="gs-q-cell">
-                    <text class="gs-q-k">验券</text>
-                    <text class="gs-q-v" :class="it.couponQty > 0 ? 'gs-q-violet' : ''">{{ it.couponQty }}</text>
-                  </view>
-                  <view class="gs-q-cell">
-                    <text class="gs-q-k">总数量</text>
-                    <text class="gs-q-v gs-q-hi">{{ it.totalQty }}</text>
+                  <view class="gs-sale-sub gs-mono">
+                    <text>售 {{ it.soldQty }}</text>
+                    <text class="gs-dot">·</text>
+                    <text :class="it.giftQty > 0 ? 'gs-q-red' : ''">赠 {{ it.giftQty }}</text>
+                    <text class="gs-dot">·</text>
+                    <text :class="it.couponQty > 0 ? 'gs-q-violet' : ''">券 {{ it.couponQty }}</text>
+                    <text class="gs-dot">·</text>
+                    <text class="gs-q-hi">共 {{ it.totalQty }}</text>
                   </view>
                 </view>
-
-                <view class="gs-amt-row gs-mono">
+                <view class="gs-sale-r gs-mono">
+                  <text class="gs-amt-net">{{ money(it.netAmount) }}</text>
                   <text class="gs-amt-gross">折前 {{ money(it.grossAmount) }}</text>
-                  <text class="gs-amt-net">折后 {{ money(it.netAmount) }}</text>
                 </view>
               </view>
             </template>
 
-            <!-- 出品态卡片（纯单品拆包无套餐） -->
+            <!-- 出品态卡片（纯单品拆包与规格换算无套餐） -->
             <template v-else>
               <view
                 v-for="(it, idx) in filteredItems"
                 :key="'o-' + it.productId + '-' + idx"
-                class="gs-card gs-card-out"
+                class="gs-card gs-card-compact"
                 :data-qa="'goods-output-' + idx"
               >
                 <view class="gs-out-l">
@@ -550,6 +563,25 @@ onShow(() => {
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
+}
+.gs-sum-cat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gs-sum-cat-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(196, 37, 61, 0.18);
+  border: 1px solid rgba(196, 37, 61, 0.34);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #F08093;
+}
+.gs-sum-cat-reset {
+  font-size: 10.5px;
+  color: #9DA4B8;
 }
 .gs-sum-grid {
   display: flex;
@@ -765,13 +797,37 @@ onShow(() => {
   color: #CFD6E6;
 }
 .gs-card {
-  padding: 11px;
-  border-radius: 13px;
+  padding: 10px 11px;
+  border-radius: 12px;
   background: #0F0F14;
   border: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+}
+.gs-card-compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gs-sale-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  color: #8E95A8;
+}
+.gs-dot {
+  color: #565C70;
+}
+.gs-sale-r {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
 }
 .gs-card-head {
   display: flex;

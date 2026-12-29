@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, checkoutOrderId, checkoutLost, shopCan, fetchPayMethods, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, redeemVoucherBatchNow, loadPay } from '../live'
+import { live, checkoutOrderId, checkoutLost, calcCheckoutMetrics, shopCan, fetchPayMethods, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherBatchNow, loadPay } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import { payNormal, recordPartialTender } from '../logic/checkout'
@@ -146,12 +146,11 @@ async function applyPayVoucherCodes(codes: string[], confirmOverflow: boolean, s
   }
   redeemingBusy.value = true
   try {
-    const res = codes.length > 1 || confirmOverflow
-      ? await redeemVoucherBatchNow(codes, confirmOverflow)
-      : await redeemVoucherNow(codes[0])
+    const res = await redeemVoucherBatchNow(codes, confirmOverflow)
     if (res) {
       payCouponConfirmOpen.value = false
       payCouponConfirmGroup.value = null
+      if ((res as any).autoSettled) return
       await refreshPayPreview()
       await loadPayCoupons()
     }
@@ -201,11 +200,12 @@ async function redeemPayCouponGroup(g: MergedCouponGroup) {
   const snapOid = live.on ? checkoutOrderId() : 0
   const snapCardId = picked.value && picked.value.id ? Number(picked.value.id) : 0
   if (g.couponType === 2) {
-    if (Number(effDue.value || 0) <= 0) {
-      return showToast('本单待付金额为 ¥0，无需再抵扣代金券', true)
+    if (payVoucherCapYuan.value <= 0) {
+      return showToast('本单可抵扣非低消应付为 ¥0，无需再抵扣代金券', true)
     }
-    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, Number(effDue.value || 0))
-    if (g.count > 1 || over > 0) {
+    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, payVoucherCapYuan.value)
+    const willAutoSettle = payMinDiffYuan.value <= 0 && payGroupDueYuan.value <= 0 && payVoucherCapYuan.value > 0 && yuan(Number(g.first.faceValue || 0)) >= payVoucherCapYuan.value
+    if (g.count > 1 || over > 0 || willAutoSettle) {
       payCouponConfirmSnapOid.value = snapOid
       payCouponConfirmCardId.value = snapCardId
       payCouponConfirmGroup.value = g
@@ -470,6 +470,12 @@ const effDue = computed(() => {
   }
   return Number(props.due) || 0
 })
+const ckMetrics = computed<any>(() => (paying.value && live.on ? calcCheckoutMetrics() : null))
+const payMinDiffYuan = computed<number>(() => Math.max(0, Number((ckMetrics.value && (ckMetrics.value.orderMinDiff != null ? ckMetrics.value.orderMinDiff : ckMetrics.value.minDiff)) || 0)))
+const payGroupDueYuan = computed<number>(() => Math.max(0, Number((ckMetrics.value && (ckMetrics.value.orderGroupDue != null ? ckMetrics.value.orderGroupDue : ckMetrics.value.groupDue)) || 0)))
+const payWholeDueYuan = computed<number>(() => (ckMetrics.value && ckMetrics.value.orderNormalDue != null ? Math.max(0, Number(ckMetrics.value.orderNormalDue)) : Math.max(0, Number(effDue.value || 0))))
+const payAutoWipeYuan = computed<number>(() => Math.max(0, Number((ckMetrics.value && (ckMetrics.value.orderAutoWipeOff != null ? ckMetrics.value.orderAutoWipeOff : ckMetrics.value.autoWipeOff)) || 0)))
+const payVoucherCapYuan = computed<number>(() => Math.max(0, Math.round((payWholeDueYuan.value + payAutoWipeYuan.value - payMinDiffYuan.value) * 100) / 100))
 const maxTake = computed(() => {
   if (!picked.value) return 0
   if (live.on && payPreview.value) {
@@ -1090,14 +1096,19 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           </view>
         </view>
       </view>
-      <CouponRedeemConfirmModal
-        :open="payCouponConfirmOpen"
-        :group="payCouponConfirmGroup"
-        :table-unpaid="effDue"
-        :busy="redeemingBusy || live.busy"
-        @close="payCouponConfirmOpen = false; payCouponConfirmGroup = null"
-        @confirm="onPayCouponConfirmSubmit"
-      />
     </view>
+
+    <!-- v1.4.0 Slice 1 (#2 Helium P1-1)：置于 .sheet-up 之外，避免 transform + overflow-hidden 囚禁 position:fixed 与 z-index:80 -->
+    <CouponRedeemConfirmModal
+      :open="payCouponConfirmOpen"
+      :group="payCouponConfirmGroup"
+      :table-unpaid="payWholeDueYuan"
+      :min-diff="payMinDiffYuan"
+      :group-due="payGroupDueYuan"
+      :auto-wipe-off="payAutoWipeYuan"
+      :busy="redeemingBusy || live.busy"
+      @close="payCouponConfirmOpen = false; payCouponConfirmGroup = null"
+      @confirm="onPayCouponConfirmSubmit"
+    />
   </view>
 </template>

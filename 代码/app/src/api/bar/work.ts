@@ -117,6 +117,8 @@ export const getAudit = (from?: string, to?: string) => request<AuditEntry[]>('G
  * 看板的一段：today 一天、week 一周（周一到周日）、month 一个自然月。
  * date 是那一段里的任意一天（不填是今天），back 是再往前翻几段（1 = 昨日、上周、上月）。不能翻到以后
  */
+export const getClosingMeta = () => request<{ bizDate?: string; nights?: number; lastSettleAt?: number | null }>('GET', '/bar/work/closing-meta')
+
 export const getPulse = (range: 'today' | 'week' | 'month', opt: { date?: string; back?: number } = {}) => {
   const q: Record<string, string | number> = { range }
   if (opt.date) q.date = opt.date

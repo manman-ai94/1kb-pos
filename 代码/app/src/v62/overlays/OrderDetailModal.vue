@@ -361,6 +361,9 @@ async function confirmRefundAllFinal() {
       <view class="od-pop-bg" @touchmove.stop.prevent @click="reopenAsk = false"></view>
       <view class="od-pop-box">
         <view class="text-sm font-semibold text-[#F4F6FA]">确认将 {{ o.table }} 复台？</view>
+        <view v-if="o.tag === '签单'" class="od-wine-warn" data-qa="od-reopen-credit-warn">
+          该单含未回款签单，复台将同步撤销签单并恢复挂账人额度，落桌后订单恢复待支付状态。
+        </view>
         <view class="text-xs text-[#9DA4B8] leading-relaxed">
           复台将冲回上次结清记录并将本单恢复为进行中。若原桌空闲，将直接复回原桌；若原桌已有客人（含原拼台）或今晚已预订，将按顺序自动生成独立临时桌「{{ o.table }}-复1、复2…」。
         </view>

@@ -71,7 +71,25 @@ function refreshWbLiveData() {
 }
 
 watch(
-  () => [state.role, live.on, live.ready, state.memberOn, state.canCash, me.shopId, me.userId],
+  () => [
+    state.role,
+    live.on,
+    live.ready,
+    state.memberOn,
+    state.canCash,
+    me.shopId,
+    me.userId,
+    me.owner,
+    me.perms.canAdmin,
+    me.perms.canSeeSales,
+    me.perms.canPromo,
+    me.perms.canShift,
+    me.perms.canCash,
+    view.ownOrPhone,
+    me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+      ? me.perms.extPerms.workbenchModules.join(',')
+      : '__null__',
+  ],
   ([role, liveOn, ready, _m, _c, shopId, userId], [prevRole, prevLiveOn, prevReady, _pm, _pc, prevShopId, prevUserId]) => {
     pinIds.value = loadWbPins()
     enabledCardIds.value = loadWbCards()

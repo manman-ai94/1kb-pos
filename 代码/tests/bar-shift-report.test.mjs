@@ -74,6 +74,7 @@ test('点过酒又全退掉再撤台的单，"其中整单作废"算一单；没
   ok(await post(cashier, '/bar/order/void-item', { itemId: o4.itemId, quantity: 2, reason: '点错了' }), '两杯都退掉')
   let r = await report()
   assert.deepEqual([r.voidCount, r.voidAmount, r.cancelCount], [2, 13600, 0])
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(waiter, '/bar/order/cancel', { id: o4.id }), '撤台')
   const o5 = ok(await post(waiter, '/bar/order/open', { tableId: t.a5, guests: 2 }), '开台')
   ok(await post(waiter, '/bar/order/cancel', { id: o5 }), '没点酒就撤台')

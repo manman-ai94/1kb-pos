@@ -1,7 +1,7 @@
 import { me, view } from '@/utils/session'
 import { state as coreState, tmp as coreTmp, showToast, switchTab, openOverlay } from '../core'
 import { openNewLockerModal } from '../logic/lockers'
-import { live, shopCan, shopCanPromo } from '../live'
+import { live, OWNER_ONLY_WB_MODULES, shopWbAllow, shopCan, shopCanModule, shopCanPromo } from '../live'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
 import { openSubShopOverlay } from '../shopBridge'
 import { openMemberSheet } from '../logic/member63'
@@ -54,9 +54,9 @@ export const WB_GROUPS: WbGroupDef[] = [
   { id: 'mkt', name: '营销', icon: 'voucher', summary: '礼券 · 折扣 · 拼桌 · 抽奖' },
   { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
   { id: 'stock', name: '库存', icon: 'stock', summary: '库存 · 采购 · 出库 · 盘点 · 回收' },
-  { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 桌台 · 订单 · 商品售卖 · 业绩' },
-  { id: 'staff', name: '员工', icon: 'staff_mgr', summary: '员工 · 部门 · 职位 · 提成规则' },
-  { id: 'shop', name: '门店', icon: 'shop_set', summary: '交班 · 参数 · 签单人 · 桌台 · 打印' },
+  { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 每日汇总 · 桌台 · 商品 · 促销 · 优惠 · 签单' },
+  { id: 'staff', name: '员工', icon: 'staff_mgr', summary: '员工 · 审批 · 部门 · 职位 · 提成规则' },
+  { id: 'shop', name: '门店', icon: 'shop_set', summary: '交班 · 支出 · 风控 · 战报 · 桌台 · 打印' },
 ]
 
 export const WB_FEATURES: WbFeatureDef[] = [
@@ -92,28 +92,32 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'stock_out', group: 'stock', name: '商品出库', desc: 'TH/BS/LY 退货报损领用出库与双审核', icon: 'stock_out', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'stock_check', group: 'stock', name: '盘点', desc: '按分类实盘校准与盘亏盘盈自动分析', icon: 'stock_check', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'wine_recycle', group: 'stock', name: '回收酒水', desc: '整瓶回收提成、审核与 HS 统一入库', icon: 'wine_recycle', live: true, staff: true, liveOnly: true },
-  // 报表 (12)
+  // 报表 (12；v1.4.0 #10 现金支出/风控验收/打烊战报移入门店，签单未回置末尾；#11 统一命名；#12/#13/#14 新增三大报表)
   { id: 'rpt_biz', group: 'report', name: '营业报表', desc: '按日或按月汇总实收与各渠道账', icon: 'rpt_biz', live: true, staff: false },
+  { id: 'rpt_daily', group: 'report', name: '每日营业汇总', desc: '按营业日汇总营业额、实收、会员与6渠道明细', icon: 'rpt_biz', live: true, staff: false },
   { id: 'rpt_table', group: 'report', name: '桌台状况', desc: '单日开台率、翻台率与各桌台消费排行', icon: 'table_mgr', live: true, staff: false },
-  { id: 'cash_expense', group: 'report', name: '记现金支出', desc: '登记冰块、水果、采购等当班零散现金支出', icon: 'pay_way', live: true, staff: true, needCash: true },
-  { id: 'credit_tabs', group: 'report', name: '签单未回', desc: '查看待回款签单台账并登记回款入账', icon: 'member_txn', live: true, staff: false, liveOnly: true },
-  { id: 'audit_log', group: 'report', name: '风控与验收', desc: '验收交班盲盘单与核查退品赠酒风控日志', icon: 'wine_audit', live: true, staff: false, liveOnly: true },
-  { id: 'closing_poster', group: 'report', name: '打烊战报', desc: '生成脱敏版今晚营业战报海报，一键发圈', icon: 'rpt_biz', live: true, staff: false, liveOnly: true },
-  { id: 'rpt_goods', group: 'report', name: '商品售卖状况', desc: '查看商品销售金额、赠送、验券与单品出品排行', icon: 'rpt_sales', live: true, staff: false },
+  { id: 'rpt_goods', group: 'report', name: '商品状况', desc: '查看商品销售金额、赠送、验券与单品出品排行', icon: 'rpt_sales', live: true, staff: false },
   { id: 'rpt_mkt', group: 'report', name: '营销业绩', desc: '营销业绩报表，追踪礼券、活动与带单转化', icon: 'rpt_mkt', live: true, staff: false },
-  { id: 'rpt_staff', group: 'report', name: '服务员业绩', desc: '服务员业绩报表，核算点单计提与固定提成', icon: 'rpt_staff', live: true, staff: false },
+  { id: 'rpt_staff', group: 'report', name: '点单业绩', desc: '点单业绩报表，核算点单计提与固定提成', icon: 'rpt_staff', live: true, staff: false },
+  { id: 'rpt_promo', group: 'report', name: '促销报表', desc: '按桌台与人员/部门树汇总促销金额与提成', icon: 'discount', live: true, staff: false },
+  { id: 'rpt_discount', group: 'report', name: '优惠汇总', desc: '核查代金券、折扣、抹零及礼券发券与核销', icon: 'voucher', live: true, staff: false },
   { id: 'rpt_order', group: 'report', name: '订单报表', desc: '按营业日回溯全部结清与退款单', icon: 'rpt_order', live: true, staff: false },
   { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因、月度限额与金额', icon: 'rpt_gift', live: true, staff: false },
   { id: 'ai_copilot', group: 'report', name: 'AI副驾驶', desc: '智能叫回熟客、查账异动与建议', icon: 'ai_copilot', live: false, staff: false, accent: true },
-  // 员工 (4)
+  { id: 'credit_tabs', group: 'report', name: '签单未回', desc: '查看待回款签单台账并登记回款入账', icon: 'member_txn', live: true, staff: false, liveOnly: true },
+  // 员工 (5；v1.4.0 #17 新增员工审批直达入口)
   { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '工号、部门归属、月度赠额与操作日志', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
+  { id: 'staff_apply', group: 'staff', name: '员工审批', desc: '审核员工自助注册申请并支持批量通过/拒绝', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '多级树形部门、订台与提成开关配置', icon: 'dept_mgr', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '6 大区精细权限矩阵与金额隐私遮罩', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
-  { id: 'comm_rule', group: 'staff', name: '提成规则', desc: '服务员阶梯提成比例与单品固定提成', icon: 'rpt_staff', live: true, staff: false, needShopAdmin: true, liveOnly: true },
-  // 门店 (11；v1.3.0 #15 开台例送已迁入桌台管理顶栏)
+  { id: 'comm_rule', group: 'staff', name: '提成规则', desc: '点单业绩阶梯提成比例与单品固定提成', icon: 'rpt_staff', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  // 门店 (14；v1.3.0 #15 开台例送已迁入桌台管理顶栏；v1.4.0 #10 记现金支出/风控验收/打烊战报迁入门店)
   { id: 'shift_close', group: 'shop', name: '交班盲盘', desc: '实点当班现金并提交盲盘交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
+  { id: 'cash_expense', group: 'shop', name: '记现金支出', desc: '登记冰块、水果、采购等当班零散现金支出', icon: 'pay_way', live: true, staff: true, needCash: true },
   { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
-  { id: 'signer_mgr', group: 'shop', name: '常用签单人', desc: '维护股东、常客与协议挂账白名单', icon: 'member_list', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'audit_log', group: 'shop', name: '风控与验收', desc: '验收交班盲盘单与核查退品赠酒风控日志', icon: 'wine_audit', live: true, staff: false, liveOnly: true },
+  { id: 'closing_poster', group: 'shop', name: '打烊战报', desc: '生成脱敏版今晚营业战报海报，一键发圈', icon: 'rpt_biz', live: true, staff: false, liveOnly: true },
+  // v1.4.0 #21（K3）：签单人已收口为员工额度模型，工作台隐藏「常用签单人」入口（保留后端只读兼容）
   { id: 'shop_set', group: 'shop', name: '门店设置', desc: '门店资料、定位营业时段、宣传图与证照公示', icon: 'shop_set', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'param_set', group: 'shop', name: '参数设置', desc: '自动抹零、审批开关、桌台配色与定时清台日结', icon: 'param_set', live: true, staff: false, needShopAdmin: true },
   { id: 'pay_way', group: 'shop', name: '支付方式', desc: '收银/扫码开关、业绩占比、计入实收与自定义收款', icon: 'pay_way', live: true, staff: false, needShopAdmin: true },
@@ -137,7 +141,7 @@ export const WB_PRESET_CARDS: WbPresetCardDef[] = [
     name: '财务报表',
     drawerName: '财务卡片',
     icon: 'rpt_biz',
-    featureIds: ['rpt_biz', 'rpt_table', 'rpt_order', 'rpt_goods', 'rpt_mkt', 'rpt_staff', 'rpt_gift', 'member_txn'],
+    featureIds: ['rpt_biz', 'rpt_daily', 'rpt_table', 'rpt_order', 'rpt_goods', 'rpt_mkt', 'rpt_staff', 'rpt_promo', 'rpt_discount', 'rpt_gift', 'member_txn'],
     labelOverrides: {
       member_txn: '会员交易记录',
     },
@@ -156,29 +160,61 @@ export const MAX_WB_PINS = 20
 export const DEFAULT_BOSS_PINS = ['wine_mgr', 'wine_take', 'goods', 'time_window', 'member_add', 'topup', 'table_mgr', 'rpt_biz', 'closing_poster']
 export const DEFAULT_STAFF_PINS = ['wine_mgr', 'wine_take', 'member_add', 'topup', 'wine_status', 'wine_vault']
 
+const REPORT_SENSITIVE_IDS = new Set([
+  'rpt_biz', 'rpt_daily', 'rpt_table', 'rpt_goods', 'rpt_sales', 'rpt_output', 'rpt_mkt', 'rpt_staff',
+  'rpt_promo', 'rpt_discount', 'rpt_order', 'rpt_gift',
+  'credit_tabs', 'audit_log', 'closing_poster', 'member_txn',
+])
+
+function canOpenReportTile(moduleIds: string[]): boolean {
+  if (!live.on) return true
+  if (!view.ownOrPhone) return false
+  if (me.owner || me.readOnly) return true
+  const wbAllow = shopWbAllow()
+  if (wbAllow !== null) {
+    return moduleIds.some((id) => wbAllow.includes(id))
+  }
+  return !!view.boardData
+}
+
 export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   const s = coreState as any
   if (f.liveOnly && !live.on) return false
-  // 1.1.0 Batch 2：职位自定义工作台模块白名单（非店主且显式配置了数组时生效；向下兼容旧 rpt_sales/rpt_output 映射 rpt_goods）
-  const wbAllow = live.on && !me.owner && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+  // 1.4.0 #18/#19 (Helium P0-5)：OWNER-only 高危项（pay_way / comm_rule / param_set）对非店主严禁强开假入口防 403
+  if (live.on && !me.owner && !me.readOnly && OWNER_ONLY_WB_MODULES.includes(f.id as any)) {
+    return false
+  }
+  // 公用平板锁屏红线（Helium L3 P1-1）：报表、风控与会员交易记录在公用平板未解锁前（无论是否配置白名单或店主登录）一律隐藏
+  if (live.on && REPORT_SENSITIVE_IDS.has(f.id) && !view.ownOrPhone) {
+    return false
+  }
+  // 1.4.0 #18：职位自定义工作台模块白名单（非店主且显式配置了数组时生效；向下兼容旧 rpt_sales/rpt_output 映射 rpt_goods）
+  const wbAllow = live.on && !me.owner && !me.readOnly && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
     ? me.perms.extPerms.workbenchModules
     : null
-  const wbMatched = !wbAllow
-    || wbAllow.includes(f.id)
-    || (f.id === 'rpt_goods' && (wbAllow.includes('rpt_sales') || wbAllow.includes('rpt_output')))
-  if (!wbMatched) return false
+  if (wbAllow !== null) {
+    const wbMatched = wbAllow.includes(f.id)
+      || (f.id === 'rpt_goods' && (wbAllow.includes('rpt_sales') || wbAllow.includes('rpt_output')))
+    if (!wbMatched) return false
+    if (f.id === 'wine_audit' && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
+    if (f.needMemberModule && (s.canCash === false || !s.memberOn)) return false
+    if (f.needCash && (s.canCash === false || !me.perms.canCash)) return false
+    if (f.needShift && !me.perms.canShift) return false
+    return true
+  }
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
   if (f.id === 'discount' && live.on && !shopCanPromo()) return false
   const canPromoTile = f.id === 'discount' && live.on && shopCanPromo()
-  const isBoardReportTile = f.id === 'rpt_biz' || f.id === 'rpt_table' || f.id === 'rpt_goods' || f.id === 'rpt_sales' || f.id === 'rpt_output' || f.id === 'rpt_staff' || f.id === 'rpt_gift'
+  const isBoardReportTile = f.id === 'rpt_biz' || f.id === 'rpt_daily' || f.id === 'rpt_table' || f.id === 'rpt_goods'
+    || f.id === 'rpt_sales' || f.id === 'rpt_output' || f.id === 'rpt_staff' || f.id === 'rpt_promo'
+    || f.id === 'rpt_discount' || f.id === 'rpt_gift'
   if (isBoardReportTile && live.on && !view.boardData) return false
-  const canBoardReportTile = isBoardReportTile && live.on && view.boardData && wbMatched
+  const canBoardReportTile = isBoardReportTile && live.on && view.boardData
   const isStockTile = f.id === 'stock' || f.id === 'stock_in' || f.id === 'stock_out' || f.id === 'stock_check'
   const canStockTile = isStockTile && live.on && (
     shopCan()
     || !!(me.perms && me.perms.canSeeBooks)
     || !!(me.perms && me.perms.extPerms && me.perms.extPerms.approveStock)
-    || !!(wbAllow && wbAllow.includes(f.id))
   )
   if (f.needShopAdmin && live.on && !shopCan() && !canStockTile) return false
   if (f.needCash && live.on && !me.owner && (s.canCash === false || !me.perms.canCash)) return false
@@ -304,7 +340,8 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       return 'handled'
     case 'member_txn':
       if (!live.on) { showToast('会员交易记录：登录真账号以后才能用', true); return 'handled' }
-      openSubShopOverlay('MemberTxnModal', {})
+      if (!view.ownOrPhone) { showToast('当前公用平板已锁定，请先在「我的」解锁后再看会员交易记录', true); return 'handled' }
+      uni.navigateTo({ url: '/sub-report/member-txn/index' })
       return 'handled'
     case 'member_coupon':
       if (!live.on) { showToast('会员发券：登录真账号以后才能用', true); return 'handled' }
@@ -312,7 +349,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       return 'handled'
     case 'topup':
     case 'voucher':
-      if (live.on && shopCan()) openShopScreen('rules', { mode: 'topup' })
+      if (live.on && shopCanModule('voucher', 'topup')) openShopScreen('rules', { mode: 'topup' })
       else openMemberSheet()
       return 'handled'
     case 'discount':
@@ -360,7 +397,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       return 'handled'
     case 'rpt_biz':
       if (live.on) {
-        if (!view.boardData) {
+        if (!canOpenReportTile(['rpt_biz'])) {
           showToast('当前职位未开启经营报表查看权限，请联系店主', true)
           return 'handled'
         }
@@ -369,9 +406,45 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       }
       openV63ReconModal()
       return 'handled'
+    case 'rpt_daily':
+      if (live.on) {
+        if (!canOpenReportTile(['rpt_daily'])) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: '/sub-report/daily-summary/index' })
+        return 'handled'
+      }
+      switchTab('dashboard')
+      showToast('演示模式：请登录真店账号查看「每日营业汇总」')
+      return 'handled'
+    case 'rpt_promo':
+      if (live.on) {
+        if (!canOpenReportTile(['rpt_promo'])) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: '/sub-report/promo/index' })
+        return 'handled'
+      }
+      switchTab('dashboard')
+      showToast('演示模式：请登录真店账号查看「促销报表」')
+      return 'handled'
+    case 'rpt_discount':
+      if (live.on) {
+        if (!canOpenReportTile(['rpt_discount'])) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: '/sub-report/discount/index' })
+        return 'handled'
+      }
+      switchTab('dashboard')
+      showToast('演示模式：请登录真店账号查看「优惠汇总」')
+      return 'handled'
     case 'rpt_table':
       if (live.on) {
-        if (!view.boardData) {
+        if (!canOpenReportTile(['rpt_table'])) {
           showToast('当前职位未开启经营报表查看权限，请联系店主', true)
           return 'handled'
         }
@@ -403,7 +476,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'rpt_sales':
     case 'rpt_output':
       if (live.on) {
-        if (!view.boardData) {
+        if (!canOpenReportTile(['rpt_goods', 'rpt_sales', 'rpt_output'])) {
           showToast('当前职位未开启经营报表查看权限，请联系店主', true)
           return 'handled'
         }
@@ -415,7 +488,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       return 'handled'
     case 'rpt_staff':
       if (live.on) {
-        if (!view.boardData) {
+        if (!canOpenReportTile(['rpt_staff'])) {
           showToast('当前职位未开启经营报表查看权限，请联系店主', true)
           return 'handled'
         }
@@ -423,11 +496,11 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
         return 'handled'
       }
       switchTab('dashboard')
-      showToast('演示模式：请登录真店账号查看「服务员业绩」')
+      showToast('演示模式：请登录真店账号查看「点单业绩」')
       return 'handled'
     case 'rpt_gift':
       if (live.on) {
-        if (!view.boardData) {
+        if (!canOpenReportTile(['rpt_gift'])) {
           showToast('当前职位未开启经营报表查看权限，请联系店主', true)
           return 'handled'
         }
@@ -447,6 +520,13 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'staff_mgr':
       if (live.on) uni.navigateTo({ url: '/sub-manage/staff/index?tab=staff' })
       else openShopScreen('staff')
+      return 'handled'
+    case 'staff_apply':
+      if (!live.on) {
+        showToast('员工审批需登录真门店账号使用', true)
+        return 'handled'
+      }
+      uni.navigateTo({ url: '/sub-manage/staff/index?tab=apply' })
       return 'handled'
     case 'role_mgr':
       if (live.on) uni.navigateTo({ url: '/sub-manage/staff/index?tab=roles' })
@@ -484,8 +564,8 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       uni.navigateTo({ url: '/sub-manage/sms-log/index' })
       return 'handled'
     case 'param_set':
-      if (live.on && !shopCan()) {
-        showToast('参数设置仅店主/店长可用', true)
+      if (live.on && !me.owner) {
+        showToast('参数设置仅店主可用', true)
         return 'handled'
       }
       if (live.on) {

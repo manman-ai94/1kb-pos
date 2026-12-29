@@ -22,7 +22,7 @@ before(async () => {
   const [tableId] = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'K', start: 1, count: 1, seats: 2 }), '建桌台')
   const cat = ok(await post(A, '/bar/category/create', { name: '招牌' }), '建分类')
   const gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
-  const orderId = ok(await post(A, '/bar/order/open', { tableId, guests: 2 }), '开台（顺带开班）')
+  const orderId = ok(await post(A, '/bar/order/open', { tableId, guests: 2, staffId: A.userId }), '开台（顺带开班）')
   ok(await post(A, '/bar/order/place', { orderId, items: [{ productId: gt, quantity: 1 }], requestId: rid() }), '点单')
   ok(await post(A, '/bar/pay/pay', { orderId, method: 3, amount: 6800, requestId: rid() }), '收现金（结清）')
   // 把这一单的钱和结清记录挪到昨天那个营业日（班还是今天的，所以"今天"不变）

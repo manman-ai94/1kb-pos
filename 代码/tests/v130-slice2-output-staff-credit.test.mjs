@@ -262,7 +262,7 @@ test('3) #14b 员工挂账开关校验 + 职位双控 + 店主免限 + 超额拦
   const defStaff = await loginV2(A, defRes)
   const o0 = await openAndOrder(defStaff, prod1, 1) // ¥60
   fail(await post(defStaff, '/bar/pay/credit-sign', {
-    orderId: o0, signer: '张总', requestId: rid(),
+    orderId: o0, creditStaffUserId: defStaff.userId, requestId: rid(),
   }), CREDIT_SIGN_DISABLED, '员工未开启挂账开关必须拦截')
 
   // 职位 tableCreditSign=false + 员工开启挂账 -> 双开关协同，仍必拦！
@@ -275,13 +275,13 @@ test('3) #14b 员工挂账开关校验 + 职位双控 + 店主免限 + 超额拦
   }), '建职位关员工开账号')
   const noSignStaff = await loginV2(A, noSignRes)
   fail(await post(noSignStaff, '/bar/pay/credit-sign', {
-    orderId: o0, signer: '张总', requestId: rid(),
+    orderId: o0, creditStaffUserId: noSignStaff.userId, requestId: rid(),
   }), PERM_DENIED, '职位关 tableCreditSign 时即使员工开关开也必拦')
 
   // 店主免限：直接签大额单（¥600）并回款
   const oBoss = await openAndOrder(A, prod1, 10) // ¥600
   const bossTab = ok(await post(A, '/bar/pay/credit-sign', {
-    orderId: oBoss, signer: '大客户', clearTable: true, requestId: rid(),
+    orderId: oBoss, creditStaffUserId: A.userId, clearTable: true, requestId: rid(),
   }), '店主免限签单 ¥600')
   ok(await post(A, '/bar/pay/credit-repay', { id: bossTab, method: 3, requestId: rid() }), '店主签单回款')
 
@@ -301,21 +301,21 @@ test('3) #14b 员工挂账开关校验 + 职位双控 + 店主免限 + 超额拦
 
   // 第 1 笔签单 ¥60（o0 原单）-> 成功，在途 6000 / 剩 4000
   const tab1 = ok(await post(staffC, '/bar/pay/credit-sign', {
-    orderId: o0, signer: '王总', clearTable: true, requestId: rid(),
+    orderId: o0, creditStaffUserId: staffC.userId, clearTable: true, requestId: rid(),
   }), '员工 C 签第 1 笔 ¥60')
   await checkFlight(6000, 4000)
 
   // 第 2 笔 ¥60（合计 12000 > 10000）-> 超额拦截 CREDIT_SIGN_CAP_EXCEEDED，在途不变！
   const o2 = await openAndOrder(staffC, prod1, 1) // ¥60
   fail(await post(staffC, '/bar/pay/credit-sign', {
-    orderId: o2, signer: '李总', requestId: rid(),
+    orderId: o2, creditStaffUserId: staffC.userId, requestId: rid(),
   }), CREDIT_SIGN_CAP_EXCEEDED, '60+60=120 超 100 元上限必须拦截')
   await checkFlight(6000, 4000)
 
   // 第 3 笔 ¥40（精准压线 6000 + 4000 = 10000）-> 成功，在途 10000 / 剩 0
   const o3 = await openAndOrder(staffC, prod2, 1) // ¥40
   const tab3 = ok(await post(staffC, '/bar/pay/credit-sign', {
-    orderId: o3, signer: '赵总', clearTable: true, requestId: rid(),
+    orderId: o3, creditStaffUserId: staffC.userId, clearTable: true, requestId: rid(),
   }), '员工 C 压线签 ¥40')
   await checkFlight(10000, 0)
 
@@ -323,7 +323,7 @@ test('3) #14b 员工挂账开关校验 + 职位双控 + 店主免限 + 超额拦
   ok(await post(A, '/bar/pay/credit-repay', { id: tab1, method: 1, requestId: rid() }), '回款 tab1 释放 ¥60')
   await checkFlight(4000, 6000)
   const tab2 = ok(await post(staffC, '/bar/pay/credit-sign', {
-    orderId: o2, signer: '李总', clearTable: true, requestId: rid(),
+    orderId: o2, creditStaffUserId: staffC.userId, clearTable: true, requestId: rid(),
   }), '回款释放后签 o2 ¥60 应成功')
   await checkFlight(10000, 0)
 
@@ -364,9 +364,9 @@ test('4) #14b 挂账并发悲观锁（6 路不同订单并发撞击 ¥100 上限
   }
 
   // 6 路并发同时发起不同订单的签单挂账请求
-  const rs = await Promise.all(oids.map((oid, idx) =>
+  const rs = await Promise.all(oids.map((oid) =>
     post(racer, '/bar/pay/credit-sign', {
-      orderId: oid, signer: '并发客' + idx, clearTable: true, requestId: rid(),
+      orderId: oid, creditStaffUserId: racer.userId, clearTable: true, requestId: rid(),
     })
   ))
   const okCount = rs.filter((r) => r.code === 0).length
@@ -436,7 +436,7 @@ test('5) Helium 红队回归：全入口防越权（status/老update/batch-gift-
   // 3) repayCredit vs refundAll 同单并发竞态：双方必有一方成、另一方失败，credit_in_flight 精准释放 1 次且不为负
   const oidRace = await openAndOrder(mgr2, prod1, 1) // ¥60
   const tabRace = ok(await post(mgr2, '/bar/pay/credit-sign', {
-    orderId: oidRace, signer: '竞态客', clearTable: true, requestId: rid(),
+    orderId: oidRace, creditStaffUserId: mgr2.userId, clearTable: true, requestId: rid(),
   }), '签竞态单 ¥60')
   assert.equal(ok(await get(A, '/bar/staff/list'), '查在途').find((x) => x.userId === mgr2.userId).creditInFlight, 6000)
   const [rRepay, rRefund] = await Promise.all([

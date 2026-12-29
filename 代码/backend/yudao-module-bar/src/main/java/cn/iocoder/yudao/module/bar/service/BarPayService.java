@@ -269,6 +269,11 @@ public class BarPayService {
     @Resource
     private BarStaffNameService staffNameService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffService staffService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarLiveEventMapper liveEventMapper;
+    @Resource
     private BarShopSettingService shopSettingService;
     @Resource
     private BarPayMethodService payMethodService;
@@ -1006,6 +1011,16 @@ public class BarPayService {
             sum += Boolean.TRUE.equals(item.getSwapDiffPending())
                     ? nz(item.getSwapDiffAmount())
                     : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
+        }
+        // 1.4.0 #4（Carbon P2-1）：复台已结批次（settled_mark=1）禁止参与会员卡按品分账，杜绝并发/直调写脏 paid_mark
+        Set<Long> pickedBatchIds = pickedItems.stream()
+                .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (!pickedBatchIds.isEmpty()) {
+            for (BarOrderBatchDO b : batchMapper.selectBatchIds(pickedBatchIds)) {
+                if (b != null && Boolean.TRUE.equals(b.getSettledMark())) {
+                    throw exception(SPLIT_ITEMS_INVALID);
+                }
+            }
         }
         Quote q = quote(order);
         requireNoIntersectingSplitPay(orderId, ids);
@@ -1782,6 +1797,14 @@ public class BarPayService {
                         }
                     }
                     voucherFit.fit(order);
+                    syncAutoWipeInTx(order);
+                    // 1.4.0 #4（K1 + Helium P0-1）：反结账/进行中撤款导致整单重新产生欠款时，复位批次 settled_mark=0
+                    if (quote(order).getRemaining() > 0) {
+                        batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                                .eq(BarOrderBatchDO::getOrderId, orderId)
+                                .eq(BarOrderBatchDO::getSettledMark, true)
+                                .set(BarOrderBatchDO::getSettledMark, false));
+                    }
                 }
                 opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_REFUND,
                         refund.getId(), "退款 ¥" + yuan(amount) + "（" + order.getTableNo() + " 桌 · " + reason.trim() + "）");
@@ -2378,7 +2401,17 @@ public class BarPayService {
                     : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                     .eq(BarOrderItemDO::getOrderId, orderId).in(BarOrderItemDO::getId, cleanIds));
             displayBuckets = memberPricingService.computeItemSelectionBuckets(picked);
-            if (hasIntersectingSplitPay(orderId, cleanIds)) {
+            Set<Long> pickedBatchIds = picked.stream()
+                    .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
+            if (!pickedBatchIds.isEmpty()) {
+                for (BarOrderBatchDO b : batchMapper.selectBatchIds(pickedBatchIds)) {
+                    if (b != null && Boolean.TRUE.equals(b.getSettledMark())) {
+                        overrideReject = "所选商品包含已结清批次，不能重复按品扣卡";
+                        break;
+                    }
+                }
+            }
+            if (overrideReject == null && hasIntersectingSplitPay(orderId, cleanIds)) {
                 overrideReject = "所选商品包含未结清的组合分账收款，请先按原组合结清或退款后再拆分";
             }
             int already = batchAlreadyPaid(orderId, mark);
@@ -2607,9 +2640,10 @@ public class BarPayService {
 
     /**
      * 结清：按住班次（没班自动开一班），状态改成已结账，记下结清时的应收、哪一班、几点，写一条结清记录（带上套餐部分、团购优惠）。
-     * 桌子还占着，要点"清台"才空；clearTable 而且还占着桌时顺手清台（结清并清台）。调用前这张单必须已经锁住
+     * 桌子还占着，要点"清台"才空；clearTable 而且还占着桌时顺手清台（结清并清台）。调用前这张单必须已经锁住。
+     * 1.4.0 #4（Helium P0-1 硬锁）：将本单当前有效非取消批次写 bar_order_batch.settled_mark=1，绝不碰 bar_order_item.paid_mark。
      */
-    private void close(BarOrderDO order, boolean clearTable) {
+    void close(BarOrderDO order, boolean clearTable) {
         Quote q = quote(order);
         // 防御：每一份套餐都要收了自己的券、且整单欠款归零无超收才能结（最后一道资金防线，防并发逃低消）
         if (q.getSetDue() != 0) {
@@ -2691,6 +2725,11 @@ public class BarPayService {
         order.setPayAmount(payable);
         order.setClosedShiftId(held.id());
         order.setClosedAt(now);
+        // 1.4.0 #4（K1 + Helium P0-1 硬锁）：仅置有效非取消批次 settled_mark=1，复台保留已结态；严禁复用 bar_order_item.paid_mark
+        batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getOrderId, order.getId())
+                .and(w -> w.isNull(BarOrderBatchDO::getPrepayCanceled).or().eq(BarOrderBatchDO::getPrepayCanceled, false))
+                .set(BarOrderBatchDO::getSettledMark, true));
         // 结清记录按结清那一刻的样子写：合计、优惠、套餐部分、团购优惠、应收、每样酒，班次、营业日、几点
         settleService.record(order, held, now);
         // 1.3.0 Slice 6A：事务提交后异步打印收银台结账单
@@ -3076,8 +3115,9 @@ public class BarPayService {
                             .eq(BarCreditTabDO::getId, tab.getId())
                             .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
                             .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID));
-                    if (affected == 1 && tab.getSignedBy() != null && nz(tab.getAmount()) > 0) {
-                        releaseByUser.merge(tab.getSignedBy(), nz(tab.getAmount()), Math::addExact);
+                    Long holderId = tab.getCreditStaffId() != null ? tab.getCreditStaffId() : tab.getSignedBy();
+                    if (affected == 1 && holderId != null && nz(tab.getAmount()) > 0) {
+                        releaseByUser.merge(holderId, nz(tab.getAmount()), Math::addExact);
                     }
                 }
                 orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
@@ -3460,7 +3500,8 @@ public class BarPayService {
         requireOpen(order);
         // P0-1 / P0-4：按品付款拦截待审退品、换品及多选超额赠送关联的全部商品行
         requireItemsNotPending(orderId, ids);
-        int sum = 0;
+        List<BarOrderItemDO> selectedItems = new ArrayList<>(ids.size());
+        Set<Long> batchIds = new HashSet<>();
         for (Long id : ids) {
             BarOrderItemDO item = itemMapper.selectById(id);
             int charge = item == null ? 0 : nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
@@ -3468,6 +3509,21 @@ public class BarPayService {
                     || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
                 throw exception(SPLIT_ITEMS_INVALID);
             }
+            selectedItems.add(item);
+            if (item.getBatchId() != null) {
+                batchIds.add(item.getBatchId());
+            }
+        }
+        // 1.4.0 #4（Carbon P1-2）：复台后原已结清批次（settled_mark=true）严禁再次进入按品分账写脏 item.paid_mark
+        if (!batchIds.isEmpty()) {
+            List<BarOrderBatchDO> batches = batchMapper.selectBatchIds(batchIds);
+            if (batches.stream().anyMatch(b -> b != null && Boolean.TRUE.equals(b.getSettledMark()))) {
+                throw exception(SPLIT_ITEMS_INVALID);
+            }
+        }
+        int sum = 0;
+        for (BarOrderItemDO item : selectedItems) {
+            int charge = nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
             sum += Boolean.TRUE.equals(item.getSwapDiffPending())
                     ? nz(item.getSwapDiffAmount())
                     : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
@@ -3537,7 +3593,8 @@ public class BarPayService {
         }
         requireOpen(order);
         requireItemsNotPending(orderId, ids);
-        int sum = 0;
+        List<BarOrderItemDO> selectedMixedItems = new ArrayList<>(ids.size());
+        Set<Long> mixedBatchIds = new HashSet<>();
         for (Long id : ids) {
             BarOrderItemDO item = itemMapper.selectById(id);
             int charge = item == null ? 0 : nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
@@ -3545,6 +3602,21 @@ public class BarPayService {
                     || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
                 throw exception(SPLIT_ITEMS_INVALID);
             }
+            selectedMixedItems.add(item);
+            if (item.getBatchId() != null) {
+                mixedBatchIds.add(item.getBatchId());
+            }
+        }
+        // 1.4.0 #4（Carbon P1-2）：复台后原已结清批次（settled_mark=true）严禁再次进入组合按品分账
+        if (!mixedBatchIds.isEmpty()) {
+            List<BarOrderBatchDO> batches = batchMapper.selectBatchIds(mixedBatchIds);
+            if (batches.stream().anyMatch(b -> b != null && Boolean.TRUE.equals(b.getSettledMark()))) {
+                throw exception(SPLIT_ITEMS_INVALID);
+            }
+        }
+        int sum = 0;
+        for (BarOrderItemDO item : selectedMixedItems) {
+            int charge = nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
             sum += Boolean.TRUE.equals(item.getSwapDiffPending())
                     ? nz(item.getSwapDiffAmount())
                     : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
@@ -4117,20 +4189,55 @@ public class BarPayService {
      * 签单挂账：把这张单单点部分还差的钱全部签掉，这张单就此结清（不清台）。返回签单的编号。
      * signer：谁签的（称呼）；note：备注。人人能点（签了谁、多少、谁经手的都记着，老板在看板"签单未回"里看得到）。
      */
-    @Transactional(rollbackFor = Exception.class)
-    public Long signCredit(Long orderId, String signer, String note, String requestId) {
-        return signCredit(orderId, signer, note, requestId, false);
+    /** 1.4.0 #21（K3）：本店可选挂账签单员工（在职启用且已开「挂账签单」的员工 + 店主免限） */
+    public record EligibleCreditStaff(Long userId, String name, String staffNo, boolean owner, boolean unlimited,
+                                      Integer creditSignCap, int creditInFlight, Integer creditLeft) {}
+
+    public List<EligibleCreditStaff> eligibleCreditStaff() {
+        List<cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO> users = staffService.getUserList();
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO> staffMap = new HashMap<>();
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO st : staffMapper.selectList()) {
+            if (st.getUserId() != null) {
+                staffMap.put(st.getUserId(), st);
+            }
+        }
+        List<EligibleCreditStaff> out = new ArrayList<>();
+        for (cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO u : users) {
+            if (u == null || u.getId() == null) {
+                continue;
+            }
+            if (!cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(u.getStatus())) {
+                continue;
+            }
+            Long uid = u.getId();
+            boolean isOwner = permService.isOwner(uid);
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO st = staffMap.get(uid);
+            if (!isOwner && (st == null || !Boolean.TRUE.equals(st.getCreditSignEnabled())
+                    || st.getCreditSignCap() == null || st.getCreditSignCap() <= 0)) {
+                continue;
+            }
+            String displayName = (u.getNickname() != null && !u.getNickname().isBlank())
+                    ? u.getNickname().trim() : (u.getUsername() != null ? u.getUsername().trim() : ("员工#" + uid));
+            String staffNo = st != null && st.getStaffNo() != null ? st.getStaffNo().trim() : "";
+            Integer cap = isOwner ? null : st.getCreditSignCap();
+            int inFlight = isOwner ? 0 : Math.max(0, nz(st.getCreditInFlight()));
+            Integer left = isOwner ? null : Math.max(0, cap - inFlight);
+            out.add(new EligibleCreditStaff(uid, displayName, staffNo, isOwner, isOwner, cap, inFlight, left));
+        }
+        out.sort(Comparator.comparing((EligibleCreditStaff s) -> !s.owner())
+                .thenComparing(Comparator.comparingInt((EligibleCreditStaff s) -> s.creditLeft() == null ? Integer.MAX_VALUE : s.creditLeft()).reversed())
+                .thenComparing(EligibleCreditStaff::userId));
+        return out;
     }
 
-    /** clearTable：签完单顺手清台（同上） */
     @Transactional(rollbackFor = Exception.class)
-    public Long signCredit(Long orderId, String signer, String note, String requestId, boolean clearTable) {
+    public Long signCredit(Long orderId, Long creditStaffUserId, String signer, String note, String requestId, boolean clearTable) {
         permService.requireTableExt(BarPermService.ExtPerms::getTableCreditSign, "签单挂账");
         BarOrderDO order = lockOrder(orderId);
         if (requestId != null) {
             BarCreditTabDO done = creditMapper.selectOne(BarCreditTabDO::getRequestId, requestId);
             if (done != null) {
-                if (done.getOrderId().equals(orderId)) {
+                if (done.getOrderId().equals(orderId) && Objects.equals(done.getCreditStaffId(), creditStaffUserId)) {
                     return done.getId();
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -4138,8 +4245,7 @@ public class BarPayService {
         }
         requireOpen(order);
         requireNoPendingVoid(orderId);
-        String who = signer == null ? "" : signer.trim();
-        if (who.isEmpty()) {
+        if (creditStaffUserId == null) {
             throw exception(CREDIT_SIGNER_EMPTY);
         }
         if (hasPending(orderId)) {
@@ -4153,13 +4259,22 @@ public class BarPayService {
         if (amount <= 0) {
             throw exception(CREDIT_NOTHING);
         }
+        // 1.4.0 #21（K3 + Helium P2-7）：按主键单查校验被选中挂账员工归属当前租户且在职启用（不扫全店用户表）
+        cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO targetUser = staffService.getTenantUser(creditStaffUserId);
+        if (targetUser == null) {
+            throw exception(ORDER_STAFF_INVALID);
+        }
+        if (!cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(targetUser.getStatus())) {
+            throw exception(CREDIT_SIGN_DISABLED);
+        }
+        String displayName = (targetUser.getNickname() != null && !targetUser.getNickname().isBlank())
+                ? targetUser.getNickname().trim() : (targetUser.getUsername() != null ? targetUser.getUsername().trim() : ("员工#" + creditStaffUserId));
         BarShiftLock.Held held = shiftLock.hold("签单");
-        // 1.3.0 Slice 2 (#14b)：在 bar_order -> bar_shift 之后按 user_id 锁 bar_staff，原子校验并累加 credit_in_flight（店主免限）
-        Long signerUserId = SecurityFrameworkUtils.getLoginUserId();
-        if (!permService.current().isOwner()) {
+        // 1.4.0 #21（K3）：全仓锁序 bar_order -> bar_shift -> bar_staff(creditStaffUserId FOR UPDATE)，额度扣减主体改为被选中挂账员工（店主免限）
+        if (!permService.isOwner(creditStaffUserId)) {
             cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO staffRow = staffMapper.selectOne(
                     new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO>()
-                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getUserId, signerUserId)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getUserId, creditStaffUserId)
                             .last("FOR UPDATE"));
             if (staffRow == null || !Boolean.TRUE.equals(staffRow.getCreditSignEnabled())) {
                 throw exception(CREDIT_SIGN_DISABLED);
@@ -4178,11 +4293,12 @@ public class BarPayService {
         BarCreditTabDO tab = new BarCreditTabDO();
         tab.setOrderId(orderId);
         tab.setTableNo(order.getTableNo());
-        tab.setSigner(who.substring(0, Math.min(32, who.length())));
+        tab.setSigner(displayName.substring(0, Math.min(32, displayName.length())));
         tab.setAmount(amount);
         tab.setNote(note == null || note.isBlank() ? null : note.trim().substring(0, Math.min(100, note.trim().length())));
         tab.setStatus(BarCreditTabDO.STATUS_UNPAID);
         tab.setSignedBy(SecurityFrameworkUtils.getLoginUserId());
+        tab.setCreditStaffId(creditStaffUserId);
         tab.setSignedAt(LocalDateTime.now());
         tab.setShiftId(held.id());
         tab.setBizDate(held.bizDate());
@@ -4200,9 +4316,173 @@ public class BarPayService {
         close(order, clearTable);
         if (order.getReservePhone() != null && order.getReservePhone().matches("1\\d{10}")) {
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_CREDIT_SIGN, order.getReservePhone(),
-                    "您在本店" + order.getTableNo() + "桌已办理签单挂账 ¥" + yuan(amount) + "（签单人：" + signer.trim() + "）。", tab.getId());
+                    "您在本店" + order.getTableNo() + "桌已办理签单挂账 ¥" + yuan(amount) + "（签单人：" + displayName + "）。", tab.getId());
         }
         return tab.getId();
+    }
+
+    /** 1.4.0 #20（K3 + Helium P0-2 & P0-3）：在已锁 bar_order 事务内按 id ASC 锁未回款签单行（必须先于 shiftLock.hold 调用） */
+    List<BarCreditTabDO> lockUnpaidCreditsInTx(Long orderId) {
+        return creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getOrderId, orderId)
+                .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                .orderByAsc(BarCreditTabDO::getId)
+                .last("FOR UPDATE"));
+    }
+
+    /**
+     * 1.4.0 #20（K3 + Helium P0-2 & P0-3）：在已持有 bar_order -> bar_credit_tab -> bar_shift 锁的事务内，
+     * 原子将未回款签单置 STATUS_REVOKED(3)、释放挂账人 credit_in_flight、清 order.creditAmount 并复位批次 settled_mark=0。
+     */
+    void revokeCreditTabsAndReleaseInTx(BarOrderDO order, List<BarCreditTabDO> unpaidTabs, String reason) {
+        if (unpaidTabs == null || unpaidTabs.isEmpty()) {
+            throw exception(CREDIT_NOT_UNPAID);
+        }
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        LocalDateTime now = LocalDateTime.now();
+        String cleanReason = (reason == null || reason.isBlank()) ? "撤销签单" : reason.trim();
+        if (cleanReason.length() > 120) {
+            cleanReason = cleanReason.substring(0, 120);
+        }
+        TreeMap<Long, Integer> releaseByUser = new TreeMap<>();
+        for (BarCreditTabDO tab : unpaidTabs) {
+            int affected = creditMapper.update(null, new LambdaUpdateWrapper<BarCreditTabDO>()
+                    .eq(BarCreditTabDO::getId, tab.getId())
+                    .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                    .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_REVOKED)
+                    .set(BarCreditTabDO::getRevokedBy, me)
+                    .set(BarCreditTabDO::getRevokedAt, now)
+                    .set(BarCreditTabDO::getRevokeReason, cleanReason));
+            if (affected != 1) {
+                throw exception(CREDIT_NOT_UNPAID);
+            }
+            Long holderId = tab.getCreditStaffId() != null ? tab.getCreditStaffId() : tab.getSignedBy();
+            if (holderId != null && nz(tab.getAmount()) > 0) {
+                releaseByUser.merge(holderId, nz(tab.getAmount()), Math::addExact);
+            }
+        }
+        releaseCreditInFlight(releaseByUser);
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getCreditAmount, 0));
+        order.setCreditAmount(0);
+        // 撤销签单后该单恢复未付，同步复位已结批次 settled_mark=0
+        batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getOrderId, order.getId())
+                .eq(BarOrderBatchDO::getSettledMark, true)
+                .set(BarOrderBatchDO::getSettledMark, false));
+    }
+
+    /**
+     * 1.4.0 #20（K3 + Helium P0-2 & P0-3）：在桌（或已结清未回款）主动撤销签单。
+     * 严格遵守全仓锁序：bar_order -> bar_credit_tab(FOR UPDATE) -> bar_shift -> bar_staff(ASC) -> bar_stock_balance(ASC)。
+     * 原子置 STATUS_REVOKED(3)、释放挂账员工额度、清 order.creditAmount、冲红 S_credit 并回补库存 XS(TL)、恢复 STATUS_OPEN。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void revokeCredit(Long orderId, Long tabId, String reason) {
+        Long targetOrderId = orderId;
+        if (targetOrderId == null && tabId != null) {
+            BarCreditTabDO seen = creditMapper.selectById(tabId);
+            if (seen == null) {
+                throw exception(CREDIT_NOT_EXISTS);
+            }
+            targetOrderId = seen.getOrderId();
+        }
+        if (targetOrderId == null) {
+            throw exception(CREDIT_NOT_EXISTS);
+        }
+        // 1. 锁 bar_order
+        BarOrderDO order = lockOrder(targetOrderId);
+        // 1.4.0 #20（Carbon P0-1 硬锁）：物理桌已清台离桌（open_key == null）严禁走 revoke-credit 直接改回 STATUS_OPEN，
+        // 防止双机并发「清台+撤签」产生全端永久隐身的幽灵未结单锁死交班/日结；已清台签单必须通过「复台（reopen-table）」落回桌台
+        if (!order.isQuickOrder() && order.getOpenKey() == null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .invalidParamException("该桌已清台离桌，请通过「复台」撤销签单并恢复到桌台");
+        }
+        // 2. 锁 bar_credit_tab（先于 bar_shift，防 AB-BA 死锁并与 repayCredit 100% 同序互斥）
+        List<BarCreditTabDO> unpaidTabs = lockUnpaidCreditsInTx(targetOrderId);
+        if (order.getStatus() != BarOrderDO.STATUS_PAID || unpaidTabs.isEmpty()) {
+            throw exception(CREDIT_NOT_UNPAID);
+        }
+        if (tabId != null && unpaidTabs.stream().noneMatch(t -> tabId.equals(t.getId()))) {
+            throw exception(CREDIT_NOT_UNPAID);
+        }
+        if (refundMapper.selectCount(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getOrderId, targetOrderId)
+                .eq(BarRefundDO::getAfterSettle, true)) > 0) {
+            throw exception(REOPEN_HAS_REFUND);
+        }
+        BarOrderSettleDO settle = settleService.latestSettle(targetOrderId);
+        if (settle == null || !Boolean.TRUE.equals(settle.getCreditPending())) {
+            throw exception(CREDIT_NOT_UNPAID);
+        }
+        // 3. 锁 bar_shift 并校验反结账/撤销权限（本班 owner || canRefund，跨班 owner）
+        BarShiftLock.Held held = shiftLock.hold("撤销签单");
+        permService.requireReopen(settle.getShiftId() != null && settle.getShiftId().equals(held.id()));
+        // 4. 锁 bar_staff(ASC) 释放额度、置 STATUS_REVOKED(3)、清 credit_amount、复位 settled_mark=0
+        String cleanReason = (reason == null || reason.isBlank()) ? "收银台撤销签单" : reason.trim();
+        int revokedSum = unpaidTabs.stream().mapToInt(t -> nz(t.getAmount())).sum();
+        revokeCreditTabsAndReleaseInTx(order, unpaidTabs, cleanReason);
+        // 5. 冲红 S_credit 并自动按 product_id ASC 回补库存 XS -> TL
+        settleService.reverse(settle, held);
+        // 6. 恢复订单为 STATUS_OPEN（保持原 open_key 不变，在桌留桌可继续重收款）
+        int reopenCount = (order.getReopenCount() == null ? 0 : order.getReopenCount()) + 1;
+        LocalDateTime now = LocalDateTime.now();
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        liveEventMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO::getOrderId, targetOrderId)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO.STATUS_OPEN)
+                .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO.STATUS_DONE)
+                .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO::getHandledBy, me)
+                .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO::getHandledAt, now));
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, targetOrderId)
+                .set(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .set(BarOrderDO::getCreditAmount, 0)
+                .set(BarOrderDO::getPayAmount, null)
+                .set(BarOrderDO::getClosedAt, null)
+                .set(BarOrderDO::getClosedShiftId, null)
+                .set(BarOrderDO::getReopenCount, reopenCount)
+                .set(BarOrderDO::getReopenedAt, now)
+                .set(BarOrderDO::getReopenedBy, me));
+        order.setStatus(BarOrderDO.STATUS_OPEN);
+        order.setCreditAmount(0);
+        order.setPayAmount(null);
+        order.setClosedAt(null);
+        order.setClosedShiftId(null);
+        order.setReopenCount(reopenCount);
+        order.setReopenedAt(now);
+        order.setReopenedBy(me);
+        voucherFit.fit(order);
+        syncAutoWipeInTx(order);
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_REFUND,
+                targetOrderId, "撤销签单 ¥" + yuan(revokedSum) + "（" + order.getTableNo() + " 桌 · " + cleanReason + "）");
+    }
+
+    /** 1.4.0 #20：查询某单当前未回款签单明细（供结账页「已结账记录」与桌台详情展示撤销入口） */
+    public List<BarCreditTabDO> unpaidCreditTabsOfOrder(Long orderId) {
+        if (orderId == null) {
+            return List.of();
+        }
+        return creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getOrderId, orderId)
+                .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                .orderByDesc(BarCreditTabDO::getId));
+    }
+
+    /** 1.4.0 #20：批量查询订单未回款签单挂账人名称（供复台候选列表展示二次确认提示） */
+    public Map<Long, String> unpaidCreditSignerOf(Collection<Long> orderIds) {
+        Map<Long, String> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                        .in(BarCreditTabDO::getOrderId, orderIds)
+                        .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                        .orderByDesc(BarCreditTabDO::getId))
+                .forEach(t -> out.putIfAbsent(t.getOrderId(), t.getSigner()));
+        return out;
     }
 
     /**
@@ -4296,8 +4576,9 @@ public class BarPayService {
         if (affected != 1) {
             throw exception(CREDIT_NOT_UNPAID);
         }
-        if (tab.getSignedBy() != null && nz(tab.getAmount()) > 0) {
-            releaseCreditInFlight(Map.of(tab.getSignedBy(), nz(tab.getAmount())));
+        Long holderId = tab.getCreditStaffId() != null ? tab.getCreditStaffId() : tab.getSignedBy();
+        if (holderId != null && nz(tab.getAmount()) > 0) {
+            releaseCreditInFlight(Map.of(holderId, nz(tab.getAmount())));
         }
         if (order.getReservePhone() != null && order.getReservePhone().trim().matches("1\\d{10}")) {
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_CREDIT_REPAY, order.getReservePhone().trim(),
@@ -4339,10 +4620,10 @@ public class BarPayService {
         }
     }
 
-    /** 签单账本：没回款的在前、新的在前；最多 200 条 */
+    /** 签单账本：没回款的在前、新的在前；最多 200 条（剔除作废 STATUS_VOID 与主动撤销 STATUS_REVOKED） */
     public List<BarCreditTabDO> creditTabs() {
         return creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
-                .ne(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID)
+                .in(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID, BarCreditTabDO.STATUS_REPAID)
                 .orderByAsc(BarCreditTabDO::getStatus).orderByDesc(BarCreditTabDO::getId).last("LIMIT 200"));
     }
 
@@ -4394,14 +4675,15 @@ public class BarPayService {
         return out;
     }
 
-    /** 几张单各自一共签过多少（没回款的、回了款的都算，作废的不算），单位：分。今日订单里"签单"那一行用 */
+    /** 几张单各自一共签过多少（没回款的、回了款的都算，作废与主动撤销的不算），单位：分。今日订单里"签单"那一行用 */
     public Map<Long, Integer> signedOf(Collection<Long> orderIds) {
         Map<Long, Integer> out = new HashMap<>();
         if (orderIds == null || orderIds.isEmpty()) {
             return out;
         }
         creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
-                        .in(BarCreditTabDO::getOrderId, orderIds).ne(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID))
+                        .in(BarCreditTabDO::getOrderId, orderIds)
+                        .in(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID, BarCreditTabDO.STATUS_REPAID))
                 .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
         return out;
     }

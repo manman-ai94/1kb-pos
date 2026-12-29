@@ -6,15 +6,18 @@ import { enforceColdStartPublicLock } from '@/utils/devicePrefs'
 
 export type ReportReadyState = 'ok' | 'denied' | 'redirect' | 'error'
 
-/** 校验当前登录账号是否具备指定报表模块查看权限（严格协同 view.boardData 与 workbenchModules 白名单） */
+/** 校验当前登录账号是否具备指定报表模块查看权限（1.4.0 #18：严守公用平板 view.ownOrPhone 锁屏红线，显式白名单直接按命中放行） */
 export function hasReportPerm(moduleIds: string[]): boolean {
   if (!me.loaded) return true
-  if (!view.boardData) return false
+  if (!view.ownOrPhone) return false
   if (me.owner || me.readOnly) return true
   const wb = me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
     ? me.perms.extPerms.workbenchModules
     : null
-  return !wb || moduleIds.some((id) => wb.includes(id))
+  if (wb !== null) {
+    return moduleIds.some((id) => wb.includes(id))
+  }
+  return !!view.boardData
 }
 
 /**
@@ -90,6 +93,7 @@ export interface BizReportResp {
   discountAmount: number
   rateOff: number
   reduceOff: number
+  voucherOff?: number
   promoOff: number
   wipeOff: number
   memberPriceOff: number
@@ -116,6 +120,9 @@ export interface GoodsCategoryRow {
   id: number
   name: string
   itemCount: number
+  soldQty: number
+  giftQty: number
+  couponQty: number
   totalQty: number
   grossAmount: number
   netAmount: number
@@ -193,6 +200,14 @@ export interface TableStatusOrderItemRow {
   combo: boolean
 }
 
+export interface PaidBreakdownRow {
+  label: string
+  method: number
+  payMethodId: number | null
+  groupon: boolean
+  amount: number
+}
+
 export interface TableStatusOrderRow {
   orderId: number
   orderNo: string
@@ -203,6 +218,8 @@ export interface TableStatusOrderRow {
   status: number
   statusText: string
   staffName: string
+  waiterNames: string[]
+  paidBreakdown: PaidBreakdownRow[]
   consumeAmount: number
   paidAmount: number
   pendingPayAmount: number
@@ -231,6 +248,11 @@ export interface TableStatusRow {
   turnoverCount: number
   subOrderCount: number
   guests: number
+  staffNames: string[]
+  waiterNames: string[]
+  paidBreakdown: PaidBreakdownRow[]
+  hasOpenOrder?: boolean
+  settled: boolean
   orders: TableStatusOrderRow[]
 }
 
@@ -414,6 +436,237 @@ export interface GiftReportResp {
   list: GiftStaffRow[]
 }
 
+// ---------- 1.4.0 #12 每日营业汇总表 ----------
+
+export interface DailySummaryRow {
+  bizDate: string
+  orderCount: number
+  turnover: number
+  actualRev: number
+  cardTopup: number
+  memberSpend: number
+  memberPrincipalSpend: number
+  memberGiftSpend: number
+  totalReceived: number
+  wxRev: number
+  aliRev: number
+  cashRev: number
+  meituanRev: number
+  douyinRev: number
+  otherRev: number
+  nonRevAmount: number
+  hasData: boolean
+}
+
+export interface DailySummaryReportResp {
+  today: string
+  fromDate: string
+  toDate: string
+  bizPeriodLabel: string
+  totalDays: number
+  activeDays: number
+  memberModuleOn: boolean
+  summary: DailySummaryRow
+  days: DailySummaryRow[]
+}
+
+// ---------- 1.4.0 #13 促销报表 ----------
+
+export interface ReportFilterOption {
+  id: number
+  label: string
+}
+
+export interface PromoLineRow {
+  orderId: number
+  orderNo: string
+  tableNo: string
+  subNo: number
+  settled: boolean
+  bizDate: string
+  orderedAt: number | string | null
+  itemId: number | null
+  productId: number
+  productName: string
+  specText: string
+  promoterId: number
+  promoterName: string
+  quantity: number
+  promoAmount: number
+  promoCommMode: number
+  fixedCommission: number | null
+  rateCommission: number | null
+  totalCommission: number | null
+}
+
+export interface PromoTableRow {
+  tableNo: string
+  orderCount: number
+  itemCount: number
+  promoAmount: number
+  fixedCommission: number | null
+  rateCommission: number | null
+  totalCommission: number | null
+  items: PromoLineRow[]
+  orders: TableStatusOrderRow[]
+}
+
+export interface PromoStaffRow {
+  staffId: number
+  staffName: string
+  owner: boolean
+  staffNo: string
+  deptId: number
+  deptName: string
+  deptPath: string
+  orderCount: number
+  tableCount: number
+  itemCount: number
+  promoAmount: number
+  fixedCommission: number | null
+  rateCommission: number | null
+  totalCommission: number | null
+  items: PromoLineRow[]
+}
+
+export interface PromoTeamRow {
+  deptId: number
+  deptName: string
+  fullPath: string
+  parentId: number
+  depth: number
+  ancestorIds: number[]
+  hasChildren: boolean
+  memberCount: number
+  directMemberCount: number
+  orderCount: number
+  itemCount: number
+  promoAmount: number
+  fixedCommission: number | null
+  rateCommission: number | null
+  totalCommission: number | null
+  directMembers: PromoStaffRow[]
+}
+
+export interface PromoReportResp {
+  today: string
+  fromDate: string
+  toDate: string
+  bizPeriodLabel: string
+  maxRangeDays?: number
+  deptRestricted: boolean
+  perfModuleOn: boolean
+  showCommission: boolean
+  orderAmountMasked?: boolean
+  totalPromoAmount: number
+  totalPromoQty: number
+  totalCommission: number | null
+  totalFixedCommission: number | null
+  totalRateCommission: number | null
+  tableCount: number
+  staffCount: number
+  orderCount: number
+  tableOptions: string[]
+  staffOptions: ReportFilterOption[]
+  productOptions: ReportFilterOption[]
+  tables: PromoTableRow[]
+  staffList: PromoStaffRow[]
+  teamTree: PromoTeamRow[]
+}
+
+// ---------- 1.4.0 #14 优惠汇总表 ----------
+
+export interface DiscountItemRow {
+  orderId: number | null
+  orderNo: string
+  tableNo: string
+  bizDate: string
+  operatedAt: number | string | null
+  sourceTag: string
+  schemeName: string
+  amount: number
+  reversed: boolean
+}
+
+export interface DiscountCouponItemRow {
+  couponId: number
+  code: string
+  couponType: number
+  couponTypeText: string
+  couponName: string
+  faceValue: number
+  usedDiscountAmount: number
+  issueSource: number
+  issueSourceText: string
+  issueReason: string
+  memberName: string
+  phone: string
+  issuedAt: number | string | null
+  expireDate: string
+  usedAt: number | string | null
+  usedOrderId: number | null
+  usedOrderNo: string
+  usedByName: string
+  status: number
+  statusText: string
+}
+
+export interface DiscountCouponMemberRow {
+  cardId: number | null
+  memberName: string
+  phone: string
+  issuedCount: number
+  topupIssuedCount: number
+  manualIssuedCount: number
+  usedCount: number
+  unusedCount: number
+  otherCount: number
+  latestIssuedAt: number | string | null
+  usedCoupons: DiscountCouponItemRow[]
+  unusedCoupons: DiscountCouponItemRow[]
+}
+
+export interface DiscountCouponRedeemOrderRow {
+  orderId: number | null
+  orderNo: string
+  tableNo: string
+  bizDate: string
+  orderConsumeAmount: number
+  couponCount: number
+  productCouponCount: number
+  voucherCouponCount: number
+  voucherDiscountAmount: number
+  usedAt: number | string | null
+  memberName: string
+  phone: string
+  coupons: DiscountCouponItemRow[]
+}
+
+export interface DiscountReportResp {
+  today: string
+  fromDate: string
+  toDate: string
+  bizPeriodLabel: string
+  maxRangeDays?: number
+  phoneMasked: boolean
+  orderAmountMasked?: boolean
+  totalDiscountAmount: number
+  voucherTotal: number
+  discountTotal: number
+  wipeTotal: number
+  couponRedeemCount: number
+  couponDrivenConsumeAmount: number
+  couponIssuedCount: number
+  couponIssuedTopupCount: number
+  couponIssuedManualCount: number
+  couponRedeemVoucherAmount: number
+  voucherItems: DiscountItemRow[]
+  discountItems: DiscountItemRow[]
+  wipeItems: DiscountItemRow[]
+  issuedMembers: DiscountCouponMemberRow[]
+  redeemedOrders: DiscountCouponRedeemOrderRow[]
+}
+
 export const getBizReport = (params?: { fromDate?: string; toDate?: string }) => {
   const q: Record<string, string> = {}
   if (params && params.fromDate) q.fromDate = params.fromDate
@@ -461,6 +714,41 @@ export const getGiftReport = (params?: { fromDate?: string; toDate?: string }) =
   if (params && params.fromDate) q.fromDate = params.fromDate
   if (params && params.toDate) q.toDate = params.toDate
   return request<GiftReportResp>('GET', '/bar/report/gifts', q)
+}
+
+export const getDailySummaryReport = (params?: { fromDate?: string; toDate?: string }) => {
+  const q: Record<string, string> = {}
+  if (params && params.fromDate) q.fromDate = params.fromDate
+  if (params && params.toDate) q.toDate = params.toDate
+  return request<DailySummaryReportResp>('GET', '/bar/report/daily-summary', q)
+}
+
+export const getPromoReport = (params?: {
+  fromDate?: string
+  toDate?: string
+  tableNo?: string
+  staffId?: number | null
+  productId?: number | null
+}) => {
+  const q: Record<string, string | number> = {}
+  if (params && params.fromDate) q.fromDate = params.fromDate
+  if (params && params.toDate) q.toDate = params.toDate
+  if (params && params.tableNo) q.tableNo = params.tableNo
+  if (params && params.staffId !== undefined && params.staffId !== null) q.staffId = params.staffId
+  if (params && params.productId !== undefined && params.productId !== null) q.productId = params.productId
+  return request<PromoReportResp>('GET', '/bar/report/promo', q)
+}
+
+export const getDiscountReport = (params?: {
+  fromDate?: string
+  toDate?: string
+  keyword?: string
+}) => {
+  const q: Record<string, string> = {}
+  if (params && params.fromDate) q.fromDate = params.fromDate
+  if (params && params.toDate) q.toDate = params.toDate
+  if (params && params.keyword) q.keyword = params.keyword
+  return request<DiscountReportResp>('GET', '/bar/report/discount', q)
 }
 
 /** 万分比 -> 百分比文案（如 300 -> "3%"，350 -> "3.5%"） */
@@ -530,3 +818,177 @@ export function fmtTimeHm(raw: number | string | null | undefined): string {
   if (Number.isNaN(dt.getTime())) return ''
   return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
 }
+
+/** 报表穿透订单详情（对齐后端 BarOrderController.OrderDetailRespVO） */
+export interface ReportOrderDetailItem {
+  id?: number
+  productName: string
+  kind?: number | null
+  quantity: number
+  voidQuantity?: number | null
+  giftQuantity?: number | null
+  amount: number
+}
+
+export interface ReportOrderDetailBatch {
+  id?: number
+  orderedByName?: string | null
+  selfOrder?: boolean | null
+  orderedAt?: number | string | null
+  prepayPending?: boolean | null
+  prepayCanceled?: boolean | null
+  items?: ReportOrderDetailItem[]
+}
+
+export interface ReportOrderDetailResp {
+  id: number
+  tableNo: string
+  status: number
+  staffName?: string | null
+  amount: number
+  payable?: number | null
+  unpaid?: number | null
+  overpaid?: number | null
+  amountMasked?: boolean | null
+  batches?: ReportOrderDetailBatch[]
+}
+
+export function orderStatusText(status: number | null | undefined): string {
+  if (status === 1) return '已结清'
+  if (status === 2) return '已撤台'
+  if (status === 3) return '已并台'
+  return '进行中'
+}
+
+export function visibleOrderBatches(detail: ReportOrderDetailResp | null | undefined): ReportOrderDetailBatch[] {
+  if (!detail || !Array.isArray(detail.batches)) return []
+  return detail.batches.filter((b) => !b.prepayCanceled)
+}
+
+export function visibleBatchItems(batch: ReportOrderDetailBatch | null | undefined): ReportOrderDetailItem[] {
+  if (!batch || !Array.isArray(batch.items)) return []
+  return batch.items.filter((it) => Number(it.kind || 0) !== 2)
+}
+
+export function fmtOrderItemQty(it: ReportOrderDetailItem): string {
+  const qty = Number(it.quantity || 0)
+  const voidQty = Number(it.voidQuantity || 0)
+  const giftQty = Number(it.giftQuantity || 0)
+  const netQty = Math.max(0, qty - voidQty)
+  const tags: string[] = []
+  if (voidQty > 0) tags.push(`退${voidQty}`)
+  if (giftQty > 0) tags.push(`赠${giftQty}`)
+  return `×${netQty}${tags.length ? ` (${tags.join(' · ')})` : ''}`
+}
+
+// ---------- 1.4.0 Slice 6（#22/#23）收银日结体检与执行 ----------
+
+export const EOD_BLOCKED_CODE = 1100008030
+export const EOD_CASH_REQUIRED_CODE = 1100008031
+export const EOD_SHIFT_CHANGED_CODE = 1100008007
+export const EOD_REQUEST_ID_REUSED_CODE = 1100017001
+
+export interface EodPendingApproval {
+  id: number
+  orderId: number | null
+  tableNo: string
+  reqType: number
+  reqTypeLabel: string
+  reason: string
+  applicantName: string
+  appliedAt?: number | string | null
+}
+
+export interface EodPendingStockCheck {
+  id: number
+  docNo: string
+  bizDate: string
+  createdByName: string
+  createTime?: number | string | null
+  remark: string
+}
+
+export interface EodUnsettledTable {
+  source?: 'order' | 'channel_gift' | 'channel_orphan' | 'channel_refund' | string
+  txnId?: number | null
+  tableId: number | null
+  tableNo: string
+  areaName: string
+  orderId: number
+  focusCardId: string
+  onTable?: boolean
+  quickOrder: boolean
+  reopened: boolean
+  unpaidAmountFen: number
+  amountMasked?: boolean
+  canClose?: boolean
+  reason: string
+}
+
+export interface EodPendingClearTable {
+  tableId: number
+  tableNo: string
+  areaName: string
+  orderCount: number
+  totalAmountFen: number
+  amountMasked?: boolean
+  emptyOnly: boolean
+  reason: string
+}
+
+export interface EodPendingTopup {
+  source: 'channel_topup' | 'channel_orphan' | 'channel_refund' | 'member_undo' | string
+  id: number
+  cardId?: number | null
+  txnNo?: string
+  customerName?: string
+  customerPhone?: string
+  amountFen: number
+  amountMasked?: boolean
+  canClose?: boolean
+  statusText: string
+  createdAt?: number | string | null
+}
+
+export interface EodCheckResp {
+  hasOpenShift: boolean
+  openShiftId: number | null
+  openShiftFloatFen: number | null
+  bizDate: string
+  canDailyClose: boolean
+  totalBlockerCount: number
+  lastClosedAt?: number | string | null
+  pendingApprovals: EodPendingApproval[]
+  pendingStockChecks: EodPendingStockCheck[]
+  unsettledTables: EodUnsettledTable[]
+  pendingClearTables: EodPendingClearTable[]
+  pendingTopups: EodPendingTopup[]
+}
+
+export interface EodCloseReq {
+  cashCountedFen?: number
+  expectedShiftId?: number
+  requestId?: string
+}
+
+export interface EodCloseResp {
+  id: number
+  bizDate: string
+  shiftId: number | null
+  shiftClosed: boolean
+  cashCountedFen: number | null
+  cashExpectedFen: number | null
+  cashDiffFen: number | null
+  turnoverFen?: number | null
+  actualRevFen?: number | null
+  totalReceivedFen?: number | null
+  closedAt?: number | string | null
+  alreadyDone: boolean
+}
+
+export const getEodCheck = () => request<EodCheckResp>('GET', '/bar/shift/eod-check')
+
+export const commitEodClose = (body: EodCloseReq) => request<EodCloseResp>('POST', '/bar/shift/eod-close', body)
+
+export const closePendingChannelTopup = (txnId: number) =>
+  request<any>('POST', '/bar/pay/topup-channel-close', { txnId })

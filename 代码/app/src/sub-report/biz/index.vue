@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import { me } from '@/utils/session'
+import { me, view, noteShift } from '@/utils/session'
 import { isMoneyMasked } from '@/utils/devicePrefs'
+import { ridKeeper } from '@/utils/rid'
 import {
   getBizReport,
+  getEodCheck,
+  commitEodClose,
+  closePendingChannelTopup,
   hasReportPerm,
   ensureReportReady,
   fmtFen,
@@ -12,7 +16,15 @@ import {
   monthStartYmd,
   bizTodayYmd,
   diffDaysYmd,
+  EOD_BLOCKED_CODE,
+  EOD_CASH_REQUIRED_CODE,
+  EOD_SHIFT_CHANGED_CODE,
+  EOD_REQUEST_ID_REUSED_CODE,
   type BizReportResp,
+  type EodCheckResp,
+  type EodCloseResp,
+  type EodUnsettledTable,
+  type EodPendingTopup,
 } from '../api/report'
 
 const MODULE_IDS = ['rpt_biz']
@@ -36,8 +48,66 @@ const fromDate = ref('')
 const toDate = ref('')
 const customOpen = ref(false)
 
-const accessDenied = computed(() => me.loaded && !hasReportPerm(MODULE_IDS))
-const effectiveToday = computed(() => todayStr.value || (data.value && data.value.today) || bizTodayYmd())
+// 1.4.0 Slice 6（#22/#23）收银日结状态
+const eodMode = ref(false)
+const eodChecking = ref(false)
+const eodSubmitting = ref(false)
+const eodCheck = ref<EodCheckResp | null>(null)
+const eodBlockerOpen = ref(false)
+const eodCashOpen = ref(false)
+const eodCashInput = ref('')
+const eodResult = ref<EodCloseResp | null>(null)
+const eodClosingTxnId = ref<number | null>(null)
+const eodRid = ridKeeper()
+
+const canDoEod = computed(() =>
+  me.loaded && !me.readOnly && !(me.owner && !view.ownOrPhone)
+  && (me.owner || !!(me.perms && me.perms.canShift && me.perms.canCash !== false)),
+)
+const hasBizPerm = computed(() => hasReportPerm(MODULE_IDS))
+const accessDenied = computed(() => me.loaded && !hasBizPerm.value)
+const eodOnlyFallback = computed(() => accessDenied.value && canDoEod.value && eodMode.value)
+const effectiveToday = computed(() =>
+  todayStr.value
+  || (data.value && data.value.today)
+  || (eodCheck.value && eodCheck.value.bizDate)
+  || (me.bizDate && /^\d{4}-\d{2}-\d{2}$/.test(me.bizDate) ? me.bizDate : '')
+  || bizTodayYmd(),
+)
+const canViewStockCheck = computed(() => {
+  if (!me.loaded) return false
+  if (me.owner || me.readOnly) return true
+  const wb = me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules
+    : null
+  if (wb !== null) return wb.includes('stock_check')
+  return !!(me.perms && (me.perms.canShift || me.perms.canAdmin || me.perms.canSeeBooks || (me.perms.extPerms && me.perms.extPerms.approveStock)))
+})
+const canViewMemberTxn = computed(() => {
+  if (!me.loaded || !view.ownOrPhone) return false
+  const memberOn = me.modules.includes('member') || me.modulesOff.includes('member')
+  if (!memberOn) return false
+  if (me.owner || me.readOnly) return true
+  if (!me.perms || !me.perms.canCash) return false
+  const wb = me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules
+    : null
+  if (wb !== null && !wb.includes('member_txn')) return false
+  return true
+})
+const canRefundOrphan = computed(() => me.owner || !!(me.perms && me.perms.canRefund))
+const canViewOrphan = computed(() => canRefundOrphan.value || !!(me.perms && me.perms.canAdmin))
+const hasMixedUnsettled = computed(() => {
+  const list = (eodCheck.value && eodCheck.value.unsettledTables) || []
+  let hasPhys = false
+  let hasOff = false
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i]
+    if (it.onTable) hasPhys = true
+    else if (!it.source || it.source === 'order') hasOff = true
+  }
+  return hasPhys && hasOff
+})
 
 let reqSeq = 0
 let skipNextShow = false
@@ -71,6 +141,283 @@ function toast(title: string) {
   uni.showToast({ title, icon: 'none', duration: 2200 })
 }
 
+function inputVal(e: any): string {
+  return String((e && e.detail && e.detail.value) || '')
+}
+
+function jumpBackLive62WithIntent(type: string) {
+  try {
+    uni.setStorageSync('bar_eod_jump_intent', { type, ts: Date.now() })
+  } catch (_) {}
+  eodBlockerOpen.value = false
+  eodCashOpen.value = false
+  eodResult.value = null
+  const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+  let delta = 0
+  for (let i = pages.length - 1; i >= 0; i--) {
+    const p: any = pages[i]
+    const route = String((p && (p.route || (p.$page && p.$page.fullPath))) || '').replace(/^\//, '').split('?')[0]
+    if (route === 'pages/live62/index') {
+      delta = pages.length - 1 - i
+      break
+    }
+  }
+  if (delta > 0) {
+    uni.navigateBack({ delta, fail: () => uni.reLaunch({ url: '/pages/live62/index' }) })
+    return
+  }
+  uni.reLaunch({ url: '/pages/live62/index' })
+}
+
+async function runEodCheck(openModal = true) {
+  if (eodChecking.value || eodSubmitting.value) return
+  if (!canDoEod.value) {
+    toast('当前岗位无收银日结权限，请联系店主')
+    return
+  }
+  eodChecking.value = true
+  try {
+    const res = await getEodCheck()
+    eodCheck.value = res
+    if (res && res.bizDate && !todayStr.value) {
+      todayStr.value = res.bizDate
+    }
+    if (!openModal) return
+    if (!res.canDailyClose) {
+      eodCashOpen.value = false
+      eodBlockerOpen.value = true
+    } else {
+      eodBlockerOpen.value = false
+      eodCashInput.value = ''
+      eodRid.done()
+      eodCashOpen.value = true
+    }
+  } catch (e: any) {
+    toast((e && (e.msg || e.message)) || '日结体检失败，请重试')
+  } finally {
+    eodChecking.value = false
+  }
+}
+
+function parseYuanStrictToFen(raw: string): number | null {
+  const s = String(raw || '').trim()
+  const m = /^(0|[1-9]\d{0,6})(?:\.(\d{1,2}))?$/.exec(s)
+  if (!m) return null
+  const yuanInt = Number(m[1])
+  const dec = m[2] ? Number(m[2].padEnd(2, '0')) : 0
+  return yuanInt * 100 + dec
+}
+
+function onFixApprovals() {
+  jumpBackLive62WithIntent('approvals')
+}
+
+function onFixStockChecks() {
+  if (!canViewStockCheck.value) {
+    toast('当前岗位未开通盘点权限，请联系店主或库管处理')
+    return
+  }
+  uni.navigateTo({ url: '/sub-manage/stock-check/index?tab=docs' })
+}
+
+async function onCloseChannelIntent(txnId: number) {
+  if (!txnId || eodClosingTxnId.value != null || eodChecking.value || eodSubmitting.value) return
+  eodClosingTxnId.value = txnId
+  try {
+    const res = await closePendingChannelTopup(txnId)
+    const st = res && Number(res.status)
+    if (st === 1) {
+      toast('通道确认已到账，已自动入账')
+    } else if (st === 2) {
+      toast('已关闭未付扫码单')
+    } else {
+      toast('已同步通道状态')
+    }
+    await runEodCheck(true)
+  } catch (e: any) {
+    toast((e && (e.msg || e.message)) || '同步/关单失败，请稍后重试')
+  } finally {
+    eodClosingTxnId.value = null
+  }
+}
+
+function onFixUnsettledRow(u: EodUnsettledTable) {
+  if (u.source === 'channel_gift' && u.canClose && u.txnId) {
+    onCloseChannelIntent(u.txnId)
+    return
+  }
+  if (u.source === 'channel_orphan') {
+    if (!canViewOrphan.value) {
+      toast('扫码孤儿单需店主或具备退款权限人员在工作台原路退回')
+      return
+    }
+    jumpBackLive62WithIntent('workbench')
+    return
+  }
+  if (u.source === 'channel_refund') {
+    toast('通道退款对账中，请稍候点击「重新体检」')
+    return
+  }
+  if (!u.onTable || u.quickOrder || u.reopened) {
+    jumpBackLive62WithIntent('orders')
+    return
+  }
+  jumpBackLive62WithIntent('clear_board')
+}
+
+function onFixUnsettled() {
+  const list = (eodCheck.value && eodCheck.value.unsettledTables) || []
+  if (list.some((it) => it.onTable)) {
+    jumpBackLive62WithIntent('clear_board')
+    return
+  }
+  if (list.some((it) => !it.source || it.source === 'order')) {
+    jumpBackLive62WithIntent('orders')
+    return
+  }
+  if (list.some((it) => it.source === 'channel_orphan')) {
+    if (!canViewOrphan.value) {
+      toast('扫码孤儿单需店主或具备退款权限人员在工作台原路退回')
+      return
+    }
+    jumpBackLive62WithIntent('workbench')
+    return
+  }
+  const closableGift = list.find((it) => it.source === 'channel_gift' && it.canClose && it.txnId)
+  if (closableGift && closableGift.txnId) {
+    onCloseChannelIntent(closableGift.txnId)
+    return
+  }
+  toast('通道退款对账中，请稍候点击「重新体检」')
+}
+
+function onFixPendingClear() {
+  jumpBackLive62WithIntent('clear_board')
+}
+
+function onFixTopupRow(tp: EodPendingTopup) {
+  if (tp.source === 'channel_topup' && tp.canClose) {
+    onCloseChannelIntent(tp.id)
+    return
+  }
+  if (tp.source === 'channel_orphan') {
+    if (!canViewOrphan.value) {
+      toast('扫码储值孤儿单需店主或具备退款权限人员在工作台原路退回')
+      return
+    }
+    jumpBackLive62WithIntent('workbench')
+    return
+  }
+  if (tp.source === 'channel_refund') {
+    toast('通道退款对账中，请稍候点击「重新体检」')
+    return
+  }
+  if (canViewMemberTxn.value) {
+    uni.navigateTo({ url: '/sub-report/member-txn/index' })
+    return
+  }
+  jumpBackLive62WithIntent('member_list')
+}
+
+function onFixPendingTopups() {
+  const list = (eodCheck.value && eodCheck.value.pendingTopups) || []
+  if (list.some((tp) => tp.source === 'channel_orphan')) {
+    if (!canViewOrphan.value) {
+      toast('扫码储值孤儿单需店主或具备退款权限人员在工作台原路退回')
+      return
+    }
+    jumpBackLive62WithIntent('workbench')
+    return
+  }
+  const closable = list.find((tp) => tp.source === 'channel_topup' && tp.canClose)
+  if (closable) {
+    onCloseChannelIntent(closable.id)
+    return
+  }
+  if (list.some((tp) => tp.source === 'member_undo')) {
+    if (canViewMemberTxn.value) {
+      uni.navigateTo({ url: '/sub-report/member-txn/index' })
+      return
+    }
+    jumpBackLive62WithIntent('member_list')
+    return
+  }
+  toast('通道退款对账中，请稍候点击「重新体检」')
+}
+
+function closeEodCashModal() {
+  if (eodSubmitting.value) return
+  eodCashOpen.value = false
+  eodCashInput.value = ''
+  eodRid.done()
+}
+
+async function confirmEodClose() {
+  if (eodSubmitting.value) return
+  const chk = eodCheck.value
+  if (!chk) return
+  let cashCountedFen: number | undefined = undefined
+  let expectedShiftId: number | undefined = undefined
+  if (chk.hasOpenShift) {
+    const raw = eodCashInput.value.trim()
+    if (raw === '') {
+      toast('请先清点钱箱并输入实点现金金额')
+      return
+    }
+    const parsedFen = parseYuanStrictToFen(raw)
+    if (parsedFen == null) {
+      toast('实点现金最多两位小数且须为非负数字')
+      return
+    }
+    cashCountedFen = parsedFen
+    if (cashCountedFen > 100000000) {
+      toast('实点现金金额过大，请核对')
+      return
+    }
+    expectedShiftId = chk.openShiftId || undefined
+  }
+  const sig = `${expectedShiftId || 0}:${cashCountedFen != null ? cashCountedFen : 'none'}`
+  const requestId = eodRid.get(sig)
+  eodSubmitting.value = true
+  try {
+    const res = await commitEodClose({ cashCountedFen, expectedShiftId, requestId })
+    eodRid.done()
+    eodCashOpen.value = false
+    eodCashInput.value = ''
+    eodResult.value = res
+    if (res && res.shiftClosed) {
+      noteShift(null)
+      try { uni.setStorageSync('bar_eod_shift_dirty', Date.now()) } catch (_) {}
+    }
+    if (hasBizPerm.value) {
+      fetchReport(fromDate.value || undefined, toDate.value || undefined)
+    }
+  } catch (e: any) {
+    const code = e && e.code
+    const msg = (e && (e.msg || e.message)) || '收银日结失败，请重试'
+    if (code === EOD_REQUEST_ID_REUSED_CODE) {
+      eodRid.done()
+      toast(msg)
+    } else if (code === EOD_BLOCKED_CODE || code === EOD_CASH_REQUIRED_CODE || code === EOD_SHIFT_CHANGED_CODE) {
+      eodRid.done()
+      eodCashOpen.value = false
+      toast(msg)
+      setTimeout(() => { runEodCheck(true) }, 300)
+    } else {
+      toast(msg)
+    }
+  } finally {
+    eodSubmitting.value = false
+  }
+}
+
+function closeEodResult(backToTables: boolean) {
+  eodResult.value = null
+  if (backToTables) {
+    jumpBackLive62WithIntent('tables')
+  }
+}
+
 function alignPreset(t: string, f: string, to: string) {
   if (!t || !f || !to) return
   if (f === t && to === t) {
@@ -99,6 +446,9 @@ async function fetchReport(qFrom?: string, qTo?: string) {
   if (seq !== reqSeq) return
   if (ready === 'redirect' || ready === 'denied') {
     loading.value = false
+    if (ready === 'denied' && eodMode.value && canDoEod.value && !eodCheck.value) {
+      runEodCheck(false)
+    }
     return
   }
   if (ready === 'error') {
@@ -230,7 +580,8 @@ const discountParts = computed(() => {
   if (!d) return []
   const arr: { label: string; amount: number }[] = []
   if (d.rateOff) arr.push({ label: '手动折扣', amount: d.rateOff })
-  if (d.reduceOff) arr.push({ label: '减免/代金券', amount: d.reduceOff })
+  if (d.reduceOff) arr.push({ label: '手动减免', amount: d.reduceOff })
+  if (d.voucherOff) arr.push({ label: '门店代金券', amount: d.voucherOff })
   if (d.promoOff) arr.push({ label: '活动优惠', amount: d.promoOff })
   if (d.memberPriceOff) arr.push({ label: '会员价', amount: d.memberPriceOff })
   if (d.wipeOff) arr.push({ label: '抹零', amount: d.wipeOff })
@@ -239,6 +590,7 @@ const discountParts = computed(() => {
 })
 
 onLoad((opts: any) => {
+  eodMode.value = String((opts && opts.eod) || '') === '1'
   const qFrom = opts && opts.fromDate ? String(opts.fromDate).trim() : ''
   const qTo = opts && opts.toDate ? String(opts.toDate).trim() : ''
   if (qFrom) fromDate.value = qFrom
@@ -257,6 +609,9 @@ onShow(() => {
     return
   }
   fetchReport(fromDate.value || undefined, toDate.value || undefined)
+  if (eodBlockerOpen.value && canDoEod.value) {
+    runEodCheck(true)
+  }
 })
 </script>
 
@@ -298,7 +653,11 @@ onShow(() => {
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="rp-scroll" style="height:0;min-height:0;">
       <view class="rp-body">
-        <view v-if="accessDenied" class="rp-denied" data-qa="biz-denied">
+        <view v-if="eodOnlyFallback" class="rp-card rp-eod-guide" data-qa="biz-eod-only-card">
+          <text class="rp-card-t">收银日结模式</text>
+          <text class="rp-denied-d">当前账号未开启营业报表看数权限，您可以直接点击下方「收银日结」核对未完成项并完成盲盘日结。</text>
+        </view>
+        <view v-else-if="accessDenied" class="rp-denied" data-qa="biz-denied">
           <text class="rp-denied-t">暂无营业报表查看权限</text>
           <text class="rp-denied-d">当前职位未开启经营数据查看权限，或当前设备处于公共收银锁屏态</text>
           <view class="rp-denied-btn" @click="goBack">返回上一页</view>
@@ -482,6 +841,255 @@ onShow(() => {
         </template>
       </view>
     </scroll-view>
+
+    <!-- 1.4.0 Slice 6（#22/#23）最底部收银日结动作栏 -->
+    <view v-if="canDoEod" class="rp-eod-dock" data-qa="biz-eod-dock">
+      <view class="rp-eod-dock-l">
+        <text class="rp-eod-dock-t">收银日结</text>
+        <text class="rp-eod-dock-s rp-mono">营业日 {{ effectiveToday }} · 核对未完成项并盲盘结班</text>
+      </view>
+      <view
+        class="rp-eod-btn"
+        :class="eodChecking ? 'rp-eod-btn-busy' : ''"
+        data-qa="biz-eod-btn"
+        @click="runEodCheck(true)"
+      >{{ eodChecking ? '体检中…' : '收银日结' }}</view>
+    </view>
+
+    <!-- 暗黑自绘：未完成项阻断弹窗（4 类 + 待清台，排除员工入职审批） -->
+    <view v-if="eodBlockerOpen && eodCheck" class="rp-modal-mask" data-qa="eod-blocker-modal">
+      <view class="rp-modal-bg" @click="eodBlockerOpen = false"></view>
+      <view class="rp-modal-sheet">
+        <view class="rp-modal-head">
+          <view class="rp-modal-head-l">
+            <text class="rp-modal-title">还有 {{ eodCheck.totalBlockerCount }} 项未完成，暂不能日结</text>
+            <text class="rp-modal-sub rp-mono">营业日 {{ eodCheck.bizDate }} · 请先逐项处理完成（员工入职审批不阻断日结）</text>
+          </view>
+          <view class="rp-modal-close" @click="eodBlockerOpen = false">✕</view>
+        </view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="rp-modal-scroll" style="height:0;min-height:0;">
+          <view class="rp-blk-list">
+            <!-- 1. 待处理审批 -->
+            <view v-if="eodCheck.pendingApprovals.length > 0" class="rp-blk-card" data-qa="eod-blk-approvals">
+              <view class="rp-blk-top">
+                <view class="rp-blk-title-row">
+                  <view class="rp-blk-dot"></view>
+                  <text class="rp-blk-name">待处理审批</text>
+                  <text class="rp-blk-badge rp-mono">{{ eodCheck.pendingApprovals.length }} 项</text>
+                </view>
+                <view class="rp-blk-go" data-qa="eod-fix-approvals" @click="onFixApprovals()">去完成 ›</view>
+              </view>
+              <view class="rp-blk-items">
+                <view v-for="it in eodCheck.pendingApprovals.slice(0, 3)" :key="'ap-' + it.reqType + '-' + it.id" class="rp-blk-row">
+                  <text class="rp-blk-row-l">{{ it.tableNo ? it.tableNo + ' · ' : '' }}{{ it.reqTypeLabel }}</text>
+                  <text class="rp-blk-row-r">{{ it.applicantName || it.reason || '待审核' }}</text>
+                </view>
+                <text v-if="eodCheck.pendingApprovals.length > 3" class="rp-blk-more">另有 {{ eodCheck.pendingApprovals.length - 3 }} 项待审核</text>
+              </view>
+            </view>
+
+            <!-- 2. 待审核盘点单 -->
+            <view v-if="eodCheck.pendingStockChecks.length > 0" class="rp-blk-card" data-qa="eod-blk-stock">
+              <view class="rp-blk-top">
+                <view class="rp-blk-title-row">
+                  <view class="rp-blk-dot"></view>
+                  <text class="rp-blk-name">待审核盘点单</text>
+                  <text class="rp-blk-badge rp-mono">{{ eodCheck.pendingStockChecks.length }} 张</text>
+                </view>
+                <view class="rp-blk-go" data-qa="eod-fix-stock" @click="onFixStockChecks()">去完成 ›</view>
+              </view>
+              <view class="rp-blk-items">
+                <view v-for="doc in eodCheck.pendingStockChecks.slice(0, 3)" :key="'pd-' + doc.id" class="rp-blk-row">
+                  <text class="rp-blk-row-l rp-mono">{{ doc.docNo }}</text>
+                  <text class="rp-blk-row-r">{{ doc.createdByName || '待审核' }}</text>
+                </view>
+                <text v-if="eodCheck.pendingStockChecks.length > 3" class="rp-blk-more">另有 {{ eodCheck.pendingStockChecks.length - 3 }} 张待审核</text>
+              </view>
+            </view>
+
+            <!-- 3. 未结 / 处理中订单 -->
+            <view v-if="eodCheck.unsettledTables.length > 0" class="rp-blk-card" data-qa="eod-blk-unsettled">
+              <view class="rp-blk-top">
+                <view class="rp-blk-title-row">
+                  <view class="rp-blk-dot"></view>
+                  <text class="rp-blk-name">未结 / 处理中订单</text>
+                  <text class="rp-blk-badge rp-mono">{{ eodCheck.unsettledTables.length }} 项</text>
+                </view>
+                <view class="rp-blk-go" data-qa="eod-fix-unsettled" @click="onFixUnsettled()">去完成 ›</view>
+              </view>
+              <view class="rp-blk-items">
+                <view
+                  v-for="u in eodCheck.unsettledTables.slice(0, 5)"
+                  :key="(u.source || 'order') + '-' + (u.txnId || u.orderId)"
+                  class="rp-blk-row rp-blk-row-tap"
+                  @click="onFixUnsettledRow(u)"
+                >
+                  <text class="rp-blk-row-l">{{ u.tableNo }} · {{ u.reason }}</text>
+                  <view
+                    v-if="u.source === 'channel_gift' && u.canClose && u.txnId"
+                    class="rp-blk-act-btn"
+                    data-qa="eod-close-gift"
+                    @click.stop="onCloseChannelIntent(u.txnId)"
+                  >{{ eodClosingTxnId === u.txnId ? '同步中…' : '同步/关单' }}</view>
+                  <text v-else-if="u.source === 'channel_orphan'" class="rp-blk-row-r rp-val-crimson">{{ canRefundOrphan ? '去工作台退回 ›' : (canViewOrphan ? '去工作台查看 ›' : '需退款权限') }}</text>
+                  <text v-else-if="!u.amountMasked && u.unpaidAmountFen > 0" class="rp-blk-row-r rp-mono rp-val-crimson">欠 {{ money(u.unpaidAmountFen) }} ›</text>
+                  <text v-else class="rp-blk-row-r">去处理 ›</text>
+                </view>
+                <text v-if="hasMixedUnsettled" class="rp-blk-tip">同时存在在桌单与离桌/直点单，可直接点击上方具体行分别直达处理</text>
+                <text v-if="eodCheck.unsettledTables.length > 5" class="rp-blk-more">另有 {{ eodCheck.unsettledTables.length - 5 }} 项未结订单</text>
+              </view>
+            </view>
+
+            <!-- 4. 已付清待清台物理桌 -->
+            <view v-if="eodCheck.pendingClearTables.length > 0" class="rp-blk-card" data-qa="eod-blk-clear">
+              <view class="rp-blk-top">
+                <view class="rp-blk-title-row">
+                  <view class="rp-blk-dot rp-blk-dot-silver"></view>
+                  <text class="rp-blk-name">已付清待清台</text>
+                  <text class="rp-blk-badge rp-blk-badge-silver rp-mono">{{ eodCheck.pendingClearTables.length }} 桌</text>
+                </view>
+                <view class="rp-blk-go" data-qa="eod-fix-clear" @click="onFixPendingClear()">去完成 ›</view>
+              </view>
+              <view class="rp-blk-items">
+                <view v-for="pc in eodCheck.pendingClearTables.slice(0, 4)" :key="'pc-' + pc.tableId" class="rp-blk-row">
+                  <text class="rp-blk-row-l">{{ pc.tableNo }}{{ pc.areaName ? ' · ' + pc.areaName : '' }}</text>
+                  <text class="rp-blk-row-r">{{ pc.reason }}</text>
+                </view>
+                <text v-if="eodCheck.pendingClearTables.length > 4" class="rp-blk-more">另有 {{ eodCheck.pendingClearTables.length - 4 }} 桌待清台</text>
+              </view>
+            </view>
+
+            <!-- 5. 未完成会员充值 / 退款 -->
+            <view v-if="eodCheck.pendingTopups.length > 0" class="rp-blk-card" data-qa="eod-blk-topups">
+              <view class="rp-blk-top">
+                <view class="rp-blk-title-row">
+                  <view class="rp-blk-dot"></view>
+                  <text class="rp-blk-name">未完成会员充值 / 退款</text>
+                  <text class="rp-blk-badge rp-mono">{{ eodCheck.pendingTopups.length }} 笔</text>
+                </view>
+                <view class="rp-blk-go" data-qa="eod-fix-topup" @click="onFixPendingTopups()">去完成 ›</view>
+              </view>
+              <view class="rp-blk-items">
+                <view
+                  v-for="tp in eodCheck.pendingTopups.slice(0, 4)"
+                  :key="tp.source + '-' + tp.id"
+                  class="rp-blk-row rp-blk-row-tap"
+                  @click="onFixTopupRow(tp)"
+                >
+                  <text class="rp-blk-row-l">{{ tp.statusText }}{{ tp.customerName ? ' · ' + tp.customerName : '' }}{{ !tp.amountMasked && tp.amountFen > 0 ? ' · ' + money(tp.amountFen) : '' }}</text>
+                  <view
+                    v-if="tp.source === 'channel_topup' && tp.canClose"
+                    class="rp-blk-act-btn"
+                    data-qa="eod-close-topup"
+                    @click.stop="onCloseChannelIntent(tp.id)"
+                  >{{ eodClosingTxnId === tp.id ? '同步中…' : '同步/关单' }}</view>
+                  <text v-else-if="tp.source === 'channel_orphan'" class="rp-blk-row-r rp-val-crimson">{{ canRefundOrphan ? '去工作台退回 ›' : (canViewOrphan ? '去工作台查看 ›' : '需退款权限') }}</text>
+                  <text v-else-if="tp.source === 'channel_refund'" class="rp-blk-row-r">对账中</text>
+                  <text v-else class="rp-blk-row-r">查看 ›</text>
+                </view>
+                <text v-if="eodCheck.pendingTopups.length > 4" class="rp-blk-more">另有 {{ eodCheck.pendingTopups.length - 4 }} 笔待处理</text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="rp-modal-foot">
+          <view class="rp-btn-ghost" @click="runEodCheck(true)">{{ eodChecking ? '复核中…' : '重新体检' }}</view>
+          <view class="rp-btn-silver" @click="eodBlockerOpen = false">我知道了</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 暗黑自绘：实点现金录入与日结确认窗（盲盘模式：提交前绝不显示应有现金） -->
+    <view v-if="eodCashOpen && eodCheck" class="rp-modal-mask" data-qa="eod-cash-modal">
+      <view class="rp-modal-bg" @click="closeEodCashModal()"></view>
+      <view class="rp-modal-sheet rp-modal-sheet-compact">
+        <view class="rp-modal-head">
+          <view class="rp-modal-head-l">
+            <text class="rp-modal-title">{{ eodCheck.hasOpenShift ? '收银日结 · 录入实点现金' : '确认收银日结' }}</text>
+            <text class="rp-modal-sub">{{ eodCheck.hasOpenShift ? '盲盘提交前隐藏应有现金 · 自动交班推老板验收 + 日结库存单 + 打日结小票' : '当前无进行中班次 · 记录今日收银日结台账（不锁死半夜继续营业）' }}</text>
+          </view>
+          <view class="rp-modal-close" @click="closeEodCashModal()">✕</view>
+        </view>
+
+        <view class="rp-eod-summary">
+          <view class="rp-eod-srow">
+            <text class="rp-eod-sk">营业日</text>
+            <text class="rp-eod-sv rp-mono">{{ eodCheck.bizDate }}</text>
+          </view>
+          <view class="rp-eod-srow">
+            <text class="rp-eod-sk">未完成项体检</text>
+            <text class="rp-eod-sv rp-eod-ok">全部清零 ✓</text>
+          </view>
+          <view v-if="eodCheck.hasOpenShift" class="rp-eod-srow">
+            <text class="rp-eod-sk">待结班次 / 备用金</text>
+            <text class="rp-eod-sv rp-mono">#{{ eodCheck.openShiftId }} · {{ money(eodCheck.openShiftFloatFen) }}</text>
+          </view>
+        </view>
+
+        <view v-if="eodCheck.hasOpenShift" class="rp-eod-input-box">
+          <text class="rp-eod-label">请清点钱箱输入实点现金（元）</text>
+          <input
+            type="digit"
+            :value="eodCashInput"
+            placeholder="输入钱箱实点现金金额"
+            class="rp-eod-input rp-mono"
+            data-qa="eod-cash-input"
+            @input="eodCashInput = inputVal($event)"
+          />
+          <text class="rp-eod-hint">日结后沿用 06:00 切营业日，不锁死半夜继续营业；新客到店将自动开启下一班</text>
+        </view>
+
+        <view class="rp-modal-foot">
+          <view class="rp-btn-ghost" @click="closeEodCashModal()">取消</view>
+          <view
+            class="rp-btn-crimson"
+            :class="eodSubmitting ? 'rp-eod-btn-busy' : ''"
+            data-qa="eod-confirm-btn"
+            @click="confirmEodClose()"
+          >{{ eodSubmitting ? '日结执行中…' : '确认收银日结' }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 暗黑自绘：收银日结完成回执弹窗 -->
+    <view v-if="eodResult" class="rp-modal-mask" data-qa="eod-result-modal">
+      <view class="rp-modal-bg" @click="closeEodResult(false)"></view>
+      <view class="rp-modal-sheet rp-modal-sheet-compact">
+        <view class="rp-modal-head">
+          <view class="rp-modal-head-l">
+            <text class="rp-modal-title">收银日结已完成</text>
+            <text class="rp-modal-sub rp-mono">营业日 {{ eodResult.bizDate }}{{ eodResult.alreadyDone ? '（幂等回执）' : '' }}</text>
+          </view>
+          <view class="rp-modal-close" @click="closeEodResult(false)">✕</view>
+        </view>
+
+        <view class="rp-eod-summary">
+          <view class="rp-eod-srow">
+            <text class="rp-eod-sk">交班状态</text>
+            <text class="rp-eod-sv">{{ eodResult.shiftClosed ? ('盲盘交班 #' + eodResult.shiftId + '（已推老板验收）') : '无开放班次，已归档日结台账' }}</text>
+          </view>
+          <view v-if="eodResult.shiftClosed" class="rp-eod-srow">
+            <text class="rp-eod-sk">实点现金</text>
+            <text class="rp-eod-sv rp-mono">{{ money(eodResult.cashCountedFen) }}</text>
+          </view>
+          <view v-if="eodResult.shiftClosed && eodResult.cashDiffFen != null" class="rp-eod-srow">
+            <text class="rp-eod-sk">现金差额</text>
+            <text class="rp-eod-sv rp-mono" :class="eodResult.cashDiffFen !== 0 ? 'rp-val-crimson' : ''">{{ money(eodResult.cashDiffFen, true) }}</text>
+          </view>
+          <view v-if="eodResult.shiftClosed" class="rp-eod-srow">
+            <text class="rp-eod-sk">自动化联动</text>
+            <text class="rp-eod-sv">已生成日结库存单 · 已推送小票打印</text>
+          </view>
+        </view>
+
+        <view class="rp-modal-foot">
+          <view class="rp-btn-ghost" @click="closeEodResult(false)">留在报表</view>
+          <view class="rp-btn-silver" @click="closeEodResult(true)">返回桌台</view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -947,5 +1555,327 @@ onShow(() => {
   background: rgba(196, 37, 61, 0.2);
   color: #E06478;
   font-size: 10px;
+}
+.rp-eod-guide {
+  margin-top: 24px;
+  gap: 8px;
+}
+.rp-eod-dock {
+  flex-shrink: 0;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: #0B0B11;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rp-eod-dock-l {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.rp-eod-dock-t {
+  font-size: 13px;
+  font-weight: 600;
+  color: #F4F6FA;
+}
+.rp-eod-dock-s {
+  font-size: 10.5px;
+  color: #8E95A8;
+}
+.rp-eod-btn {
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #C4253D 0%, #8C1327 100%);
+  border: 1px solid rgba(255, 160, 175, 0.34);
+  color: #FFF5F7;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.rp-eod-btn-busy {
+  opacity: 0.6;
+}
+.rp-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.rp-modal-bg {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.78);
+}
+.rp-modal-sheet {
+  position: relative;
+  max-height: 82vh;
+  height: 76vh;
+  border-radius: 24px 24px 0 0;
+  background: linear-gradient(180deg, #14141C 0%, #0A0A0F 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.rp-modal-sheet-compact {
+  height: auto;
+  max-height: 80vh;
+}
+.rp-modal-head {
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.rp-modal-head-l {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.rp-modal-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #F4F6FA;
+}
+.rp-modal-sub {
+  font-size: 11px;
+  color: #8E95A8;
+  line-height: 1.45;
+}
+.rp-modal-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #CFD6E6;
+  flex-shrink: 0;
+}
+.rp-modal-scroll {
+  flex: 1;
+  width: 100%;
+}
+.rp-blk-list {
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rp-blk-card {
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rp-blk-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rp-blk-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.rp-blk-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #E06478;
+  flex-shrink: 0;
+}
+.rp-blk-dot-silver {
+  background: #CFD6E6;
+}
+.rp-blk-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #F4F6FA;
+}
+.rp-blk-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(196, 37, 61, 0.22);
+  color: #F08093;
+  font-size: 11px;
+  font-weight: 600;
+}
+.rp-blk-badge-silver {
+  background: rgba(207, 214, 230, 0.16);
+  color: #E5E8F0;
+}
+.rp-blk-go {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(229, 232, 240, 0.14);
+  border: 1px solid rgba(229, 232, 240, 0.3);
+  color: #F4F6FA;
+  font-size: 11.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.rp-blk-items {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.rp-blk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.rp-blk-row-tap {
+  padding: 4px 0;
+}
+.rp-blk-act-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(196, 37, 61, 0.22);
+  border: 1px solid rgba(224, 100, 120, 0.45);
+  color: #FFE4E9;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.rp-blk-tip {
+  font-size: 10.5px;
+  color: #8E95A8;
+  line-height: 1.4;
+}
+.rp-blk-row-l {
+  color: #D2D8E8;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp-blk-row-r {
+  color: #8E95A8;
+  flex-shrink: 0;
+}
+.rp-blk-more {
+  font-size: 11px;
+  color: #7D8498;
+}
+.rp-eod-summary {
+  margin: 12px 16px 0;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rp-eod-srow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.rp-eod-sk {
+  color: #8E95A8;
+}
+.rp-eod-sv {
+  color: #F4F6FA;
+  font-weight: 500;
+  text-align: right;
+}
+.rp-eod-ok {
+  color: #E5E8F0;
+  font-weight: 600;
+}
+.rp-eod-input-box {
+  margin: 14px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rp-eod-label {
+  font-size: 12px;
+  color: #CFD6E6;
+  font-weight: 500;
+}
+.rp-eod-input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: #07070B;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 16px;
+  color: #F4F6FA;
+  box-sizing: border-box;
+}
+.rp-eod-hint {
+  font-size: 11px;
+  color: #7D8498;
+  line-height: 1.45;
+}
+.rp-modal-foot {
+  padding: 14px 16px 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.rp-btn-ghost {
+  flex: 1;
+  padding: 11px 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #D2D8E8;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+}
+.rp-btn-silver {
+  flex: 1;
+  padding: 11px 0;
+  border-radius: 999px;
+  background: #E5E8F0;
+  color: #09090D;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.rp-btn-crimson {
+  flex: 1.4;
+  padding: 11px 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #C4253D 0%, #8C1327 100%);
+  border: 1px solid rgba(255, 160, 175, 0.34);
+  color: #FFF5F7;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
 }
 </style>

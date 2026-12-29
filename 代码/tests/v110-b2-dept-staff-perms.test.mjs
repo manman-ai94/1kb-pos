@@ -261,7 +261,7 @@ test('4) 金额隐私遮罩真闭环（后端 VO 置零+打标）与 within() �
       hideOrderAmount: true,
       hideTopupAmount: true,
       hideGiftAmount: true,
-      workbenchModules: ['orders', 'staff_mgr'],
+      workbenchModules: ['orders', 'staff_mgr', 'role_mgr'],
     },
   }), '建受限店助岗')
 
@@ -346,7 +346,7 @@ test('5) 部门数据范围（viewDeptIds）过滤 + 员工敏感操作日志检
     monthlyCapProvided: true,
     extPerms: {
       hideTableCardAmount: true, hideOrderAmount: true, hideTopupAmount: true, hideGiftAmount: true,
-      workbenchModules: ['orders', 'staff_mgr'],
+      workbenchModules: ['orders', 'staff_mgr', 'role_mgr', 'rpt_mkt'],
     },
   }), '给店助开看业绩与看存酒')
 

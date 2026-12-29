@@ -199,6 +199,22 @@ public class BarPayController {
                 .map(a -> BarOrderController.toAdjustLine(a, order, name)).toList());
         vo.setReopens(reopenLines(order, name));
         vo.setSets(BeanUtils.toBean(payService.getSetLines(orderId), SetRespVO.class));
+        // 1.4.0 #20（K3）：附带本单当前未回款签单明细，供结账页/桌台详情展示并触发撤销签单
+        vo.setCreditTabs(payService.unpaidCreditTabsOfOrder(orderId).stream().map(t -> {
+            CreditTabVO cv = new CreditTabVO();
+            cv.setId(t.getId());
+            cv.setOrderId(t.getOrderId());
+            cv.setTableNo(t.getTableNo());
+            cv.setSigner(t.getSigner());
+            cv.setCreditStaffId(t.getCreditStaffId());
+            cv.setCreditStaffName(t.getCreditStaffId() == null ? t.getSigner() : name.apply(t.getCreditStaffId()));
+            cv.setAmount(t.getAmount());
+            cv.setNote(t.getNote());
+            cv.setSettled(false);
+            cv.setSignedByName(t.getSignedBy() == null ? "" : name.apply(t.getSignedBy()));
+            cv.setSignedAt(t.getSignedAt());
+            return cv;
+        }).toList());
         // 1.1.0 L3 rc3 P1-1：遮罩归零前固化待付状态布尔位，确保 hideOrderAmount 员工亮码/呼吧台不误判为 ¥0 无需支付
         vo.setHasNormalDue(quote.getNormalDue() > 0);
         vo.setHasSetDue(quote.getSetDue() > 0);
@@ -278,6 +294,9 @@ public class BarPayController {
         }
         if (vo.getSets() != null) {
             vo.getSets().forEach(s -> s.setUnitPrice(0));
+        }
+        if (vo.getCreditTabs() != null) {
+            vo.getCreditTabs().forEach(c -> c.setAmount(0));
         }
     }
 
@@ -545,12 +564,39 @@ public class BarPayController {
         private String requestId;
     }
 
-    @PostMapping("/credit-sign")
-    @Operation(summary = "6.2 签单挂账：把这张单单点部分还差的钱全部签掉，就此结清。回签单的编号。签单不算实收")
+    @GetMapping("/credit-eligible-staff")
+    @Operation(summary = "1.4.0 #21 本店可选挂账签单员工名单（在职启用且已开挂账签单的员工 + 店主免限）")
+    public CommonResult<List<EligibleCreditStaffVO>> creditEligibleStaff() {
+        permService.requireCash("签单挂账");
+        permService.requireTableExt(BarPermService.ExtPerms::getTableCreditSign, "签单挂账");
+        return success(payService.eligibleCreditStaff().stream().map(s -> {
+            EligibleCreditStaffVO vo = new EligibleCreditStaffVO();
+            vo.setUserId(s.userId());
+            vo.setName(s.name());
+            vo.setStaffNo(s.staffNo());
+            vo.setOwner(s.owner());
+            vo.setUnlimited(s.unlimited());
+            vo.setCreditSignCap(s.creditSignCap());
+            vo.setCreditInFlight(s.creditInFlight());
+            vo.setCreditLeft(s.creditLeft());
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping({"/credit-sign", "/sign-credit"})
+    @Operation(summary = "6.2 → 1.4.0 #21 签单挂账：必传本店在职已开通挂账员工 creditStaffUserId，扣减挂账员工额度，不计今日实收")
     public CommonResult<Long> creditSign(@Valid @RequestBody CreditSignReqVO reqVO) {
         permService.requireCash("签单挂账");
-        return success(payService.signCredit(reqVO.getOrderId(), reqVO.getSigner(), reqVO.getNote(), BarOrderController.requestId(reqVO.getRequestId()),
+        return success(payService.signCredit(reqVO.getOrderId(), reqVO.getCreditStaffUserId(), reqVO.getSigner(),
+                reqVO.getNote(), BarOrderController.requestId(reqVO.getRequestId()),
                 Boolean.TRUE.equals(reqVO.getClearTable())));
+    }
+
+    @PostMapping("/revoke-credit")
+    @Operation(summary = "1.4.0 #20 撤销未回款签单：原子置 STATUS_REVOKED(3)、释放挂账人额度、冲红 S_credit 及库存、恢复 STATUS_OPEN")
+    public CommonResult<Boolean> revokeCredit(@Valid @RequestBody CreditRevokeReqVO reqVO) {
+        payService.revokeCredit(reqVO.getOrderId(), reqVO.getTabId(), reqVO.getReason());
+        return success(true);
     }
 
     @PostMapping("/credit-repay")
@@ -563,9 +609,13 @@ public class BarPayController {
     }
 
     @GetMapping("/credit-list")
-    @Operation(summary = "6.2 签单账本：没回款的在前。要能看营业数或者有交班权限")
+    @Operation(summary = "6.2 签单账本：没回款的在前。要能看营业数、有交班权限或白名单含 credit_tabs")
     public CommonResult<List<CreditTabVO>> creditList() {
-        permService.requireShiftOrSales();
+        permService.requireShiftOrReportModule("签单账本", "credit_tabs", "shift_close");
+        // 1.4.0 #20（Helium P1-4）：白名单放宽入口同步执行 hideOrderAmount 金额脱敏遮罩
+        BarPermService.Perms curP = permService.current();
+        boolean maskAmt = !curP.isOwner() && curP.getExtPerms() != null
+                && Boolean.TRUE.equals(curP.getExtPerms().getHideOrderAmount());
         Map<Long, String> names = new HashMap<>();
         return success(payService.creditTabs().stream().map(t -> {
             CreditTabVO vo = new CreditTabVO();
@@ -573,7 +623,9 @@ public class BarPayController {
             vo.setOrderId(t.getOrderId());
             vo.setTableNo(t.getTableNo());
             vo.setSigner(t.getSigner());
-            vo.setAmount(t.getAmount());
+            vo.setCreditStaffId(t.getCreditStaffId());
+            vo.setCreditStaffName(t.getCreditStaffId() == null ? t.getSigner() : names.computeIfAbsent(t.getCreditStaffId(), staffNameService::getNickname));
+            vo.setAmount(maskAmt ? 0 : t.getAmount());
             vo.setNote(t.getNote());
             vo.setSettled(t.getStatus() == cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID);
             vo.setSignedByName(names.computeIfAbsent(t.getSignedBy(), staffNameService::getNickname));
@@ -593,14 +645,35 @@ public class BarPayController {
     }
 
     @Data
+    public static class EligibleCreditStaffVO {
+        private Long userId;
+        private String name;
+        private String staffNo;
+        private Boolean owner;
+        private Boolean unlimited;
+        private Integer creditSignCap;
+        private Integer creditInFlight;
+        private Integer creditLeft;
+    }
+
+    @Data
     public static class CreditSignReqVO {
         @NotNull(message = "请选哪张单")
         private Long orderId;
+        /** 1.4.0 #21 必传：挂账归属员工 userId（本店在职且已开挂账签单的员工或店主） */
+        private Long creditStaffUserId;
         private String signer;
         private String note;
         private String requestId;
-        /** 签完顺手清台。不传是不清（老样子） */
+        /** 签完顺手清台。不传是不清（默认遵守 autoClearAfterPay=false） */
         private Boolean clearTable;
+    }
+
+    @Data
+    public static class CreditRevokeReqVO {
+        private Long orderId;
+        private Long tabId;
+        private String reason;
     }
 
     @Data
@@ -618,6 +691,8 @@ public class BarPayController {
         private Long orderId;
         private String tableNo;
         private String signer;
+        private Long creditStaffId;
+        private String creditStaffName;
         /** 单位：分 */
         private Integer amount;
         private String note;
@@ -938,6 +1013,8 @@ public class BarPayController {
         private List<AdjustLine> adjusts;
         /** 这张单的反结账记录 */
         private List<ReopenLine> reopens;
+        /** 1.4.0 #20 本单当前未回款签单记录（供结账页/桌台详情展示撤销） */
+        private List<CreditTabVO> creditTabs;
     }
 
     /** v1.1.2 #3 结账页单条已叠加活动展示 */

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 1.3.0 Slice 4（#4a~c）：提成规则页升级为「服务员业绩提成比例（阶梯全额累进）」+「会员充卡本金提成」+「服务员单品固定提成批量设置入口」。
+// 1.3.0 Slice 4（#4a~c）：提成规则页升级为「点单业绩提成比例（阶梯全额累进）」+「会员充卡本金提成」+「单品固定提成批量设置入口」。
 // 严守 Helium P0-4：保存阶梯与充卡比例时完整透传 rateBp / products / groupons，绝不静默清空历史配置。
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../../v62/core'
@@ -9,6 +9,7 @@ import { closeShopScreen } from '../../v62/shopBridge'
 import {
   live,
   loadShopRules,
+  shopCanModule,
   shopIsOwner,
   shopPerfOn,
   shopMemberOn,
@@ -39,10 +40,11 @@ const pageTitle = computed<string>(() => {
 })
 const pageSubtitle = computed<string>(() => {
   if (rulesMode.value === 'topup') return '礼品券设置与会员充值快捷方案 · 支持按比例/赠积分'
-  if (rulesMode.value === 'comm') return '服务员业绩阶梯比例、充卡提成与单品固定提成'
+  if (rulesMode.value === 'comm') return '点单业绩阶梯比例、充卡提成与单品固定提成'
   return '充卡算本金业绩 · 扣卡消费不重复算提成'
 })
 const owner = computed(() => shopIsOwner())
+const canVoucher = computed(() => shopCanModule('voucher'))
 const perfOn = computed(() => shopPerfOn())
 const memberOn = computed(() => shopMemberOn())
 const presetOn = computed(() => shopPresetReadable())
@@ -285,7 +287,7 @@ function planChannels(tr: any) {
       <view class="px-[18px] py-3.5 pb-6 space-y-4">
         <view v-if="showComm" class="space-y-2" data-qa="shop-rules-rates">
           <view class="flex items-center justify-between px-1">
-            <text class="text-[10.5px] text-[#8E95A8]">服务员业绩提成比例</text>
+            <text class="text-[10.5px] text-[#8E95A8]">点单业绩提成比例</text>
             <text v-if="owner && perfOn && rule" class="text-[10.5px] text-[#CFD6E6]" data-qa="shop-rules-tier-add" @click="addTierRow()">+ 添加阶梯</text>
           </view>
           <view v-if="!perfOn" class="k63-sm-card text-xs text-[#8E95A8]" data-qa="shop-rules-perf-off">未开通</view>
@@ -300,7 +302,7 @@ function planChannels(tr: any) {
               data-qa="shop-rules-uninit-banner"
             >
               <view class="text-xs font-semibold text-[#E06478]">尚未初始化门店提成规则</view>
-              <view class="text-[10.5px] text-[#CFD6E6]">{{ owner ? '可先添加服务员业绩阶梯（或不设阶梯保持 0%），点下方按钮完成初始化后即可批量设置单品固定提成。' : '尚未初始化提成规则，请联系店主先完成初始化。' }}</view>
+              <view class="text-[10.5px] text-[#CFD6E6]">{{ owner ? '可先添加点单业绩阶梯（或不设阶梯保持 0%），点下方按钮完成初始化后即可批量设置单品固定提成。' : '尚未初始化提成规则，请联系店主先完成初始化。' }}</view>
             </view>
 
             <view class="k63-sm-card space-y-3" data-qa="shop-rules-tier-card">
@@ -310,7 +312,7 @@ function planChannels(tr: any) {
               </view>
 
               <view v-if="!tierRows.length" class="sr-empty" data-qa="shop-rules-tier-empty">
-                <text class="text-xs text-[#8E95A8]">当前未设阶梯（服务员业绩提成默认 0%）</text>
+                <text class="text-xs text-[#8E95A8]">当前未设阶梯（点单业绩提成默认 0%）</text>
                 <view v-if="owner" class="as-btn sr-add-pill" data-qa="shop-rules-tier-add-empty" @click="addTierRow()">+ 新增第 1 档阶梯</view>
               </view>
 
@@ -455,11 +457,11 @@ function planChannels(tr: any) {
         <view v-if="showTopup && memberOn && presetOn" class="space-y-2" data-qa="shop-rules-coupons">
           <view class="flex items-center justify-between px-1">
             <text class="text-[10.5px] text-[#8E95A8]">礼品券设置（可关联充值赠送或核销）</text>
-            <text v-if="owner" class="text-[10.5px] k63-c-peach" data-qa="shop-coupon-add" @click="openCouponTemplateModal(0, 1)">+ 添加礼券</text>
+            <text v-if="canVoucher" class="text-[10.5px] k63-c-peach" data-qa="shop-coupon-add" @click="openCouponTemplateModal(0, 1)">+ 添加礼券</text>
           </view>
           <view v-if="!couponTemplates.length" class="k63-sm-card py-4 text-center space-y-2">
             <view class="text-xs text-[#8E95A8]">还没有礼品券，可建商品券或代金券</view>
-            <view v-if="owner" class="flex items-center justify-center gap-2">
+            <view v-if="canVoucher" class="flex items-center justify-center gap-2">
               <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px]" @click="openCouponTemplateModal(0, 1)">+ 商品券</view>
               <view class="as-btn px-3 py-1.5 rounded-full btn-dark text-[11px] text-[#CFD6E6]" @click="openCouponTemplateModal(0, 2)">+ 代金券</view>
             </view>
@@ -470,7 +472,7 @@ function planChannels(tr: any) {
               :key="tpl.id"
               class="k63-sm-tier-card text-left space-y-1.5"
               :class="tpl.enabled === false ? 'opacity-50' : ''"
-              @click="owner && openCouponTemplateModal(tpl.id, tpl.couponType)"
+              @click="canVoucher && openCouponTemplateModal(tpl.id, tpl.couponType)"
             >
               <view class="flex items-center justify-between gap-1">
                 <text class="k63-sm-tier-pill">{{ tpl.couponType === 2 ? '代金券' : '商品券' }}</text>

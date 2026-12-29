@@ -270,7 +270,8 @@ watch(() => props.menuId, () => {
   initComboPicks()
   initDefaultPromoter()
 })
-const qty = computed<number>(() => Math.max(minOrderQty.value, Math.min(99, parseInt(qtyText.value, 10) || Number(tmp.specQty) || minOrderQty.value)))
+const MAX_ORDER_QTY = 99999
+const qty = computed<number>(() => Math.max(minOrderQty.value, Math.min(MAX_ORDER_QTY, parseInt(qtyText.value, 10) || Number(tmp.specQty) || minOrderQty.value)))
 
 function isRecipePicked(optId: number) {
   return pickedRecipeIds.value.includes(Number(optId))
@@ -315,21 +316,21 @@ const unitPrice = computed<number>(() => {
 })
 
 function stepQty(d: number) {
-  const next = Math.max(minOrderQty.value, Math.min(99, qty.value + d))
+  const next = Math.max(minOrderQty.value, Math.min(MAX_ORDER_QTY, qty.value + d))
   tmp.specQty = next
   qtyText.value = String(next)
 }
 
 function onSpecQtyInput(e: any) {
-  const raw = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '')
+  const raw = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '').slice(0, 5)
   qtyText.value = raw
   if (raw) {
-    tmp.specQty = Math.max(minOrderQty.value, Math.min(99, parseInt(raw, 10) || minOrderQty.value))
+    tmp.specQty = Math.max(minOrderQty.value, Math.min(MAX_ORDER_QTY, parseInt(raw, 10) || minOrderQty.value))
   }
 }
 
 function onSpecQtyBlur() {
-  const v = Math.max(minOrderQty.value, Math.min(99, parseInt(qtyText.value, 10) || minOrderQty.value))
+  const v = Math.max(minOrderQty.value, Math.min(MAX_ORDER_QTY, parseInt(qtyText.value, 10) || minOrderQty.value))
   tmp.specQty = v
   qtyText.value = String(v)
 }
@@ -406,6 +407,20 @@ function confirmAdd() {
   }
   onSpecQtyBlur()
   const skuId = pickedSku.value && pickedSku.value.id ? Number(pickedSku.value.id) : undefined
+  if (state.orderingMode !== 'store') {
+    const skuRem = pickedSku.value && pickedSku.value.remainQty != null
+      ? Number(pickedSku.value.remainQty)
+      : (m.value && m.value.remainQty != null ? Number(m.value.remainQty) : null)
+    if (skuRem != null) {
+      const curSkuDraftQty = (state.orderDraft || [])
+        .filter((d: any) => d.menuId === m.value.id && (!skuId || Number(d._skuId || 0) === skuId))
+        .reduce((s: number, d: any) => s + (Number(d.qty) || 0), 0)
+      if (curSkuDraftQty + qty.value > skuRem) {
+        showToast(`「${m.value.name}」今日仅剩 ${skuRem} 份${curSkuDraftQty > 0 ? `（购物车已有 ${curSkuDraftQty} 份）` : ''}`, true)
+        return
+      }
+    }
+  }
   const rIds = recipes.value.length ? [...pickedRecipeIds.value] : undefined
   quickAddDraft(
     m.value.id, tmp.specChosen, false, qty.value, skuId, rIds, undefined, undefined,
@@ -614,9 +629,10 @@ function confirmAdd() {
           <view class="k63-op-step-btn font-mono-num" data-qa="spec-qty-minus" @click="stepQty(-1)">−</view>
           <input
             type="number"
-            :maxlength="2"
+            :maxlength="5"
             :value="qtyText"
-            class="k63-op-step-val font-mono-num text-center w-8 bg-transparent text-[#F3F4F8]"
+            class="k63-op-step-val font-mono-num text-center bg-transparent text-[#F3F4F8]"
+            style="min-width:48px;width:56px;"
             data-qa="spec-qty-input"
             @input="onSpecQtyInput"
             @blur="onSpecQtyBlur"

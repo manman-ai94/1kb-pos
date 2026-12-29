@@ -66,7 +66,7 @@ public class BarOutputController {
                                        @RequestParam(value = "shiftId", required = false) Long shiftId,
                                        @RequestParam(value = "month", required = false) String month) {
         moduleService.require(BarModules.OUTPUT);
-        permService.requireSeeSales();
+        permService.requireReportModule("出品汇总", "rpt_goods", "rpt_output", "closing_poster");
         String kind = "today".equals(range) ? "day" : range;
         LocalDate today = bizDayService.today();
         BoardVO vo = new BoardVO();

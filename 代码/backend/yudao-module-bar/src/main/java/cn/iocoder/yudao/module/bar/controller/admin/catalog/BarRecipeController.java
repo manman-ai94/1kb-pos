@@ -42,14 +42,14 @@ public class BarRecipeController {
 
     @PostMapping("/save")
     @Operation(summary = "新增或修改做法组（含组内做法与可选关联商品）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('recipe')")
     public CommonResult<Long> save(@Valid @RequestBody BarRecipeService.SaveGroupReq req) {
         return success(recipeService.saveGroup(req));
     }
 
     @DeleteMapping("/delete")
     @Operation(summary = "删除做法组（不影响历史订单快照）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('recipe')")
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         recipeService.deleteGroup(id);
         return success(true);
@@ -57,7 +57,7 @@ public class BarRecipeController {
 
     @PostMapping("/delete")
     @Operation(summary = "删除做法组 POST 兼容入口（防小程序/代理层拦截 DELETE）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('recipe')")
     public CommonResult<Boolean> deleteByPost(@RequestParam("id") Long id) {
         recipeService.deleteGroup(id);
         return success(true);
@@ -65,7 +65,7 @@ public class BarRecipeController {
 
     @PostMapping("/bind-products")
     @Operation(summary = "按做法组批量关联商品")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('recipe')")
     public CommonResult<Integer> bindProducts(@Valid @RequestBody BindProductsReqVO req) {
         return success(recipeService.bindGroupProducts(req.getGroupId(), req.getProductIds()));
     }

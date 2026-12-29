@@ -70,6 +70,8 @@ public interface ErrorCodeConstants {
     ErrorCode BATCH_TRANSFER_OVERPAID = new ErrorCode(1_100_004_045, "原桌已收款大于转单后剩余应付，请先处理退款再转单");
     /** 1.0.2 #6 没收定金离桌单不可复台 */
     ErrorCode REOPEN_FORFEIT_FORBIDDEN = new ErrorCode(1_100_004_046, "预订没收定金单不能复台");
+    /** 1.4.0 Slice 1 (#8 Helium P2-1) 单行/整单金额上限守卫，严防大数量乘法 int 溢出 */
+    ErrorCode ORDER_AMOUNT_OVERFLOW = new ErrorCode(1_100_004_047, "单行或整单金额超过系统上限（1000 万元），请核对数量与单价");
 
     // ========== 结账 1-100-005-000 ==========
     ErrorCode PAY_DISCOUNT_LOCKED = new ErrorCode(1_100_005_000, "已经收过钱，优惠不能再改");
@@ -172,6 +174,9 @@ public interface ErrorCodeConstants {
     // 2026-12-10 起不再用（验收不卡开班了）。码留着占位，别拿去给别的错误用
     ErrorCode SHIFT_WAIT_ACCEPT = new ErrorCode(1_100_008_020, "上一班的交班单等老板验收，验收后才能开下一班");
     ErrorCode SHIFT_NOT_PENDING = new ErrorCode(1_100_008_021, "这一班不用验收，或者已经验收过了");
+    // 1.4.0 Slice 6（#22/#23 收银日结与未完成项阻断闭环）
+    ErrorCode EOD_BLOCKED = new ErrorCode(1_100_008_030, "还有未完成项，暂不能收银日结：{}");
+    ErrorCode EOD_CASH_REQUIRED = new ErrorCode(1_100_008_031, "当前有进行中的班次，请先清点钱箱录入实点现金");
 
     // ========== 模块 1-100-009-000 ==========
     ErrorCode MODULE_OFF = new ErrorCode(1_100_009_000, "这家店还没开通{}");
@@ -680,5 +685,11 @@ public interface ErrorCodeConstants {
     ErrorCode STAFF_APPLY_POSITION_REQUIRED = new ErrorCode(1_100_059_070, "请先为该员工选择职位后再通过审批");
     ErrorCode STAFF_APPLY_DEPT_INVALID = new ErrorCode(1_100_059_071, "所选部门不属于该门店或已删除");
     ErrorCode STAFF_APPLY_POSITION_INVALID = new ErrorCode(1_100_059_072, "所选职位不属于该门店或已删除");
+
+    // ========== 1.4.0 Slice 2 员工注册免短信防刷 / 职位白名单高危拦截 1_100_059_073+ ==========
+    ErrorCode STAFF_APPLY_POOL_FULL = new ErrorCode(1_100_059_073, "当前免短信待审批申请已达上限（50 条），请完成短信验证提交或联系老板处理");
+    ErrorCode STAFF_APPLY_RATE_LIMITED = new ErrorCode(1_100_059_074, "提交过于频繁，请稍后再试");
+    ErrorCode STAFF_APPLY_UNVERIFIED_SUBMIT_FAILED = new ErrorCode(1_100_059_075, "当前无法提交申请，请核对信息或使用短信验证后重试");
+    ErrorCode WB_MODULE_OWNER_ONLY = new ErrorCode(1_100_059_076, "模块「{}」仅限店主使用，不可授予其他职位");
 
 }

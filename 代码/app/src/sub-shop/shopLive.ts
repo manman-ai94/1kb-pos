@@ -9,7 +9,7 @@ import { fail, fen, live, whoNow, yuan } from '../v62/live/shared'
 import { ridKeeper } from '@/utils/rid'
 import { refreshMenu, refreshStaff, refreshTables } from '../v62/live/tables'
 import {
-  shopCan, shopCanPromo, shopIsOwner, shopCanSeeSales, shopPerfOn, shopMemberOn, shopPresetReadable,
+  shopCan, shopCanModule, shopCanPromo, shopIsOwner, shopCanSeeSales, shopPerfOn, shopMemberOn, shopPresetReadable,
   bpPct, box, setStaffs, setMenu, setTables, presetOf, planOf, signerOf, giftOf,
   PRESET_FALLBACK, memberPresets, memberPlans, loadShopSigners, shopAddSigner, shopDelSigner,
   creditSignerChips, loadShopOpenGift, shopSaveOpenGift, refreshShopHome,
@@ -19,14 +19,14 @@ export { live, whoNow } from '../v62/live/shared'
 export * from '../v62/live/shopLite'
 
 export async function loadShopStaff() {
-  if (!shopCan()) return
+  if (!shopCanModule('staff_mgr')) return
   try {
     const [staffs, positions] = await Promise.all([Api.getShopStaffs(), Api.getShopPositions()])
     setStaffs(staffs, positions)
   } catch (e) { fail(e) }
 }
 export async function loadShopMenu() {
-  if (!shopCan()) return
+  if (!shopCanModule('goods')) return
   const who = whoNow()
   try {
     const [cats, products, recipes] = await Promise.all([
@@ -47,7 +47,7 @@ export async function loadShopMenu() {
 }
 /** 1.1.2 #8：商品分类独立模块数据加载 */
 export async function loadShopCategories() {
-  if (!shopCan()) return
+  if (!shopCanModule('category')) return
   const who = whoNow()
   try {
     const [cats, products] = await Promise.all([Api.getCategories(), Api.getProducts()])
@@ -56,7 +56,7 @@ export async function loadShopCategories() {
   } catch (e) { fail(e) }
 }
 export async function shopSaveCategory(body: Api.ShopCategoryBody): Promise<number | boolean> {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('category') || live.busy) return false
   const nm = String(body.name || '').trim()
   if (!nm) { showToast('请输入分类名称', true); return false }
   live.busy = true
@@ -75,7 +75,7 @@ export async function shopSaveCategory(body: Api.ShopCategoryBody): Promise<numb
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function shopDeleteCategory(id: number, name: string): Promise<boolean> {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('category') || live.busy) return false
   live.busy = true
   try {
     await Api.deleteShopCategory(id)
@@ -85,7 +85,7 @@ export async function shopDeleteCategory(id: number, name: string): Promise<bool
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function shopReorderCategories(ids: number[]): Promise<boolean> {
-  if (!shopCan() || live.busy || !ids.length) return false
+  if (!shopCanModule('category') || live.busy || !ids.length) return false
   live.busy = true
   try {
     await Api.reorderShopCategories(ids)
@@ -96,7 +96,7 @@ export async function shopReorderCategories(ids: number[]): Promise<boolean> {
 }
 /** 1.1.2 #10：促销品独立模块数据加载（商品 + 分类 + 员工名单 + 提成规则） */
 export async function loadShopPromoGoods() {
-  if (!shopCan()) return
+  if (!shopCanModule('promo_goods')) return
   const who = whoNow()
   try {
     const [cats, products, staffs, positions] = await Promise.all([
@@ -113,7 +113,7 @@ export async function loadShopPromoGoods() {
   } catch (e) { fail(e) }
 }
 export async function shopBatchPromoDrinks(body: Api.ShopProductPromoBatchBody): Promise<boolean> {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('promo_goods') || live.busy) return false
   if (!body.productIds || !body.productIds.length) { showToast('请先选择商品', true); return false }
   live.busy = true
   try {
@@ -129,7 +129,7 @@ export async function shopBatchPromoDrinks(body: Api.ShopProductPromoBatchBody):
 }
 /** 1.0.5 Batch 3：做法管理页（加载做法组 + 商品列表供按分组批量关联商品，严守 whoNow 防跨店污染） */
 export async function loadShopRecipes() {
-  if (!shopCan()) return
+  if (!shopCanModule('recipe')) return
   const who = whoNow()
   box()
   try {
@@ -146,7 +146,7 @@ export async function loadShopRecipes() {
   } catch (e) { fail(e) }
 }
 export async function shopSaveRecipeGroup(body: Api.SaveRecipeGroupBody) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('recipe') || live.busy) return false
   live.busy = true
   try {
     await Api.saveRecipeGroup(body)
@@ -156,7 +156,7 @@ export async function shopSaveRecipeGroup(body: Api.SaveRecipeGroupBody) {
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function shopDeleteRecipeGroup(id: number, name: string) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('recipe') || live.busy) return false
   live.busy = true
   try {
     await Api.deleteRecipeGroup(id)
@@ -166,7 +166,7 @@ export async function shopDeleteRecipeGroup(id: number, name: string) {
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function shopBindRecipeGroupProducts(groupId: number, productIds: number[]) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('recipe') || live.busy) return false
   live.busy = true
   try {
     const n = await Api.bindRecipeGroupProducts(groupId, productIds)
@@ -188,7 +188,7 @@ export async function loadShopTimeWindows() {
   } catch (e) { fail(e) }
 }
 export async function shopSaveTimeWindow(body: Api.SaveTimeWindowRuleBody) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('time_window') || live.busy) return false
   live.busy = true
   try {
     await Api.saveTimeWindowRule(body)
@@ -198,7 +198,7 @@ export async function shopSaveTimeWindow(body: Api.SaveTimeWindowRuleBody) {
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function shopToggleTimeWindow(id: number, enabled: boolean) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('time_window') || live.busy) return false
   live.busy = true
   try {
     await Api.toggleTimeWindowRule(id, enabled)
@@ -208,7 +208,7 @@ export async function shopToggleTimeWindow(id: number, enabled: boolean) {
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function shopDeleteTimeWindow(id: number) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('time_window') || live.busy) return false
   live.busy = true
   try {
     await Api.deleteTimeWindowRule(id)
@@ -218,7 +218,7 @@ export async function shopDeleteTimeWindow(id: number) {
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function loadShopTables() {
-  if (!shopCan()) return
+  if (!shopCanModule('table_mgr', 'qr_order')) return
   const who = whoNow()
   const s = box()
   try {
@@ -249,7 +249,7 @@ export async function loadShopTables() {
 }
 /** 1.0.12 Part B2（新增#5b）：单桌或批量保存桌台商品规则（支持仅覆写单段规则，保留其余已有规则） */
 export async function shopBatchSaveTableRules(body: Api.BatchSaveTableRulesBody): Promise<boolean> {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('table_mgr') || live.busy) return false
   if (!body.tableIds || !body.tableIds.length) {
     showToast('请先选择至少一张桌台', true)
     return false
@@ -263,7 +263,7 @@ export async function shopBatchSaveTableRules(body: Api.BatchSaveTableRulesBody)
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function loadShopRules() {
-  if (!shopCan()) return
+  if (!shopCanModule('voucher', 'topup') && !shopIsOwner()) return
   const who = whoNow()
   const s = box()
   // 0.9.3 #12 支付方式计提：另取，取不到（后端还没接）就按默认显示，不弹错
@@ -304,7 +304,7 @@ export async function loadShopRules() {
 }
 /** 1.3.0 Slice 4：服务员单品固定提成批量设置页数据加载（商品 + 分类 + 提成规则） */
 export async function loadShopWaiterFixed() {
-  if (!shopCan()) return
+  if (!shopIsOwner()) return
   const who = whoNow()
   const s = box()
   try {
@@ -390,7 +390,7 @@ export async function shopResetPassword(userId: number) {
 // ---------- 2) 酒单与一键沽清 ----------
 /** 沽清或恢复上架。做完重取这一页，商家点单页的酒单也跟着重取 */
 export async function shopToggleOff(m: any) {
-  if (!shopCan()) { showToast('仅店主/店长可上下架商品', true); return }
+  if (!shopCanModule('goods')) { showToast('当前职位暂无商品上下架权限', true); return }
   if (live.busy || !m) return
   const nextOff = !m.off
   live.busy = true
@@ -403,7 +403,7 @@ export async function shopToggleOff(m: any) {
 }
 /** 1.0.9 #2：商品/套餐弹窗内随手新增分类（带后台管理权限校验 + 去重，创建后立即刷新分类并返回新 ID，不丢已填表单） */
 export async function shopCreateCategory(rawName: string): Promise<number | null> {
-  if (!shopCan()) { showToast('仅店主/店长可新增分类', true); return null }
+  if (!shopCanModule('category', 'goods')) { showToast('当前职位暂无新增分类权限', true); return null }
   if (live.busy) return null
   const name = String(rawName || '').trim()
   if (!name) { showToast('请输入分类名称', true); return null }
@@ -741,7 +741,7 @@ export async function shopSaveTableMin(tableId: number, minYuan: any, seatsVal?:
 }
 /** 1.1.2 #2a：桌台管理左栏随手新增区域 */
 export async function shopCreateArea(rawName: string): Promise<number | null> {
-  if (!shopCan()) { showToast('仅店主/店长可新增区域', true); return null }
+  if (!shopCanModule('table_mgr')) { showToast('当前职位暂无新增区域权限', true); return null }
   if (live.busy) return null
   const name = String(rawName || '').trim()
   if (!name) { showToast('请输入区域名称', true); return null }
@@ -768,8 +768,8 @@ export async function shopUpdateTable(f: {
   seats: any
   min: any
 }): Promise<{ ok: boolean; msg?: string }> {
-  if (!shopCan()) {
-    const msg = '仅店主/店长可修改桌台'
+  if (!shopCanModule('table_mgr')) {
+    const msg = '当前职位暂无修改桌台权限'
     showToast(msg, true)
     return { ok: false, msg }
   }
@@ -815,8 +815,8 @@ export async function shopUpdateTable(f: {
 
 /** 1.1.3 #3：删除桌台区域（仅空区域允许，区域下还有桌台由后端拦截并提示） */
 export async function shopDeleteArea(id: number, name: string): Promise<{ ok: boolean; msg?: string }> {
-  if (!shopCan()) {
-    const msg = '仅店主/店长可删除区域'
+  if (!shopCanModule('table_mgr')) {
+    const msg = '当前职位暂无删除区域权限'
     showToast(msg, true)
     return { ok: false, msg }
   }
@@ -837,8 +837,8 @@ export async function shopDeleteArea(id: number, name: string): Promise<{ ok: bo
 
 /** 1.1.2 #2b：删除桌台（仅空台允许，非空后端拦截并返回原因） */
 export async function shopDeleteTable(id: number, no: string): Promise<{ ok: boolean; msg?: string }> {
-  if (!shopCan()) {
-    const msg = '仅店主/店长可删除桌台'
+  if (!shopCanModule('table_mgr')) {
+    const msg = '当前职位暂无删除桌台权限'
     showToast(msg, true)
     return { ok: false, msg }
   }
@@ -886,7 +886,7 @@ export async function shopBatchAddTables(f: {
   seats: any
   min: any
 }) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('table_mgr') || live.busy) return false
   if (!f.areaId) { showToast('请选择区域', true); return false }
   const startRaw = String(f.start || '').trim()
   const start = parseInt(startRaw, 10)
@@ -1111,7 +1111,7 @@ const payCommOf = (r: any) => {
   return o
 }
 export async function loadPayCommission() {
-  if (!shopCan()) return
+  if (!shopIsOwner()) return
   const s = box()
   try {
     s.payComm = payCommOf(await Api.getPayCommission())
@@ -1145,7 +1145,7 @@ const POS_FLAGS = ['canCash', 'canStoreWineDirect', 'canAuditWine', 'canViewAllW
  * 谁能改、能开到多大由后端拦（不能改自己所在的岗位、不能开出比自己大的权限），拦了照它的话提示。giftCap 是分
  */
 export async function saveShopPositionPerms(posId: number, patch: Partial<Api.ShopPosition>) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('role_mgr') || live.busy) return false
   live.busy = true
   try {
     const cur: any = (await Api.getShopPositions()).find((p: any) => p.id === posId)
@@ -1393,7 +1393,7 @@ const shopCouponIssueRid = ridKeeper()
 let lastCouponIssueKey = ''
 
 export async function shopIssueMemberCoupons(body: { cardId?: number; cardIds?: number[]; items: { templateId: number; quantity: number }[]; reason?: string }) {
-  if (live.busy || !shopCan()) return false
+  if (live.busy || !shopCanModule('member_coupon')) return false
   const cleanItems = (body.items || []).filter((x) => x && x.templateId > 0 && x.quantity > 0)
   const targetIds = Array.isArray(body.cardIds) && body.cardIds.length
     ? Array.from(new Set(body.cardIds.map((x) => Number(x)).filter((n) => n > 0))).sort((a, b) => a - b)
@@ -1425,7 +1425,7 @@ export async function shopIssueMemberCoupons(body: { cardId?: number; cardIds?: 
 }
 
 export async function shopUpdateMemberCard(body: { cardId: number; name?: string; phone?: string; levelCode?: string; priceType?: number; discountRate?: number; status?: number }, q?: string) {
-  if (live.busy || !shopCan()) return false
+  if (live.busy || !shopCanModule('member_card')) return false
   live.busy = true
   try {
     await Api.updateMemberCard(body)
@@ -1436,7 +1436,7 @@ export async function shopUpdateMemberCard(body: { cardId: number; name?: string
 }
 
 export async function shopAdjustMemberPoints(body: { cardId: number; delta: number; reason?: string }, q?: string) {
-  if (live.busy || !shopCan()) return false
+  if (live.busy || !shopCanModule('member_card')) return false
   if (!body.delta) { showToast('请输入非零积分变动值', true); return false }
   live.busy = true
   try {
@@ -1453,7 +1453,7 @@ const shopMemberConsumeRid = ridKeeper()
 let lastShopConsumeKey = ''
 
 export async function shopCreateMember(body: { phone: string; name?: string; cardNo?: string; levelCode?: string; priceType?: number; discountRate?: number }, q?: string) {
-  if (live.busy || !shopCan()) return false
+  if (live.busy || !shopCanModule('member_list', 'member_card', 'member_add')) return false
   const ph = String(body.phone || '').trim()
   if (!/^1\d{10}$/.test(ph)) { showToast('请填完整的 11 位手机号', true); return false }
   live.busy = true
@@ -1467,7 +1467,7 @@ export async function shopCreateMember(body: { phone: string; name?: string; car
 }
 
 export async function shopTopupMemberCard(body: { cardId: number; principalYuan: number; giftYuan?: number; payMethod: number; payMethodId?: number }, q?: string) {
-  if (live.busy || !shopCan()) return false
+  if (live.busy || !shopCanModule('member_list', 'member_add', 'topup')) return false
   if (!(body.principalYuan >= 1)) { showToast('充值本金至少 1 元', true); return false }
   if (body.giftYuan != null && body.giftYuan < 0) { showToast('赠送金额不能为负数', true); return false }
   const pFen = fen(body.principalYuan)
@@ -1497,7 +1497,7 @@ export async function shopTopupMemberCard(body: { cardId: number; principalYuan:
 }
 
 export async function shopManualConsumeMember(body: { cardId: number; amountYuan: number; reason?: string }, q?: string) {
-  if (live.busy || !shopCan()) return false
+  if (live.busy || !shopCanModule('member_card')) return false
   if (!(body.amountYuan > 0)) { showToast('扣减金额须大于 0', true); return false }
   const amtFen = fen(body.amountYuan)
   const rsn = body.reason && body.reason.trim() ? body.reason.trim() : ''

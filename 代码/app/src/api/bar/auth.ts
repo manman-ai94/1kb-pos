@@ -145,12 +145,12 @@ export async function sendStaffRegisterSms(phone: string): Promise<AuthSmsSendRe
   return request<AuthSmsSendResult>('POST', '/bar/auth/staff-register-sms', { phone }, { auth: false })
 }
 
-/** 1.3.0 Slice 6B：提交员工自主注册入职申请 */
+/** 1.3.0 Slice 6B & 1.4.0 #15：提交员工自主注册入职申请（smsCode 非必填，留空不绑微信） */
 export async function submitStaffRegister(body: {
   shopCode: string
   nickname: string
   mobile: string
-  smsCode: string
+  smsCode?: string
   deptId?: number | null
   positionId?: number | null
   wxCode?: string

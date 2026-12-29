@@ -33,6 +33,12 @@ public class BarMemberTxnDO extends BaseDO {
     private Integer giftDelta;
     /** 1.0.6 本次积分变动 */
     private Integer pointsDelta;
+    /** 1.4.0 #9 交易后卡本金余额快照（分） */
+    private Integer afterPrincipal;
+    /** 1.4.0 #9 交易后卡赠金余额快照（分） */
+    private Integer afterGift;
+    /** 1.4.0 #9 交易后卡积分余额快照 */
+    private Integer afterPoints;
     /** 充值、撤回：钱是怎么收（退）的 1 微信 2 支付宝 3 现金 */
     private Integer payMethod;
     private Long orderId;

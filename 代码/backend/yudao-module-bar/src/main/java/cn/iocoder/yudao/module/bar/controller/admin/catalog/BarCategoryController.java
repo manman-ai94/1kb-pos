@@ -32,14 +32,14 @@ public class BarCategoryController {
 
     @PostMapping("/create")
     @Operation(summary = "新增分类")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('category', 'goods')")
     public CommonResult<Long> create(@Valid @RequestBody BarCategorySaveReqVO reqVO) {
         return success(catalogService.createCategory(reqVO));
     }
 
     @PutMapping("/update")
     @Operation(summary = "修改分类")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('category')")
     public CommonResult<Boolean> update(@Valid @RequestBody BarCategorySaveReqVO reqVO) {
         catalogService.updateCategory(reqVO);
         return success(true);
@@ -47,7 +47,7 @@ public class BarCategoryController {
 
     @DeleteMapping("/delete")
     @Operation(summary = "删除分类")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('category')")
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         catalogService.deleteCategory(id);
         return success(true);
@@ -55,7 +55,7 @@ public class BarCategoryController {
 
     @PostMapping("/reorder")
     @Operation(summary = "1.1.2 #8：批量更新分类排序（拖拽/上下移动持久化）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('category')")
     public CommonResult<Boolean> reorder(@RequestBody @jakarta.validation.constraints.Size(max = 200, message = "分类数量过多") List<Long> categoryIds) {
         catalogService.reorderCategories(categoryIds);
         return success(true);

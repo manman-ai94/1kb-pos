@@ -262,7 +262,7 @@ test('原位全退：整单先校防半截卡死；通道在事务外逐笔退�
   const chA = await scanPaid(multi.id, 6800)
   const chB = await scanPaid(multi.id, 6800)
   ok(await post(A, '/bar/pay/pay', { orderId: multi.id, method: CASH, amount: 4000, requestId: rid() }), '收现金 40')
-  ok(await post(A, '/bar/pay/credit-sign', { orderId: multi.id, signer: '老张', note: '挂尾款', clearTable: true, requestId: rid() }), '签单 28 并清台')
+  ok(await post(A, '/bar/pay/credit-sign', { orderId: multi.id, creditStaffUserId: A.userId, note: '挂尾款', clearTable: true, requestId: rid() }), '签单 28 并清台')
   assert.deepEqual([(await info(A, multi.id)).status, (await info(A, multi.id)).paid, (await info(A, multi.id)).credit], [1, 17600, 2800])
 
   // 安排第 2 笔通道第一次失败
@@ -291,7 +291,7 @@ test('原位全退：整单先校防半截卡死；通道在事务外逐笔退�
 
   // 纯签单原位全退冲回：今日订单同样 amount === 0、creditRepaid === false、voidedCredit === 6800，且禁止反结账（canReopen === false）
   const pureCredit = await seat(1)
-  ok(await post(A, '/bar/pay/credit-sign', { orderId: pureCredit.id, signer: '陈股东', note: '纯挂账', clearTable: true, requestId: rid() }), '纯签单结清')
+  ok(await post(A, '/bar/pay/credit-sign', { orderId: pureCredit.id, creditStaffUserId: A.userId, note: '纯挂账', clearTable: true, requestId: rid() }), '纯签单结清')
   assert.equal(ok(await post(A, '/bar/pay/refund-all', { orderId: pureCredit.id, reason: '纯签单作废', requestId: rid() }), '纯签单原位冲回'), 0)
   const pureRow = ok(await get(A, '/bar/order/closed-list'), '查纯签单行').find((r) => r.id === pureCredit.id && r.kind === 'settle')
   assert.deepEqual([pureRow.amount, pureRow.refundAmount, pureRow.voidedCredit, pureRow.credit, pureRow.creditRepaid], [0, 0, 6800, 0, false])

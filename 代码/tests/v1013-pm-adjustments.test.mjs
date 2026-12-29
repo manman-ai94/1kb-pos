@@ -348,8 +348,9 @@ test('#5/#6/#10：商品券含可选套餐换品批量核销（防估清半批�
   }), '确认溢价后批量核销2张代金券')
   assert.equal(vRes.count, 2)
   assert.equal(vRes.totalActualDiscount, 8800, '实抵应精确等于应付 8800 分')
+  assert.equal(vRes.autoSettled, true, 'v1.4.0 K1：代金券抵清归零自动结账（默认不清台）')
 
-  // 此时本单已 0 元，再尝试用另一模板代金券强核 -> 必须因 actualOff == 0 拒绝防烧券
+  // 此时本单已自动结清，再尝试用另一模板代金券强核 -> 必须拦截防烧券
   const vTpl2 = ok(await post(A, '/bar/member/coupon-template-save', {
     name: '20元额外券', couponType: 2, totalStock: 100, faceValue: 2000,
     validMode: 2, delayValue: 0, delayUnit: 1, validDays: 30,
@@ -362,10 +363,10 @@ test('#5/#6/#10：商品券含可选套餐换品批量核销（防估清半批�
   const extraV = ok(await get(A, '/bar/member/coupons', { phone }), '查额外券').find((c) => c.templateId === vTpl2 && c.status === 0)
   fail(await post(A, '/bar/member/coupon-redeem-voucher-batch', {
     orderId: o4, codes: [extraV.code], confirmOverflow: true,
-  }), '应付已为0时再核代金券必须拦截防烧券')
+  }), '已自动结清时再核代金券必须拦截防烧券')
 
-  // 结清桌 4
-  ok(await post(A, '/bar/pay/settle', { orderId: o4, clearTable: true }), '0元结清桌4')
+  // 清台桌 4（已自动结清）
+  ok(await post(A, '/bar/order/clear', { orderId: o4 }), '清台桌4')
 })
 
 test('1.0.13-rc2 P1-2 & P2-1：扫码批次换品继承 selfOrder 严防跨渠道自动折扣泄漏/误撤 + 活动改差/加单自动比优', async () => {

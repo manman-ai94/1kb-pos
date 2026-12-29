@@ -20,7 +20,8 @@ const totalOrderSales = computed(() => (totals.value.orderSales != null ? totals
 const maxAmt = computed(() => Math.max(effOf(teamSorted.value[0]), 1))
 const booked = computed(() => v63BookedTotal())
 const open = (p: any) => v63RankUi().expandedStaff === v63StaffKey(p)
-const rankTxt = (idx: number) => (idx === 0 ? 'NO.1' : String(idx + 1).padStart(2, '0'))
+const isWalkInRow = (p: any) => p && Number(p.uid) === 0
+const rankTxt = (p: any, idx: number) => (isWalkInRow(p) ? '散客' : (idx === 0 ? 'NO.1' : String(idx + 1).padStart(2, '0')))
 const barW = (p: any) => Math.max(8, Math.round((effOf(p) / maxAmt.value) * 100))
 const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != null))
 </script>
@@ -67,11 +68,12 @@ const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != nu
             >
               <view class="flex items-center justify-between gap-2">
                 <view class="flex items-center gap-2.5 min-w-0">
-                  <view class="k63-av k63-av-1" style="width:34px;height:34px;font-size:13px;">{{ p.short || String(p.name).slice(-1) }}<view v-if="idx === 0" class="k63-av-1-dot"></view></view>
+                  <view class="k63-av k63-av-1" style="width:34px;height:34px;font-size:13px;">{{ isWalkInRow(p) ? '客' : (p.short || String(p.name).slice(-1)) }}<view v-if="idx === 0 && !isWalkInRow(p)" class="k63-av-1-dot"></view></view>
                   <view class="min-w-0">
                     <view class="flex items-center gap-1.5">
-                      <text class="font-mono-num" :class="idx === 0 ? 'k63-medal-1' : 'k63-tm-rank-idx'">{{ rankTxt(idx) }}</text>
+                      <text class="font-mono-num" :class="idx === 0 && !isWalkInRow(p) ? 'k63-medal-1' : 'k63-tm-rank-idx'">{{ rankTxt(p, idx) }}</text>
                       <text class="text-[15px] font-semibold text-white truncate">{{ p.name }}</text>
+                      <text v-if="isWalkInRow(p)" class="text-[9.5px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#9DA4B8] shrink-0">无提成</text>
                       <text v-if="v63BookedOf(p)" class="k63-tm-book-pill font-mono-num">订{{ v63BookedOf(p) }}桌</text>
                     </view>
                   </view>

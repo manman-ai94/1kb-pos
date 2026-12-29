@@ -426,7 +426,7 @@ public class BarWineService implements BarVoidCheckHook {
                 throw exception(WINE_ORDER_PRODUCT_INVALID);
             }
             // 单上这个规格还算客人的几份：点的 − 退的 − 结清后退款拿掉的（已全退单可存份数归零，先退掉这瓶的钱再存，存不进）
-            int quantity = isOrderFullyRefunded(order) ? 0 : roomOf(items, payService.refundTakenCups(order.getId()));
+            long quantity = isOrderFullyRefunded(order) ? 0L : roomOf(items, payService.refundTakenCups(order.getId()));
             LambdaQueryWrapperX<BarWineDO> sameSpec = new LambdaQueryWrapperX<>();
             sameSpec.in(BarWineDO::getOrderId, family);
             sameSpec.eq(BarWineDO::getProductId, c.productId());
@@ -437,9 +437,9 @@ public class BarWineService implements BarVoidCheckHook {
                 sameSpec.eq(BarWineDO::getSpecText, spec);
             }
             long stored = wineMapper.selectCount(sameSpec);
-            int left = (int) Math.max(0, quantity - stored);
+            long left = Math.max(0L, quantity - stored);
             if (c.count() > left) {
-                throw exception(WINE_ORDER_EXCEEDED, left);
+                throw exception(WINE_ORDER_EXCEEDED, (int) Math.min(Integer.MAX_VALUE, left));
             }
             BarOrderItemDO first = items.get(0);
             name = first.getProductName();
@@ -662,7 +662,7 @@ public class BarWineService implements BarVoidCheckHook {
         Set<Long> family = orderFamily(order.getId());
         // 单上的酒，按酒款 + 规格合并（套餐那一行不算），按第一次点的先后排；份数扣掉结清后退款拿掉的（跟在单上存一个口径）。
         // 每样记两个数：[0] 扣掉退款拿掉的以后还算客人的几份，[1] 点的 − 退的（还在单上的几份），两个之差就是退款拿掉的
-        Map<DrinkKey, int[]> quantity = new LinkedHashMap<>();
+        Map<DrinkKey, long[]> quantity = new LinkedHashMap<>();
         Map<DrinkKey, BarOrderItemDO> firstItem = new HashMap<>();
         boolean fullyRefunded = isOrderFullyRefunded(order);
         Map<Long, Integer> taken = fullyRefunded ? Map.of() : payService.refundTakenCups(order.getId());
@@ -673,9 +673,9 @@ public class BarWineService implements BarVoidCheckHook {
                 continue;
             }
             DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
-            int[] q = quantity.computeIfAbsent(key, k -> new int[2]);
-            q[0] += fullyRefunded ? 0 : roomOf(item, taken);
-            q[1] += Math.multiplyExact(Math.max(0, netQuantity(item)), unitRatioOf(item));
+            long[] q = quantity.computeIfAbsent(key, k -> new long[2]);
+            q[0] += fullyRefunded ? 0L : roomOf(item, taken);
+            q[1] += (long) Math.max(0, netQuantity(item)) * unitRatioOf(item);
             BarOrderItemDO seen = firstItem.get(key);
             if (seen == null || (StrUtil.isBlank(seen.getPicUrl()) && StrUtil.isNotBlank(item.getPicUrl()))) {
                 firstItem.put(key, item);
@@ -696,8 +696,10 @@ public class BarWineService implements BarVoidCheckHook {
                 return;
             }
             BarOrderItemDO item = firstItem.get(key);
-            products.add(new OrderProduct(key.productId(), item.getProductName(), key.spec(), item.getPicUrl(), q[0],
-                    stored.getOrDefault(key, 0L).intValue(), q[1] - q[0]));
+            products.add(new OrderProduct(key.productId(), item.getProductName(), key.spec(), item.getPicUrl(),
+                    (int) Math.min(Integer.MAX_VALUE, q[0]),
+                    stored.getOrDefault(key, 0L).intValue(),
+                    (int) Math.min(Integer.MAX_VALUE, Math.max(0L, q[1] - q[0]))));
         });
         // 能沿用的客人只从还存着的那几瓶里挑（已取完、已作废的只给店主看，不从这里回它的客人）
         BarWineDO last = wines.stream().filter(w -> Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)).findFirst().orElse(null);
@@ -765,16 +767,16 @@ public class BarWineService implements BarVoidCheckHook {
      * 单上这一行还算客人的几支（存酒的口径，在单上存、可存几瓶、退单和退款之前的核对都用它）：
      * (点的 − 退的 − 结清后退款拿掉的) × 换算倍率 unitRatio（如点 1 打对应 12 支，每支独立入柜与库存 CJ/QJ 严格对称）。送的也算客人的
      */
-    private static int roomOf(BarOrderItemDO item, Map<Long, Integer> taken) {
+    private static long roomOf(BarOrderItemDO item, Map<Long, Integer> taken) {
         int remUnits = Math.max(0, netQuantity(item) - taken.getOrDefault(item.getId(), 0));
-        return Math.multiplyExact(remUnits, unitRatioOf(item));
+        return (long) remUnits * unitRatioOf(item);
     }
 
-    /** 这几行加起来还算客人的几支（同 {@link #roomOf(BarOrderItemDO, Map)}，使用 addExact 防溢出） */
-    private static int roomOf(List<BarOrderItemDO> items, Map<Long, Integer> taken) {
-        int sum = 0;
+    /** 这几行加起来还算客人的几支（同 {@link #roomOf(BarOrderItemDO, Map)}，使用 long 累加防大数量×多倍规格溢出） */
+    private static long roomOf(List<BarOrderItemDO> items, Map<Long, Integer> taken) {
+        long sum = 0L;
         for (BarOrderItemDO item : items) {
-            sum = Math.addExact(sum, roomOf(item, taken));
+            sum += roomOf(item, taken);
         }
         return sum;
     }
@@ -824,7 +826,7 @@ public class BarWineService implements BarVoidCheckHook {
      */
     private void requireRoom(BarOrderDO order, List<BarVoidCheckHook.Cut> cuts, String setName,
                              ErrorCode storedCode, ErrorCode takenCode) {
-        Map<DrinkKey, Integer> less = new LinkedHashMap<>();
+        Map<DrinkKey, Long> less = new LinkedHashMap<>();
         Map<DrinkKey, String> names = new HashMap<>();
         for (BarVoidCheckHook.Cut cut : cuts) {
             BarOrderItemDO item = cut.item();
@@ -832,7 +834,7 @@ public class BarWineService implements BarVoidCheckHook {
                 continue;
             }
             DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
-            less.merge(key, Math.multiplyExact(cut.quantity(), unitRatioOf(item)), Integer::sum);
+            less.merge(key, (long) cut.quantity() * unitRatioOf(item), Long::sum);
             String drink = key.spec() == null ? item.getProductName() : item.getProductName() + " · " + key.spec();
             names.putIfAbsent(key, setName == null ? drink : setName + "里的" + drink);
         }
@@ -850,7 +852,7 @@ public class BarWineService implements BarVoidCheckHook {
         }
         // 以前的退款拿掉的杯（结清后按杯退满了钱的、退了券的套餐杯），核心数的
         Map<Long, Integer> taken = payService.refundTakenCups(order.getId());
-        for (Map.Entry<DrinkKey, Integer> e : less.entrySet()) {
+        for (Map.Entry<DrinkKey, Long> e : less.entrySet()) {
             DrinkKey key = e.getKey();
             List<BarWineDO> kept = wines.stream()
                     .filter(w -> Objects.equals(w.getProductId(), key.productId()) && Objects.equals(specOf(w.getSpecText()), key.spec()))
@@ -858,8 +860,8 @@ public class BarWineService implements BarVoidCheckHook {
             if (kept.isEmpty()) {
                 continue;
             }
-            int left = roomOf(drinkItems(order.getId(), key.productId(), key.spec()), taken) - e.getValue();
-            int over = kept.size() - left;
+            long left = roomOf(drinkItems(order.getId(), key.productId(), key.spec()), taken) - e.getValue();
+            long over = kept.size() - left;
             if (over <= 0) {
                 continue;
             }
@@ -1817,7 +1819,7 @@ public class BarWineService implements BarVoidCheckHook {
                 if (wine.getProductId() != null) {
                     String spec = specOf(wine.getSpecText());
                     List<BarOrderItemDO> items = drinkItems(ord.getId(), wine.getProductId(), spec);
-                    int room = items.isEmpty() ? 0 : roomOf(items, payService.refundTakenCups(ord.getId()));
+                    long room = items.isEmpty() ? 0L : roomOf(items, payService.refundTakenCups(ord.getId()));
                     Set<Long> family = orderFamily(ord.getId());
                     LambdaQueryWrapperX<BarWineDO> storedQ = new LambdaQueryWrapperX<>();
                     storedQ.in(BarWineDO::getOrderId, family);

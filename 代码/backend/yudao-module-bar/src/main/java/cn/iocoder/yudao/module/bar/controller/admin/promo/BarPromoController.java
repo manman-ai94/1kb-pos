@@ -56,7 +56,7 @@ public class BarPromoController {
     @Operation(summary = "所有的预设优惠，带范围（含酒单上删掉的）、适用岗位、看的人能不能改；本月用了多少次、让了多少钱只给店主和能看营业数的人。店主或建优惠的人能看")
     public CommonResult<List<PromoVO>> list() {
         moduleService.require(BarModules.PROMO);
-        permService.requirePromo();
+        permService.requirePromoModule();
         BarPermService.Perms me = permService.current();
         boolean seeUsage = me.isOwner() || me.isCanSeeSales();
         Map<Long, BarPromoService.Usage> usage = seeUsage ? promoService.usage(bizDayService.monthRange()) : Map.of();
@@ -81,7 +81,7 @@ public class BarPromoController {
     @Operation(summary = "\"适用岗位\"能选的：本店的岗位（编号和名字），按排序。店主或建优惠的人能取")
     public CommonResult<List<PositionOptionVO>> positionOptions() {
         moduleService.require(BarModules.PROMO);
-        permService.requirePromo();
+        permService.requirePromoModule();
         return success(promoService.getPositionOptions().stream().map(p -> {
             PositionOptionVO vo = new PositionOptionVO();
             vo.setId(p.getId());
@@ -120,7 +120,7 @@ public class BarPromoController {
     @Operation(summary = "预设优惠用了几次、让了多少：range 是 today（默认）、week、month，按营业日。每一条一行，让得多的在前。要能看营业数")
     public CommonResult<UsageVO> usage(@RequestParam(value = "range", required = false) String range) {
         moduleService.require(BarModules.PROMO);
-        permService.requireSeeSales();
+        permService.requireReportModule("优惠使用统计", "discount", "rpt_biz");
         BarBizDayService.DateRange r = switch (range == null || range.isBlank() ? "today" : range) {
             case "today" -> bizDayService.todayRange();
             case "week" -> bizDayService.weekRange();
@@ -147,7 +147,7 @@ public class BarPromoController {
     @Operation(summary = "新增一条优惠。店主或建优惠的人，建的不能超过自己。不传 positionIds 就勾上当时所有的岗位，[] 是仅店主；enabled 不传是启用")
     public CommonResult<Long> create(@Valid @RequestBody SaveVO reqVO) {
         moduleService.require(BarModules.PROMO);
-        permService.requirePromo();
+        permService.requirePromoModule();
         BarPromoService.PromoInput input = toInput(reqVO);
         input.setEnabled(reqVO.getEnabled());
         return success(promoService.create(input));
@@ -158,7 +158,7 @@ public class BarPromoController {
             + "回 dropped：范围里原来就有、酒单上已经删掉、这次自动去掉的那几项的名字")
     public CommonResult<SavedVO> update(@Valid @RequestBody SaveVO reqVO) {
         moduleService.require(BarModules.PROMO);
-        permService.requirePromo();
+        permService.requirePromoModule();
         SavedVO vo = new SavedVO();
         vo.setDropped(promoService.update(toInput(reqVO)));
         return success(vo);
@@ -168,7 +168,7 @@ public class BarPromoController {
     @Operation(summary = "启用或停用一条优惠。店主或建优惠的人，超过自己的那条动不了")
     public CommonResult<Boolean> enable(@Valid @RequestBody EnableVO reqVO) {
         moduleService.require(BarModules.PROMO);
-        permService.requirePromo();
+        permService.requirePromoModule();
         promoService.setEnabled(reqVO.getId(), reqVO.getEnabled());
         return success(true);
     }
@@ -177,7 +177,7 @@ public class BarPromoController {
     @Operation(summary = "删一条优惠。店主或建优惠的人，超过自己的那条删不了。正在用它的单照旧按用的时候的样子算")
     public CommonResult<Boolean> delete(@Valid @RequestBody IdVO reqVO) {
         moduleService.require(BarModules.PROMO);
-        permService.requirePromo();
+        permService.requirePromoModule();
         promoService.delete(reqVO.getId());
         return success(true);
     }

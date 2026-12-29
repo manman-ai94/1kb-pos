@@ -52,14 +52,14 @@ const nextTableC = () => {
 
 const openOrderA = async (who, prodId, qty = 1) => {
   const t = nextTableA()
-  const oid = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台 ' + t.no)
+  const oid = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, staffId: who.userId }), '开台 ' + t.no)
   ok(await post(who, '/bar/order/place', { orderId: oid, items: [{ productId: prodId, quantity: qty }], requestId: rid() }), '点单')
   return { oid, table: t }
 }
 
 const openOrderC = async (prodId, qty = 1) => {
   const t = nextTableC()
-  const oid = ok(await post(C, '/bar/order/open', { tableId: t.id, guests: 2 }), 'C 开台 ' + t.no)
+  const oid = ok(await post(C, '/bar/order/open', { tableId: t.id, guests: 2, staffId: C.userId }), 'C 开台 ' + t.no)
   ok(await post(C, '/bar/order/place', { orderId: oid, items: [{ productId: prodId, quantity: qty }], requestId: rid() }), 'C 点单')
   return { oid, table: t }
 }
@@ -489,7 +489,7 @@ test('7) 坑(b) + Slice 2 挂账耦合回归：三路组合支付 + 并发幂等
   // (1) 挂账开关关闭 -> 拦截
   const c1 = await openOrderA(creditStaff, prodA60, 1)
   fail(await post(creditStaff, '/bar/pay/credit-sign', {
-    orderId: c1.oid, signer: '陈股东', clearTable: true, requestId: rid(),
+    orderId: c1.oid, creditStaffUserId: creditStaff.userId, clearTable: true, requestId: rid(),
   }), CREDIT_SIGN_DISABLED, '未开挂账开关应被拦截')
 
   // (2) 开启挂账开关，上限 ¥100（10000 分）-> 签 ¥60 成功，在途=6000；再签 ¥60 超额拦截
@@ -498,14 +498,14 @@ test('7) 坑(b) + Slice 2 挂账耦合回归：三路组合支付 + 并发幂等
     creditSignProvided: true, creditSignEnabled: true, creditSignCap: 10000,
   }), '开通挂账额度 ¥100')
   const tabId1 = ok(await post(creditStaff, '/bar/pay/credit-sign', {
-    orderId: c1.oid, signer: '陈股东', clearTable: true, requestId: rid(),
+    orderId: c1.oid, creditStaffUserId: creditStaff.userId, clearTable: true, requestId: rid(),
   }), '签单 ¥60 成功')
   const me1 = ok(await get(creditStaff, '/bar/shop/me'), '查在途额度')
   assert.equal(me1.perms.creditInFlight, 6000, '签单 ¥60 后在途额度应为 6000')
 
   const c2 = await openOrderA(creditStaff, prodA60, 1)
   fail(await post(creditStaff, '/bar/pay/credit-sign', {
-    orderId: c2.oid, signer: '陈股东', clearTable: true, requestId: rid(),
+    orderId: c2.oid, creditStaffUserId: creditStaff.userId, clearTable: true, requestId: rid(),
   }), CREDIT_SIGN_CAP_EXCEEDED, '在途6000+6000 > 10000 应超额拦截')
   assert.equal(ok(await get(creditStaff, '/bar/shop/me'), '拦截后在途不变').perms.creditInFlight, 6000)
 
@@ -525,7 +525,7 @@ test('7) 坑(b) + Slice 2 挂账耦合回归：三路组合支付 + 并发幂等
 
   // (4) 再签 c2 (¥60) -> 原位全退作废 -> 原子释放挂账额度回 0
   ok(await post(creditStaff, '/bar/pay/credit-sign', {
-    orderId: c2.oid, signer: '王总', clearTable: true, requestId: rid(),
+    orderId: c2.oid, creditStaffUserId: creditStaff.userId, clearTable: true, requestId: rid(),
   }), '额度释放后签 c2 ¥60')
   assert.equal(ok(await get(creditStaff, '/bar/shop/me'), '签 c2 后在途=6000').perms.creditInFlight, 6000)
   ok(await post(A, '/bar/pay/refund-all', { orderId: c2.oid, reason: '原位全退作废挂账', requestId: rid() }), '原位全退作废挂账')
@@ -537,7 +537,7 @@ test('7) 坑(b) + Slice 2 挂账耦合回归：三路组合支付 + 并发幂等
     raceOrders.push(await openOrderA(creditStaff, prodA60, 1))
   }
   const raceSignRes = await Promise.all(raceOrders.map((x) =>
-    post(creditStaff, '/bar/pay/credit-sign', { orderId: x.oid, signer: '并发测试客', clearTable: true, requestId: rid() }),
+    post(creditStaff, '/bar/pay/credit-sign', { orderId: x.oid, creditStaffUserId: creditStaff.userId, clearTable: true, requestId: rid() }),
   ))
   const signOk = raceSignRes.filter((r) => r.code === 0)
   const signBlocked = raceSignRes.filter((r) => r.code === CREDIT_SIGN_CAP_EXCEEDED)

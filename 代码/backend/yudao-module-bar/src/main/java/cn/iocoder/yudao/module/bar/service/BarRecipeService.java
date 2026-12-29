@@ -465,7 +465,7 @@ public class BarRecipeService {
     }
 
     public List<RecipeSalesStatVO> salesStats(LocalDate from, LocalDate to, Boolean paidOnly, Integer days) {
-        permService.requireSeeSales();
+        permService.requireReportModule("做法加价统计", "recipe", "rpt_goods");
         LocalDate anchor = resolveActiveBizDate();
         LocalDate start;
         LocalDate end;

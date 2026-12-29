@@ -23,7 +23,7 @@ const BACKFILL_NOT_IN_REOPEN = 1100004018
 const PAY_OVERPAID = 1100005010
 const PERM_DENIED = 1100007000
 
-const open = async (who, tableId, guests = 2) => ok(await post(who, '/bar/order/open', { tableId, guests }), '开台')
+const open = async (who, tableId, guests = 2) => ok(await post(who, '/bar/order/open', { tableId, guests, staffId: who.userId }), '开台')
 const place = (who, orderId, items, extra = {}) => post(who, '/bar/order/place', { orderId, items, ...extra })
 const pay = (who, orderId, amount) => post(who, '/bar/pay/pay', { orderId, method: CASH, amount })
 const reopen = (who, orderId) => post(who, '/bar/order/reopen', { orderId })

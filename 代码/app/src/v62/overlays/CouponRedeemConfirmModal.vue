@@ -24,6 +24,9 @@ const props = defineProps<{
   group: MergedCouponGroup | null
   grouponSet?: any | null
   tableUnpaid?: number
+  minDiff?: number
+  groupDue?: number
+  autoWipeOff?: number
   busy?: boolean
 }>()
 
@@ -67,9 +70,22 @@ const grouponInfo = computed<{ summary: string; hasOptionalLine: boolean; option
 
 const faceYuanEach = computed<number>(() => (props.group ? yuan(props.group.first.faceValue || 0) : 0))
 const totalFaceYuan = computed<number>(() => Math.round(faceYuanEach.value * qty.value * 100) / 100)
+const voucherCapYuan = computed<number>(() => {
+  const unpaid = Math.max(0, Number(props.tableUnpaid || 0))
+  const autoWipe = Math.max(0, Number(props.autoWipeOff || 0))
+  const minD = Math.max(0, Number(props.minDiff || 0))
+  return Math.max(0, Math.round((unpaid + autoWipe - minD) * 100) / 100)
+})
 const overflowYuan = computed<number>(() => {
   if (!isVoucher.value || !props.group) return 0
-  return voucherOverflowAmount(Number(props.group.first.faceValue || 0), qty.value, Number(props.tableUnpaid || 0))
+  return voucherOverflowAmount(Number(props.group.first.faceValue || 0), qty.value, voucherCapYuan.value)
+})
+// 1.4.0 #4（K1）：代金券仅可抵扣非低消/非团购金额；仅当低消补差与团购均归零且面值抵清全部可抵应付时才自动结账
+const willAutoSettle = computed<boolean>(() => {
+  if (!isVoucher.value || !props.group) return false
+  const minD = Math.max(0, Number(props.minDiff || 0))
+  const grpD = Math.max(0, Number(props.groupDue || 0))
+  return minD <= 0 && grpD <= 0 && voucherCapYuan.value > 0 && totalFaceYuan.value >= voucherCapYuan.value
 })
 
 watch(
@@ -300,7 +316,7 @@ function onConfirm() {
 </script>
 
 <template>
-  <view v-if="open && (group || grouponSet)" class="k63-staff-mask" data-qa="coupon-redeem-confirm-modal">
+  <view v-if="open && (group || grouponSet)" class="k63-coupon-cfm-mask" data-qa="coupon-redeem-confirm-modal">
     <view class="absolute inset-0 bg-black/80" @click="emit('close')"></view>
     <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden">
       <view class="flex items-start justify-between gap-2 pb-3 border-b border-white/[0.07] shrink-0">
@@ -352,7 +368,15 @@ function onConfirm() {
             <view v-if="isVoucher && overflowYuan > 0" class="p-3 rounded-2xl card-crimson space-y-1 text-xs" data-qa="coupon-overflow-warn">
               <view class="font-medium text-[#F4F6FA]">所选代金券面值大于本单应付</view>
               <view class="text-[11px] text-[#CFD6E6]">
-                本单待付 {{ fmt(tableUnpaid || 0) }}，{{ qty }} 张券面值合计 {{ fmt(totalFaceYuan) }}，超出 {{ fmt(overflowYuan) }} 不找零、不退回。
+                本单可抵应付 {{ fmt(voucherCapYuan) }}，{{ qty }} 张券面值合计 {{ fmt(totalFaceYuan) }}，超出 {{ fmt(overflowYuan) }} 不找零、不退回。
+              </view>
+            </view>
+
+            <!-- 1.4.0 #4（K1）：代金券抵清归零自动结账确认预警 -->
+            <view v-if="willAutoSettle" class="p-3 rounded-2xl card-crimson space-y-1 text-xs" data-qa="coupon-autosettle-warn">
+              <view class="font-medium text-[#F4F6FA]">验券后将自动结账</view>
+              <view class="text-[11px] text-[#CFD6E6] leading-relaxed">
+                此订单验券后将自动结账，后结状态将变为已结（复台不恢复后结；若误核需先反结账再撤券）。
               </view>
             </view>
 

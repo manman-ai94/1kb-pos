@@ -28,8 +28,10 @@ public class BarStaffApplyDO extends BaseDO {
     private String nickname;
     /** 申请人 11 位手机号 */
     private String mobile;
-    /** 微信授权绑定的 openid（选填） */
+    /** 微信授权绑定的 openid（选填，仅短信验证通过时可绑定） */
     private String wxOpenid;
+    /** 1.4.0 #15 是否已通过短信验证（true=已验可绑微信，false=免短信不可绑微信） */
+    private Boolean smsVerified;
     /** 申请部门 ID */
     private Long deptId;
     /** 申请职位 ID */

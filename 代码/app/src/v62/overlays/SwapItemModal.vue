@@ -84,7 +84,7 @@ function addProduct(p: any) {
   if (!pid) return
   const idx = pickedList.value.findIndex((x) => x.productId === pid)
   if (idx >= 0) {
-    pickedList.value[idx].qty = Math.min(99, pickedList.value[idx].qty + 1)
+    pickedList.value[idx].qty = Math.min(99999, pickedList.value[idx].qty + 1)
   } else {
     if (pickedList.value.length >= 20) return showToast('一次最多换购 20 款商品', true)
     pickedList.value.push({ productId: pid, name: String(p.name || ''), price: Number(p.price) || 0, qty: 1 })
@@ -96,7 +96,7 @@ function stepPicked(pid: number, delta: number) {
   if (idx < 0) return
   const next = pickedList.value[idx].qty + delta
   if (next <= 0) pickedList.value.splice(idx, 1)
-  else pickedList.value[idx].qty = Math.min(99, next)
+  else pickedList.value[idx].qty = Math.min(99999, next)
 }
 
 const newTotal = computed<number>(() =>

@@ -112,7 +112,7 @@ test('这些都点不了：沽清的、下架的、别家店的、不存在的�
     [{ productId: p.out, quantity: 1 }], [{ productId: p.off, quantity: 1 }], [{ productId: p.b, quantity: 1 }], [{ productId: 99999999, quantity: 1 }],
     [{ productId: p.gt, quantity: 1, specs: [{ group: '冰量', option: '加冰加冰' }] }], [{ productId: p.gt, quantity: 1, specs: [{ group: '甜度', option: '半糖' }] }],
     [{ productId: p.old, quantity: 1, specs: [{ group: '冰量', option: '少冰' }] }],
-    [{ productId: p.gt, quantity: 0 }], [{ productId: p.gt, quantity: 100 }], [{ productId: p.gt, quantity: 1.5 }], [{ productId: p.gt, quantity: -1 }], [{ productId: p.gt }], []
+    [{ productId: p.gt, quantity: 0 }], [{ productId: p.gt, quantity: 100000 }], [{ productId: p.gt, quantity: 1.5 }], [{ productId: p.gt, quantity: -1 }], [{ productId: p.gt }], []
   ]
   const before = await detail(staff, o.a1)
   for (const items of bad) fail(await place(staff, o.a1, items), `这样不应该能下单：${JSON.stringify(items)}`)

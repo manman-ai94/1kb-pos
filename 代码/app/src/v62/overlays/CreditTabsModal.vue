@@ -3,12 +3,14 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 签单未回款账本弹层：照 Gemini 原型 openCreditTabsModal() 里拼的那一段原样搬的。
 import { computed, onMounted, ref } from 'vue'
+import { me } from '@/utils/session'
 import { state as coreState, fmt, closeOverlay } from '../core'
 import { settleCreditTab } from '../logic/boss'
 import { live, fetchPayMethods } from '../live'
 import type { PayMethodItem } from '@/api/bar'
 
 const state = coreState as any
+const hideOrderAmt = computed<boolean>(() => !!(live.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
 const defaultWays = [
   { v: 'wx', id: undefined as number | undefined, legacyMethod: 1, l: '微信' },
   { v: 'ali', id: undefined as number | undefined, legacyMethod: 2, l: '支付宝' },
@@ -69,7 +71,7 @@ onMounted(async () => {
       <view v-for="c in state.creditTabs" :key="c.id" class="p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs">
         <view><view class="font-medium text-[#F3F4F8]">{{ c.signer }} · {{ c.table }}</view><view class="text-[10px] text-[#8E93A4] mt-0.5">{{ c.time }} · {{ c.note }}</view></view>
         <text v-if="c.settled" class="text-[11px] text-[#8E93A4]">已回款</text>
-        <view v-else class="as-btn px-3 py-1.5 rounded-full text-[11px] text-center" :class="repayLoadedEmpty ? 'btn-dark opacity-50' : 'btn-silver'" @click="!repayLoadedEmpty && settleCreditTab(c.id)">核销 {{ fmt(c.amt) }}</view>
+        <view v-else class="as-btn px-3 py-1.5 rounded-full text-[11px] text-center" :class="repayLoadedEmpty ? 'btn-dark opacity-50' : 'btn-silver'" @click="!repayLoadedEmpty && settleCreditTab(c.id)">核销 {{ hideOrderAmt ? '--' : fmt(c.amt) }}</view>
       </view>
     </view>
   </view>

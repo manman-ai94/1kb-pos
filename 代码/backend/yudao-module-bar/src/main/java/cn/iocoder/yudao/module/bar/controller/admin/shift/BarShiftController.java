@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftChangeLogDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService;
+import cn.iocoder.yudao.module.bar.service.BarDailyCloseService;
 import cn.iocoder.yudao.module.bar.service.BarPermService;
 import cn.iocoder.yudao.module.bar.service.BarShiftService;
 import cn.iocoder.yudao.module.bar.service.BarStaffNameService;
@@ -46,6 +47,8 @@ public class BarShiftController {
 
     @Resource
     private BarShiftService shiftService;
+    @Resource
+    private BarDailyCloseService dailyCloseService;
     @Resource
     private BarPermService permService;
     @Resource
@@ -157,6 +160,34 @@ public class BarShiftController {
         return success(shiftService.accept(reqVO.getShiftId()));
     }
 
+    @GetMapping("/eod-check")
+    @Operation(summary = "1.4.0 Slice 6（#22/#23）收银日结实时体检：核查 4 类未完成项与待清台，严禁纳入待审员工入职申请，严禁暴露应有现金")
+    public CommonResult<BarDailyCloseService.EodCheckResult> eodCheck() {
+        return success(dailyCloseService.eodCheck());
+    }
+
+    @PostMapping("/eod-close")
+    @Operation(summary = "1.4.0 Slice 6（#22/#23）执行收银日结：当前读复验阻断清零，存在开放班次时原子盲盘交班+日结库存单+异步打单，并幂等落库日结台账")
+    public CommonResult<BarDailyCloseService.EodCloseResult> eodClose(@Valid @RequestBody(required = false) EodCloseVO reqVO) {
+        Integer cashCounted = reqVO == null ? null : reqVO.getCashCountedFen();
+        Long expectedShiftId = reqVO == null ? null : reqVO.getExpectedShiftId();
+        String requestId = reqVO == null ? null : reqVO.getRequestId();
+        return success(dailyCloseService.eodClose(cashCounted, expectedShiftId, requestId));
+    }
+
+    @Data
+    public static class EodCloseVO {
+        /** 实点现金（分）：存在进行中班次时必填 */
+        @Min(value = 0, message = "现金不能是负数")
+        @Max(value = 1_000_000_00, message = "金额太大了")
+        private Integer cashCountedFen;
+        /** 可选：前端体检时看到的当前开放班次 ID，防并发换班误提交 */
+        private Long expectedShiftId;
+        /** 幂等请求编号 */
+        @Size(max = 64, message = "操作编号太长了")
+        private String requestId;
+    }
+
     @Data
     public static class AcceptVO {
         @NotNull(message = "请选哪一班")
@@ -182,7 +213,8 @@ public class BarShiftController {
     @GetMapping("/list")
     @Operation(summary = "交班记录：交了的班，晚交的在前，一次 20 班。往前翻带上这一页最后一班的编号；回来不到 20 班就是翻到头了")
     public CommonResult<List<ShiftVO>> list(@RequestParam(value = "beforeId", required = false) Long beforeId) {
-        BarPermService.Perms perms = permService.requireShiftOrSales();
+        permService.requireShiftOrReportModule("交班记录", "audit_log", "shift_close");
+        BarPermService.Perms perms = permService.current();
         Map<Long, String> names = new HashMap<>();
         return success(shiftService.getClosedList(beforeId).stream().map(s -> toVO(s, perms, false, names)).toList());
     }
@@ -190,7 +222,8 @@ public class BarShiftController {
     @GetMapping("/get")
     @Operation(summary = "一班的账。交了的班有交班权限或者能看营业数就能看；进行中的那一班要有交班权限")
     public CommonResult<ShiftVO> get(@RequestParam("id") Long id) {
-        BarPermService.Perms perms = permService.requireShiftOrSales();
+        permService.requireShiftOrReportModule("交班详情", "audit_log", "shift_close");
+        BarPermService.Perms perms = permService.current();
         BarShiftDO shift = shiftService.get(id);
         if (BarShiftService.isOpen(shift) && !perms.isCanShift()) {
             permService.requireShift();

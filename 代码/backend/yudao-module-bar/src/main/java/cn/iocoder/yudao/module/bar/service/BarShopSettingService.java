@@ -72,7 +72,7 @@ public class BarShopSettingService {
         d.setVoidApprovalEnabled(true);
         d.setSwapApprovalEnabled(true);
         d.setShowTableAmount(true);
-        d.setPostpayAllowCancel(true);
+        d.setPostpayAllowCancel(false);
         d.setLongPressEnterTable(false);
         d.setAutoClearEnabled(false);
         d.setAutoDailyCloseEnabled(false);
@@ -119,7 +119,7 @@ public class BarShopSettingService {
     }
 
     public boolean postpayAllowCancel() {
-        return !Boolean.FALSE.equals(get().getPostpayAllowCancel());
+        return Boolean.TRUE.equals(get().getPostpayAllowCancel());
     }
 
     public boolean longPressEnterTable() {
@@ -296,7 +296,7 @@ public class BarShopSettingService {
         pm.setVoidApprovalEnabled(!Boolean.FALSE.equals(st.getVoidApprovalEnabled()));
         pm.setSwapApprovalEnabled(!Boolean.FALSE.equals(st.getSwapApprovalEnabled()));
         pm.setShowTableAmount(!Boolean.FALSE.equals(st.getShowTableAmount()));
-        pm.setPostpayAllowCancel(!Boolean.FALSE.equals(st.getPostpayAllowCancel()));
+        pm.setPostpayAllowCancel(Boolean.TRUE.equals(st.getPostpayAllowCancel()));
         pm.setTableColors(parseTableColors(st.getTableColorsJson()));
         pm.setLongPressEnterTable(Boolean.TRUE.equals(st.getLongPressEnterTable()));
         pm.setAutoClearEnabled(Boolean.TRUE.equals(st.getAutoClearEnabled()));
@@ -385,7 +385,7 @@ public class BarShopSettingService {
         if (req.getAutoClearAfterPay() != null && isOwner) {
             uw.set(BarShopSettingDO::getAutoClearAfterPay, req.getAutoClearAfterPay());
         }
-        if (req.getUnpaidCancelMinutes() != null) {
+        if (req.getUnpaidCancelMinutes() != null && isOwner) {
             uw.set(BarShopSettingDO::getUnpaidCancelMinutes, req.getUnpaidCancelMinutes());
         }
         if (req.getWipeMode() != null && isOwner) {
@@ -421,10 +421,10 @@ public class BarShopSettingService {
         if (req.getLongPressEnterTable() != null) {
             uw.set(BarShopSettingDO::getLongPressEnterTable, req.getLongPressEnterTable());
         }
-        if (req.getAutoClearEnabled() != null) {
+        if (req.getAutoClearEnabled() != null && isOwner) {
             uw.set(BarShopSettingDO::getAutoClearEnabled, req.getAutoClearEnabled());
         }
-        if (clearTime != null) {
+        if (clearTime != null && isOwner) {
             uw.set(BarShopSettingDO::getAutoClearTime, clearTime);
         }
         if (req.getAutoDailyCloseEnabled() != null && isOwner) {
@@ -433,7 +433,7 @@ public class BarShopSettingService {
         if (closeTime != null && isOwner) {
             uw.set(BarShopSettingDO::getAutoDailyCloseTime, closeTime);
         }
-        if (req.getWineAutoStockIn() != null) {
+        if (req.getWineAutoStockIn() != null && isOwner) {
             uw.set(BarShopSettingDO::getWineAutoStockIn, req.getWineAutoStockIn());
         }
         if (StrUtil.isNotBlank(uw.getSqlSet())) {
@@ -640,7 +640,7 @@ public class BarShopSettingService {
             created.setVoidApprovalEnabled(true);
             created.setSwapApprovalEnabled(true);
             created.setShowTableAmount(true);
-            created.setPostpayAllowCancel(true);
+            created.setPostpayAllowCancel(false);
             created.setLongPressEnterTable(false);
             created.setAutoClearEnabled(false);
             created.setAutoDailyCloseEnabled(false);

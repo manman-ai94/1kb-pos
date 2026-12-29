@@ -42,7 +42,7 @@ after(async () => { await ctx.cleanup() })
 test('场景 A / C：有效业绩、销售金额不含充值、明细计提标记、每张单按收款方式拆', async () => {
   // 大刘：Q1 点精酿 600（计提）+ 香烟 200（不计提）；现金收 600、赠卡扣 200（会员赠送，不计提）；本桌给客人充 1000（微信）
   const t = tables[0]
-  const id = ok(await post(big, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const id = ok(await post(big, '/bar/order/open', { tableId: t.id, guests: 2, staffId: big.userId }), '开台')
   ok(await post(big, '/bar/order/place', { orderId: id, items: [{ productId: p.beer, quantity: 1 }, { productId: p.cig, quantity: 1 }], requestId: rid() }), '点单')
   ok(await post(A, '/bar/member/topup', { phone: '13800009402', name: '新客', principal: 100000, gift: 0, payMethod: WX, staffId: big.userId, tableNo: t.no, requestId: rid() }), '本桌充 1000')
   const giftCard = ok(await get(jie, '/bar/member/find', { phone: '13800009401' }), '找赠卡')
@@ -90,7 +90,7 @@ test('场景 A / C：有效业绩、销售金额不含充值、明细计提标�
 test('场景 A 排序 / 场景 B：按有效业绩排；pulse.staff 带有效业绩、排法和前三跟 team-rank 一致', async () => {
   // 小陈：精酿 600、现金 600，有效 600，跟大刘同额；大刘有 1000 充值 → 同额按充值排，大刘在前
   const t = tables[1]
-  const id = ok(await post(small, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const id = ok(await post(small, '/bar/order/open', { tableId: t.id, guests: 2, staffId: small.userId }), '开台')
   ok(await post(small, '/bar/order/place', { orderId: id, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '点单')
   ok(await post(jie, '/bar/pay/pay', { orderId: id, method: CASH, amount: 60000, clearTable: true, requestId: rid() }), '现金 600')
   const r = ok(await get(A, '/bar/work/team-rank', { range: 'today' }), '排行')

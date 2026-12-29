@@ -3,11 +3,14 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 风控与交班审计弹层：照 Gemini 原型 openAuditModal() 里拼的那一段原样搬的。
 // 原型里能滚的那一层（max-h-[82%] overflow-y-auto）换成了 scroll-view，内边距和 space-y-3 挪到了里面包的一层 view 上。
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { me } from '@/utils/session'
+import { live } from '../live'
 import { state as coreState, fmt, closeOverlay } from '../core'
 import { acceptShiftAndOpenNew, openClosingPosterModal } from '../logic/boss'
 
 const state = coreState as any
+const canAcceptShift = computed(() => !live.on || !!me.owner || !!(me.perms && me.perms.canShift))
 const justAccepted = ref(false)
 const posterLoading = ref(false)
 // 看板翻到别的时间段时（真数据下才有），列的是那一段的日志
@@ -45,7 +48,7 @@ async function goClosingPoster() {
             <view class="font-semibold text-[#F3F4F8]">待验收交班盲盘单 · {{ state.shift.closedAt }}</view>
             <view class="text-[11px] text-[#CFD2DC] mt-1 font-mono-num">实点现金 {{ fmt(state.shift.actualCash) }} · 差额 {{ fmt(state.shift.diff) }}</view>
           </view>
-          <view class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" @click="onAcceptShift()">{{ state.shift.pendingAccept ? '老板确认验收（签字留痕）' : '老板确认验收 · 开启下一营业班' }}</view>
+          <view v-if="canAcceptShift" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" @click="onAcceptShift()">{{ state.shift.pendingAccept ? '老板确认验收（签字留痕）' : '老板确认验收 · 开启下一营业班' }}</view>
         </view>
         <view v-else-if="justAccepted" class="p-4 rounded-2xl card-metal text-xs space-y-2.5" data-qa="audit-accepted-poster-card">
           <view>

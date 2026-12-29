@@ -104,6 +104,8 @@ export interface CreditTab {
   orderId: number
   tableNo: string
   signer: string
+  creditStaffId?: number | null
+  creditStaffName?: string | null
   amount: number
   note?: string | null
   /** 回款了 */
@@ -115,9 +117,24 @@ export interface CreditTab {
   repaidPayMethodName?: string | null
   repaidAt?: number | null
 }
-/** 6.2 签单挂账：把这张单单点部分还差的钱全部签掉，就此结清。签单不算实收 */
-export const signCredit = (orderId: number, signer: string, note?: string, requestId?: string, clearTable?: boolean) =>
-  request<number>('POST', '/bar/pay/credit-sign', { orderId, signer, note: note || undefined, requestId: requestId || undefined, clearTable: clearTable || undefined })
+/** 1.4.0 #21 本店可选挂账签单员工 */
+export interface EligibleCreditStaff {
+  userId: number
+  name: string
+  staffNo?: string
+  owner: boolean
+  unlimited: boolean
+  creditSignCap?: number | null
+  creditInFlight: number
+  creditLeft?: number | null
+}
+export const getCreditEligibleStaff = () => request<EligibleCreditStaff[]>('GET', '/bar/pay/credit-eligible-staff')
+/** 6.2 → 1.4.0 #21 签单挂账：必传本店在职已开通挂账员工 creditStaffUserId，默认遵守 autoClearAfterPay */
+export const signCredit = (orderId: number, creditStaffUserId: number, signer?: string, note?: string, requestId?: string, clearTable?: boolean) =>
+  request<number>('POST', '/bar/pay/credit-sign', { orderId, creditStaffUserId, signer: signer || undefined, note: note || undefined, requestId: requestId || undefined, clearTable: clearTable || undefined })
+/** 1.4.0 #20 撤销未回款签单：释放挂账人额度并恢复 STATUS_OPEN */
+export const revokeCredit = (orderId: number, tabId?: number, reason?: string) =>
+  request<boolean>('POST', '/bar/pay/revoke-credit', { orderId, tabId: tabId || undefined, reason: reason || undefined })
 /** 6.2 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）补一笔真的收款，并入今天的实收。要交班权限 */
 export const repayCredit = (id: number, method: number, requestId?: string, payMethodId?: number) =>
   request<boolean>('POST', '/bar/pay/credit-repay', { id, method, payMethodId: payMethodId || undefined, requestId: requestId || undefined })

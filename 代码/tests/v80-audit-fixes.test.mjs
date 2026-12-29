@@ -204,6 +204,7 @@ test('P0-4 低消桌已付全退品：审核通过不自动关单 → 免低消�
 
   // 手动原路退回 200 元现金 -> 撤台彻底闭环
   ok(await post(A, '/bar/pay/refund', { paymentId: payId, amount: 20000, reason: '全退原路退现金', requestId: rid() }), '原路退200')
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(A, '/bar/order/cancel', { id: orderId }), '退清后顺利撤台')
 })
 

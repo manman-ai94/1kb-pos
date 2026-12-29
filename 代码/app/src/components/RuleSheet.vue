@@ -70,7 +70,7 @@ const lines = computed<Line[]>(() => {
       list.push({ key: 't' + idx, name: `服务员第 ${idx + 1} 档`, val: `${rangeText} · ${pct(t.rateBp)}` })
     })
   } else {
-    list.push({ key: 'tier0', name: '服务员业绩提成', val: '未设阶梯（默认 0%）' })
+    list.push({ key: 'tier0', name: '点单业绩提成', val: '未设阶梯（默认 0%）' })
   }
   if (r.rateBp > 0) {
     list.push({ key: 'mktRate', name: '营销酒水比例', val: `按折后实收 ${pct(r.rateBp)}` })

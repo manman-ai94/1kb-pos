@@ -63,7 +63,7 @@ const coupons = (i) => i.payments.filter((x) => x.method === GROUPON)
 
 // 开一张桌、点好东西，返回订单编号。items 里一样是 [酒的编号, 份数]，或者 { set: 团购项目编号, quantity, picks }
 const order = async (who, shop, items) => {
-  const id = ok(await post(who, '/bar/order/open', { tableId: shop.tables[shop.next++], guests: 2 }), '开台')
+  const id = ok(await post(who, '/bar/order/open', { tableId: shop.tables[shop.next++], guests: 2, staffId: who.userId }), '开台')
   const list = items.map((x) => (Array.isArray(x) ? { productId: x[0], quantity: x[1] } : { grouponId: x.set, quantity: x.quantity || 1, picks: x.picks }))
   ok(await post(who, '/bar/order/place', { orderId: id, items: list }), '点单')
   return id
@@ -583,9 +583,11 @@ test('⑨ 结清后隔天退券：昨天的数一个不变，退的落在今天�
     await setModules(ctx.root, D, ['perf'])
     const xz = await addStaff(D, '小周', {})
     // 1. "昨天"：店主点双人特调 99，小周点古典 78、特调 80；套餐券 99、代金券抵 100（团购优惠 42）、现金 58，应收 215，收齐结清
-    const id = ok(await post(D, '/bar/order/open', { tableId: d.tables[0], guests: 2 }), '开台')
+    const id = ok(await post(D, '/bar/order/open', { tableId: d.tables[0], guests: 2, staffId: D.userId }), '开台')
     ok(await post(D, '/bar/order/place', { orderId: id, items: [{ grouponId: d.g.set, quantity: 1 }] }), '店主点套餐')
-    ok(await post(xz, '/bar/order/place', { orderId: id, items: [{ productId: d.p.old, quantity: 1 }, { productId: d.p.spec, quantity: 1 }] }), '小周点单点')
+    const idXz = ok(await post(xz, '/bar/order/open', { tableId: d.tables[1], guests: 2, staffId: xz.userId }), '小周开辅助桌')
+    ok(await post(xz, '/bar/order/place', { orderId: idXz, items: [{ productId: d.p.old, quantity: 1 }, { productId: d.p.spec, quantity: 1 }] }), '小周点单点')
+    ok(await post(D, '/bar/order/merge', { fromId: idXz, toId: id }), '并入主桌')
     const setPay = ok(await setCoupon(D, id, setLine(await info(D, id)).itemId), '套餐券')
     const voucherPay = ok(await voucher(D, id, d.g.voucher), '代金券')
     ok(await pay(D, id, CASH, 5800), '现金 58，收齐')

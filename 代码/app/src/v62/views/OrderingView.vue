@@ -28,13 +28,64 @@ function openQtyEdit(mode: 'menu' | 'draft', id: string, name: string, curQty: n
 }
 
 function onQtyInput(e: any) {
-  qtyInput.value = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '').slice(0, 2)
+  qtyInput.value = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '').slice(0, 5)
 }
 
 function confirmQtyEdit() {
   const qm = qtyModal.value
   if (!qm) return
-  const n = Math.max(0, Math.min(99, parseInt(qtyInput.value || '0', 10) || 0))
+  const n = Math.max(0, Math.min(99999, parseInt(qtyInput.value || '0', 10) || 0))
+  if (n > 0) {
+    if (qm.mode === 'menu') {
+      const m = (state.menu || []).find((x: any) => x.id === qm.id)
+      const lim = tableLimitOf(m)
+      if (lim > 0 && n > lim) {
+        showToast(`本桌限点 ${lim} 份`, true)
+        return
+      }
+      if (mode.value !== 'store' && m) {
+        let capRem: number | null = m.remainQty != null ? Number(m.remainQty) : null
+        if (capRem == null && Array.isArray(m._skus) && m._skus.length) {
+          const draftLines = (state.orderDraft || []).filter((x: any) => x.menuId === m.id)
+          const singleSkuId = draftLines.length === 1 && draftLines[0]._skuId ? Number(draftLines[0]._skuId) : 0
+          const hitSku = singleSkuId
+            ? m._skus.find((s: any) => Number(s.id) === singleSkuId)
+            : (m._skus.find((s: any) => s.isDefault && !s.soldOut) || m._skus[0])
+          if (hitSku && hitSku.remainQty != null) capRem = Number(hitSku.remainQty)
+        }
+        if (capRem != null && n > capRem) {
+          showToast(`「${m.name}」今日仅剩 ${capRem} 份`, true)
+          return
+        }
+      }
+    } else {
+      const d = (state.orderDraft || []).find((x: any) => x.uid === qm.id)
+      if (d) {
+        const m = (state.menu || []).find((x: any) => x.id === d.menuId)
+        const lim = tableLimitOf(m)
+        const otherMenuQty = (state.orderDraft || [])
+          .filter((x: any) => x.menuId === d.menuId && x.uid !== d.uid)
+          .reduce((s: number, x: any) => s + (Number(x.qty) || 0), 0)
+        if (lim > 0 && otherMenuQty + n > lim) {
+          showToast(`本桌限点 ${lim} 份`, true)
+          return
+        }
+        if (mode.value !== 'store' && m) {
+          const sku = d._skuId && Array.isArray(m._skus) ? m._skus.find((s: any) => Number(s.id) === Number(d._skuId)) : null
+          const skuRem = sku && sku.remainQty != null ? Number(sku.remainQty) : (m.remainQty != null ? Number(m.remainQty) : null)
+          if (skuRem != null) {
+            const otherSkuQty = (state.orderDraft || [])
+              .filter((x: any) => x.menuId === d.menuId && x.uid !== d.uid && (!d._skuId || Number(x._skuId || 0) === Number(d._skuId)))
+              .reduce((s: number, x: any) => s + (Number(x.qty) || 0), 0)
+            if (otherSkuQty + n > skuRem) {
+              showToast(`「${d.name}」今日仅剩 ${skuRem} 份`, true)
+              return
+            }
+          }
+        }
+      }
+    }
+  }
   if (qm.mode === 'menu') setMenuDraftQty(qm.id, n)
   else {
     setDraftItemQty(qm.id, n)
@@ -290,6 +341,10 @@ function quickAddItem(m: any) {
     showToast(`本桌限点 ${lim} 份`, true)
     return
   }
+  if (mode.value !== 'store' && m.remainQty != null && cur + addStep > Number(m.remainQty)) {
+    showToast(`「${m.name}」今日仅剩 ${m.remainQty} 份`, true)
+    return
+  }
   quickAddDraft(m.id, undefined, false, addStep)
 }
 function onTapCard(m: any) {
@@ -518,11 +573,11 @@ function toggleCartDrawer() {
       <view class="absolute inset-0 bg-black/80" @click="qtyModal = null"></view>
       <view class="k63-cfm-card" data-qa="ord-qty-modal">
         <view class="text-sm font-semibold text-[#F3F4F8] truncate">修改数量 · {{ qtyModal.name }}</view>
-        <view class="text-[11px] text-[#8E93A4]">输入 1–99 份，输入 0 将从购物车移除</view>
+        <view class="text-[11px] text-[#8E93A4]">输入正整数份数（最高 99999），输入 0 将从购物车移除</view>
         <view class="k63-pay-cash-box">
           <input
             type="number"
-            :maxlength="2"
+            :maxlength="5"
             :value="qtyInput"
             :focus="!!qtyModal"
             placeholder="输入数量"
@@ -546,7 +601,7 @@ function toggleCartDrawer() {
     <view class="k63-ord-dock" :class="isQuickMode ? '' : 'k64-safe-b'">
       <view class="k63-ord-cart-btn" data-qa="ord-cart-btn" @click="toggleCartDrawer()">
         <text class="k63-ord-cart-ico">🛒</text>
-        <view v-if="draftCount > 0" class="k63-ord-badge font-mono-num">{{ draftCount }}</view>
+        <view v-if="draftCount > 0" class="k63-ord-badge font-mono-num">{{ draftCount > 999 ? '999+' : draftCount }}</view>
         <text class="k63-ord-cart-amt font-mono-num">{{ mode === 'store' ? `${draftCount} 支` : fmt(draftTotal) }}</text>
       </view>
       <view v-if="isQuickMode" class="flex-1 flex items-center justify-end">

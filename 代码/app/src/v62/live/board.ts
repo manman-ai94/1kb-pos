@@ -438,20 +438,36 @@ export async function refreshBossBooks() {
   const gen = sessionGen()
   const bSeq0 = boardSeqAll
   const stale = () => seq !== booksSeq || gen !== sessionGen()
-  const creditP = refreshCredit().catch(() => {})
+  const wb = !me.owner && !me.readOnly && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules : null
+  const hasWbMod = (...ids: string[]) => wb !== null && ids.some((id) => wb.includes(id))
+  const canCredit = view.boardData || (view.ownOrPhone && (me.owner || me.readOnly || (wb !== null ? (hasWbMod('credit_tabs') || (me.perms.canShift && hasWbMod('shift_close'))) : (me.perms.canShift || me.perms.canSeeSales))))
+  const canAudit = view.boardData || (view.ownOrPhone && (me.owner || me.readOnly || (wb !== null ? (hasWbMod('audit_log', 'rpt_order') || (me.perms.canShift && hasWbMod('shift_close'))) : (me.perms.canShift || me.perms.canSeeSales))))
+  const canOut = view.boardData || (view.ownOrPhone && (me.owner || me.readOnly || hasWbMod('rpt_goods', 'rpt_output', 'closing_poster')))
+  const canClosingMeta = !view.boardData && view.ownOrPhone && hasWbMod('closing_poster')
+
+  const creditP = canCredit ? refreshCredit().catch(() => {}) : Promise.resolve()
   const todayReq = view.boardData ? Api.getPulse('today').then((tp) => {
     if (stale()) return null
     if (tp && boardSeqAll === bSeq0) state.dashboardData = { ...state.dashboardData, today: pulseOf(tp) }
     return tp
-  }).catch(() => null) : Promise.resolve(null)
-  const auditP = Promise.all([
+  }).catch(() => null) : (canClosingMeta ? Api.getClosingMeta().then((cm) => {
+    if (stale() || !cm) return null
+    const cur: any = (state.dashboardData && state.dashboardData.today) || {}
+    ;(state as any).dashboardData = {
+      ...state.dashboardData,
+      today: { ...cur, nights: cm.nights || cur.nights || 1, lastSettleAt: cm.lastSettleAt ? hm(cm.lastSettleAt) : (cur.lastSettleAt || '') },
+    }
+    return cm
+  }).catch(() => null) : Promise.resolve(null))
+  const auditP = canAudit ? Promise.all([
     Api.getDayLog().catch(() => null),
     Api.getAudit().catch(() => [] as any[]),
   ]).then(([log, audit]) => {
     if (stale()) return
     state.auditLogs = riskLogs(log, audit, hm)
-  })
-  const outP = (me.modules.includes('output') ? Api.getOutputBoard('today').catch(() => null) : Promise.resolve(null)).then((out) => {
+  }) : Promise.resolve()
+  const outP = (canOut && me.modules.includes('output') ? Api.getOutputBoard('today').catch(() => null) : Promise.resolve(null)).then((out) => {
     if (stale() || !out) return
     const sold: Record<number, number> = {}
     if (out) (out.products || []).forEach((r: any) => { sold[r.id] = r.quantity })

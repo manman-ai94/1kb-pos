@@ -147,6 +147,7 @@ export function itemsOf(detail: any) {
         _batchPaidAmt: (b as any).paidAmount != null ? yuan((b as any).paidAmount) : null,
         _batchUnpaidAmt: (b as any).unpaidAmount != null ? yuan((b as any).unpaidAmount) : null,
         _batchPaidMethod: (b as any).paidMethodSummary || '',
+        _batchSettled: !!(b as any).settledMark,
         memberCoupon: !!(it as any).memberCoupon,
         memberCouponCode: (it as any).memberCouponCode || '',
         _mergedFrom: (b as any).mergedFromTable || '',
@@ -288,12 +289,13 @@ export async function refreshTables(): Promise<void> {
   const areaName: Record<number, string> = {}
   areas.forEach((a) => { areaName[a.id] = a.name })
   const onTable = orders.filter((o) => o.onTable)
-  // 1.0.14 仅点单模式（吧台直点）：收集不占物理桌的进行中直点单，供「今日订单 → 待收款」展示并点进结账
+  // 1.0.14 / 1.4.0 Slice 6：收集全部离桌进行中订单（吧台直点 tableId=0 + 离桌反结账 tableId>0），供「今日订单 → 待收款」展示并点进结账
   ;(state as any).quickOpenOrders = orders
-    .filter((o) => !o.onTable && Number(o.status) === 0 && Number((o as any).tableId || 0) === 0)
+    .filter((o) => !o.onTable && Number(o.status) === 0)
     .map((o: any) => ({
       id: o.id,
       tableNo: o.tableNo || ('直点#' + String(o.id % 1000).padStart(3, '0')),
+      tag: Number((o as any).tableId || 0) === 0 ? '吧台直点' : '反结账中',
       openedAtMs: o.openedAt || 0,
       openedTime: o.openedAt ? hhmm(o.openedAt) : '',
       staff: o.openedByName || '',
@@ -392,6 +394,8 @@ export async function refreshTables(): Promise<void> {
         _minDiff: Math.max(0, yuan(o.minDiff || 0)),
         _minWaived: !!(o as any).minWaived,
         _paidNet: Math.max(0, yuan(o.paid || 0)),
+        _creditAmount: Math.max(0, yuan((o as any).creditAmount || 0)),
+        _hasCredit: Number((o as any).creditAmount || 0) > 0,
         _remark: orderRemark,
         partialPaid: Math.max(0, yuan(o.paid - markedPaid(h.d) - (o.depositAmount || 0))),
         partialLogs: [],
@@ -873,6 +877,9 @@ export async function loadReopenCandidates(tid: string) {
       customerName: c.customerName || (c.customerTail ? '尾号 ' + c.customerTail : '散客'),
       guests: c.guests || 2,
       amount: yuan(c.payAmount != null ? c.payAmount : c.amount || 0),
+      creditAmount: yuan(c.creditAmount || 0),
+      hasUnpaidCredit: !!c.hasUnpaidCredit || Number(c.creditAmount || 0) > 0,
+      creditSigner: c.creditSigner || '',
       remark: c.remark || '',
       itemsSummary: c.itemsSummary || [],
     }))

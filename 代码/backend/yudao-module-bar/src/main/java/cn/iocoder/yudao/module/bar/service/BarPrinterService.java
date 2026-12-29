@@ -132,18 +132,9 @@ public class BarPrinterService {
         }
     }
 
-    /** 纵深权限校验：同时校验后台管理权 canAdmin 与 extPerms.workbenchModules("printer") 白名单 */
+    /** 纵深权限校验：1.4.0 #18 统一走 requireModule("printer")，显式白名单按是否含 printer 判定，未设白名单回退 canAdmin */
     private void requirePrinterAdmin() {
-        permService.requireAdmin();
-        BarPermService.Perms p = permService.current();
-        if (p == null || p.isOwner() || p.isReadOnly()) {
-            return;
-        }
-        BarPermService.ExtPerms ext = p.getExtPerms();
-        if (ext != null && ext.getWorkbenchModules() != null
-                && !ext.getWorkbenchModules().contains("printer")) {
-            throw exception(PERM_DENIED, "云打印机管理");
-        }
+        permService.requireModule("云打印机管理", "printer");
     }
 
     private boolean hasEnabledPrinter(Long tenantId) {
@@ -609,7 +600,7 @@ public class BarPrinterService {
                 Set<Long> pids = voidedCups.stream().map(BarOrderItemDO::getProductId).filter(Objects::nonNull).collect(Collectors.toSet());
                 Map<Long, Long> prodDeptMap = loadProductOutputDeptMap(pids);
                 for (BarOrderItemDO cup : voidedCups) {
-                    int cQty = Math.max(1, nz(cup.getSetQty()) > 0 ? nz(cup.getSetQty()) * voidQty : voidQty);
+                    int cQty = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, nz(cup.getSetQty()) > 0 ? (long) nz(cup.getSetQty()) * voidQty : voidQty));
                     snapItems.add(new OpsTicketItem(
                             cup.getProductId(),
                             cup.getProductId() == null ? null : prodDeptMap.get(cup.getProductId()),

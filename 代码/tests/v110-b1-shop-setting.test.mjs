@@ -58,7 +58,7 @@ test('1) 默认读取不报错、安全默认值与老店兼容 + 非管理员�
   assert.equal(full.params.wipeMode, 0)
   assert.equal(full.params.allowDeleteProduct, true)
   assert.equal(full.params.allowChannelRefund, true)
-  assert.equal(full.params.postpayAllowCancel, true)
+  assert.equal(full.params.postpayAllowCancel, false)
   assert.equal(full.params.showTableAmount, true)
   assert.equal(full.profile.openNow, true)
 
@@ -203,10 +203,10 @@ test('4) 基础参数硬拦截：删商品、原路退、后结撤台、退换�
   // allowDeleteProduct=false 拦截删商品
   fail(await call('DELETE', '/bar/product/delete', { ...A, query: { id: prodDel } }), '禁止删除商品拦截')
 
-  // postpayAllowCancel=false 拦截撤台；voidApprovalEnabled=false 拦截无权员工提退审
+  // postpayAllowCancel=false 拦截有后结记录撤台；voidApprovalEnabled=false 拦截无权员工提退审
   const oid = ok(await post(A, '/bar/order/open', { tableId: tableA1, guests: 2 }), '开台测参数')
-  fail(await post(A, '/bar/order/cancel', { orderId: oid }), '禁止后结取消订单')
   ok(await post(A, '/bar/order/place', { orderId: oid, items: [{ productId: prod1, quantity: 1 }], requestId: rid() }), '点单测退审开关')
+  fail(await post(A, '/bar/order/cancel', { id: oid }), '禁止后结取消订单')
   const det = ok(await get(A, '/bar/order/get', { id: oid }), '查单详情')
   const itemId = det.batches[0].items[0].id
   fail(await post(staffPlain, '/bar/approval/submit', { itemId, quantity: 1, reason: '点错了', requestId: rid() }), '关退审时普通员工提审拦截')

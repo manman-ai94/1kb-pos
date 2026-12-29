@@ -9,8 +9,9 @@ import * as Api from '@/api/bar'
 import { clearSession, getSession, me, view } from '@/utils/session'
 import { applyKeepScreenOn } from '@/utils/devicePrefs'
 import { initNetworkMonitor, netState, onNetworkRecovered } from '@/utils/network'
-import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, refreshShopHome, whoNow } from '@/v62/live'
-import { state, ui } from '@/v62/core'
+import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, refreshShift, refreshShopHome, whoNow } from '@/v62/live'
+import { state, ui, openOverlay, closeOverlay } from '@/v62/core'
+import { openMemberSheet } from '@/v62/logic/member63'
 
 const top = (((uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()).statusBarHeight) || 0
 // 进不来的原因（连不上服务器……）。有字就出"重试"，不出界面
@@ -69,6 +70,7 @@ async function boot() {
         refreshShopHome().catch(() => {})
         if ((state as any).role === 'boss' && view.boardData) refreshBossBooks().catch(() => {})
         refreshLive().catch(() => {})
+        uni.$emit('bar-orphan-reload', { expand: false })
       } else if (tab === 'more') {
         refreshMore().catch(() => {})
         refreshLive().catch(() => {})
@@ -79,6 +81,14 @@ async function boot() {
     }
     if (!pageAlive) return
     mine.value = true
+    try {
+      const eodDirty = uni.getStorageSync('bar_eod_shift_dirty')
+      if (eodDirty) {
+        uni.removeStorageSync('bar_eod_shift_dirty')
+        refreshShift().catch(() => {})
+      }
+    } catch (_) {}
+    consumeEodJumpIntent()
   } catch (e: any) {
     if (e && e.code === 401) return
     // 连不上服务器、后端正在重启、后端报错：登录不清。还没进来的（或者换了账号、这个人的还没取到）给一个重试；
@@ -113,6 +123,42 @@ async function boot() {
   }, 5000)
 }
 const relogin = () => { leaveLive(); clearSession(); uni.reLaunch({ url: '/pages/login/index' }) }
+function consumeEodJumpIntent() {
+  try {
+    const raw: any = uni.getStorageSync('bar_eod_jump_intent')
+    if (!raw || typeof raw !== 'object') return
+    uni.removeStorageSync('bar_eod_jump_intent')
+    if (raw.ts && Date.now() - Number(raw.ts) > 60000) return
+    const s = state as any
+    if (raw.type === 'approvals') {
+      closeOverlay()
+      s.subScreen = 'approvals'
+    } else if (raw.type === 'clear_board') {
+      s.subScreen = null
+      openOverlay('WorkClearBoardModal', {})
+    } else if (raw.type === 'orders') {
+      closeOverlay()
+      s.subScreen = 'orders'
+      refreshTables().catch(() => {})
+    } else if (raw.type === 'tables') {
+      closeOverlay()
+      s.subScreen = null
+      s.tab = 'tables'
+      refreshTables().catch(() => {})
+    } else if (raw.type === 'workbench') {
+      closeOverlay()
+      s.subScreen = null
+      s.tab = 'workbench'
+      refreshMore().catch(() => {})
+      refreshLive().catch(() => {})
+      uni.$emit('bar-orphan-reload', { expand: true })
+    } else if (raw.type === 'member_list') {
+      closeOverlay()
+      s.subScreen = null
+      openMemberSheet()
+    }
+  } catch (_) {}
+}
 onShow(boot)
 onHide(onLeavePage)
 onUnload(onLeavePage)

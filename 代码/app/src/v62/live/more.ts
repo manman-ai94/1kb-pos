@@ -82,8 +82,7 @@ export async function openShiftCloseModal() {
   openingShift = true
   const gen = sessionGen()
   try {
-    const need: Promise<any>[] = []
-    if (!SH.id) need.push(refreshShift().catch(() => {}))
+    const need: Promise<any>[] = [refreshShift().catch(() => {})]
     if (!state.tables.length) need.push(refreshTables().catch(() => {}))
     if (need.length) await Promise.all(need)
     if (gen !== sessionGen() || !live.on) return

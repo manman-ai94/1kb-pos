@@ -267,6 +267,8 @@ export interface PayInfo {
   adjusts: AdjustLog[]
   /** 这张单的反结账记录 */
   reopens: ReopenLog[]
+  /** 1.4.0 #20 本单当前未回款签单记录 */
+  creditTabs?: { id: number; orderId: number; tableNo: string; signer: string; creditStaffId?: number | null; creditStaffName?: string | null; amount: number; note?: string | null; settled: boolean; signedByName: string; signedAt: number }[]
   /** 优惠记录：每改一次优惠一条（打折、减免、抹零、用、取消、互相换掉、退单后自动降），晚的在前。没有是空列表 */
   logs?: DiscountLog[]
   /** 已结清的单才有：结清后退款"按杯退"能勾的酒，只列单点的（套餐那一行和套餐里的杯不能勾）。没结清是空 */

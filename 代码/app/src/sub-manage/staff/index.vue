@@ -18,18 +18,52 @@ import {
   getStaffOpLog,
   getSimpleCategories,
   getSimpleProducts,
+  getStaffApplyOptions,
   getStaffApplyList,
   updateStaffApply,
   approveStaffApply,
+  batchApproveStaffApply,
   rejectStaffApply,
+  batchRejectStaffApply,
   restoreStaffApply,
+  batchRestoreStaffApply,
   type DeptNode,
   type PositionRow,
   type StaffRow,
   type StaffOpLogRow,
   type StaffApplyRow,
+  type StaffApplyBatchApproveResp,
+  type StaffApplyBatchApproveItem,
   type ExtPermsDTO,
 } from '../api/staff'
+
+// 1.4.0 #18/#19 (Helium P0-5)：高危 OWNER-only 模块（前端白名单编辑灰显锁定，后端同步硬拦）
+const OWNER_ONLY_WB_SET = new Set<string>(['pay_way', 'comm_rule', 'param_set'])
+const myWb = computed<string[] | null>(() =>
+  !me.owner && !me.readOnly && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules
+    : null,
+)
+const canStaffTab = computed<boolean>(() => {
+  if (me.owner || me.readOnly) return true
+  if (myWb.value !== null) return myWb.value.includes('staff_mgr')
+  return !!me.perms.canAdmin
+})
+const canRoleTab = computed<boolean>(() => {
+  if (me.owner || me.readOnly) return true
+  if (myWb.value !== null) return myWb.value.includes('role_mgr')
+  return !!me.perms.canAdmin
+})
+const canApplyTab = computed<boolean>(() => {
+  if (me.owner || me.readOnly) return true
+  if (myWb.value !== null) return myWb.value.includes('staff_apply') || myWb.value.includes('staff_mgr')
+  return !!me.perms.canAdmin
+})
+const canDeptTree = computed<boolean>(() => {
+  if (me.owner || me.readOnly) return true
+  if (myWb.value !== null) return myWb.value.includes('dept_mgr') || myWb.value.includes('staff_mgr') || myWb.value.includes('role_mgr')
+  return !!me.perms.canAdmin
+})
 
 const activeTab = ref<'staff' | 'roles' | 'apply'>('staff')
 const loading = ref(false)
@@ -57,6 +91,12 @@ const applyEditForm = reactive({
 const applyRejectOpen = ref(false)
 const applyRejectTarget = ref<StaffApplyRow | null>(null)
 const applyRejectReason = ref('')
+// 1.4.0 #17：员工审批批量勾选模式 + 批量拒绝暗黑弹层 + 批量初密汇总暗黑弹层
+const applyBatchMode = ref(false)
+const applyBatchIds = ref<number[]>([])
+const applyBatchRejectOpen = ref(false)
+const applyBatchRejectReason = ref('')
+const batchApproveResultModal = ref<StaffApplyBatchApproveResp | null>(null)
 
 // v1.3.0 #1：左侧竖列导轨（上方「按职位 | 按部门」胶囊，下方「全部」+ 各职位/部门列表）
 const searchQ = ref('')
@@ -255,8 +295,8 @@ const TABLE_PERM_GROUPS: { title: string; items: TablePermItem[] }[] = [
   },
 ]
 
-// #18d：严格对齐 v62/workbench/registry.ts 的 8 大模块分类
-const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: string }[] }[] = [
+// #18d & 1.4.0 #17/#18：严格对齐 v62/workbench/registry.ts 的 8 大模块分类（标注 OWNER-only 高危项）
+const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: string; ownerOnly?: boolean }[] }[] = [
   {
     id: 'goods',
     title: '商品',
@@ -316,16 +356,16 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
     title: '报表',
     items: [
       { id: 'rpt_biz', label: '营业报表' },
+      { id: 'rpt_daily', label: '每日营业汇总' },
       { id: 'rpt_table', label: '桌台状况' },
-      { id: 'cash_expense', label: '记现金支出' },
-      { id: 'credit_tabs', label: '签单未回' },
-      { id: 'audit_log', label: '风控验收' },
-      { id: 'closing_poster', label: '打烊战报' },
-      { id: 'rpt_goods', label: '商品售卖状况' },
+      { id: 'rpt_goods', label: '商品状况' },
       { id: 'rpt_mkt', label: '营销业绩' },
-      { id: 'rpt_staff', label: '服务员业绩' },
+      { id: 'rpt_staff', label: '点单业绩' },
+      { id: 'rpt_promo', label: '促销报表' },
+      { id: 'rpt_discount', label: '优惠汇总' },
       { id: 'rpt_order', label: '订单报表' },
       { id: 'rpt_gift', label: '员工赠送' },
+      { id: 'credit_tabs', label: '签单未回' },
     ],
   },
   {
@@ -333,9 +373,10 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
     title: '员工',
     items: [
       { id: 'staff_mgr', label: '员工管理' },
+      { id: 'staff_apply', label: '员工审批' },
       { id: 'dept_mgr', label: '部门管理' },
       { id: 'role_mgr', label: '职位管理' },
-      { id: 'comm_rule', label: '提成规则' },
+      { id: 'comm_rule', label: '提成规则', ownerOnly: true },
     ],
   },
   {
@@ -343,11 +384,13 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
     title: '门店',
     items: [
       { id: 'shift_close', label: '交班盲盘' },
+      { id: 'cash_expense', label: '记现金支出' },
       { id: 'my_approvals', label: '审批记录' },
-      { id: 'signer_mgr', label: '常用签单人' },
+      { id: 'audit_log', label: '风控验收' },
+      { id: 'closing_poster', label: '打烊战报' },
       { id: 'shop_set', label: '门店设置' },
-      { id: 'param_set', label: '参数设置' },
-      { id: 'pay_way', label: '支付方式' },
+      { id: 'param_set', label: '参数设置', ownerOnly: true },
+      { id: 'pay_way', label: '支付方式', ownerOnly: true },
       { id: 'sms_log', label: '短信记录' },
       { id: 'qr_order', label: '扫码点单' },
       { id: 'table_mgr', label: '桌台管理' },
@@ -400,6 +443,17 @@ const filteredStaffs = computed<StaffRow[]>(() => {
 })
 
 const batchEligibleStaffs = computed<StaffRow[]>(() => filteredStaffs.value.filter((x) => !x.owner && x.editable))
+const isBasicProfileOnly = computed<boolean>(
+  () => staffModalMode.value === 'edit' && !!editingStaff.value && !editingStaff.value.editable && !!editingStaff.value.basicProfileEditable,
+)
+const canSaveEditingStaff = computed<boolean>(
+  () => staffModalMode.value === 'create' || !!(editingStaff.value && (editingStaff.value.editable || editingStaff.value.basicProfileEditable)),
+)
+const applyBatchEligible = computed<StaffApplyRow[]>(() => applyList.value.filter((ap) => ap.editable !== false))
+const allApplyBatchSelected = computed<boolean>(() => {
+  const all = applyBatchEligible.value
+  return all.length > 0 && all.every((ap) => applyBatchIds.value.includes(ap.id))
+})
 const assignablePositions = computed(() => positions.value.filter((p) => p.assignable !== false))
 const posLabels = computed(() => assignablePositions.value.map((p) => p.name))
 const posPickerIdx = computed(() => {
@@ -556,12 +610,17 @@ function fmtTime(d: any): string {
 }
 
 async function loadApplies(st: 0 | 2 = applyStatus.value) {
+  if (!canApplyTab.value) return
   applyLoading.value = true
   try {
     const res = await getStaffApplyList(st)
     applyList.value = (res && res.list) || []
     applyPendingCount.value = Number((res && res.pendingCount) || 0)
     applyRejectedCount.value = Number((res && res.rejectedCount) || 0)
+    if (applyBatchIds.value.length) {
+      const valid = new Set<number>(applyList.value.filter((x) => x.editable !== false).map((x) => x.id))
+      applyBatchIds.value = applyBatchIds.value.filter((id) => valid.has(id))
+    }
   } catch (e: any) {
     toast((e && e.message) || '加载审批列表失败')
   } finally {
@@ -572,7 +631,110 @@ async function loadApplies(st: 0 | 2 = applyStatus.value) {
 function switchApplyStatus(st: 0 | 2) {
   if (applyStatus.value === st) return
   applyStatus.value = st
+  applyBatchIds.value = []
   loadApplies(st)
+}
+
+function toggleApplyBatchMode() {
+  applyBatchMode.value = !applyBatchMode.value
+  applyBatchIds.value = []
+}
+
+function onTapApplyCard(ap: StaffApplyRow) {
+  if (applyBatchMode.value) {
+    if (ap.editable === false) return toast('当前权限无法勾选该申请')
+    if (applyBatchIds.value.includes(ap.id)) applyBatchIds.value = applyBatchIds.value.filter((x) => x !== ap.id)
+    else applyBatchIds.value = [...applyBatchIds.value, ap.id]
+    return
+  }
+  if (ap.status === 0) openApplyEdit(ap)
+}
+
+function toggleApplyBatchSelectAll() {
+  if (allApplyBatchSelected.value) applyBatchIds.value = []
+  else applyBatchIds.value = applyBatchEligible.value.map((x) => x.id)
+}
+
+async function onBatchApproveApplies() {
+  if (saving.value) return
+  if (!applyBatchIds.value.length) return toast('请至少勾选 1 条待审批申请')
+  saving.value = true
+  try {
+    const res = await batchApproveStaffApply(applyBatchIds.value)
+    applyBatchMode.value = false
+    applyBatchIds.value = []
+    if (res && ((res.succeeded && res.succeeded.length) || (res.failed && res.failed.length))) {
+      batchApproveResultModal.value = res
+    } else {
+      toast('未处理任何申请')
+    }
+    loadAll().catch(() => {})
+  } catch (e: any) {
+    toast((e && e.message) || '批量审批失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function openBatchRejectApplies() {
+  if (!applyBatchIds.value.length) return toast('请至少勾选 1 条待审批申请')
+  applyBatchRejectReason.value = ''
+  applyBatchRejectOpen.value = true
+}
+
+async function onConfirmBatchRejectApplies() {
+  if (saving.value || !applyBatchIds.value.length) return
+  saving.value = true
+  try {
+    const res = await batchRejectStaffApply(applyBatchIds.value, applyBatchRejectReason.value.trim())
+    applyBatchRejectOpen.value = false
+    applyBatchMode.value = false
+    applyBatchIds.value = []
+    const okCnt = (res && res.succeeded ? res.succeeded.length : 0)
+    const failCnt = (res && res.failed ? res.failed.length : 0)
+    toast(failCnt > 0 ? `已拒绝 ${okCnt} 条，失败 ${failCnt} 条` : `已批量拒绝 ${okCnt} 条申请`)
+    await loadApplies(applyStatus.value)
+  } catch (e: any) {
+    toast((e && e.message) || '批量拒绝失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function onBatchRestoreApplies() {
+  if (saving.value) return
+  if (!applyBatchIds.value.length) return toast('请至少勾选 1 条已拒绝申请')
+  saving.value = true
+  try {
+    const res = await batchRestoreStaffApply(applyBatchIds.value)
+    applyBatchMode.value = false
+    applyBatchIds.value = []
+    const okCnt = (res && res.succeeded ? res.succeeded.length : 0)
+    const failCnt = (res && res.failed ? res.failed.length : 0)
+    toast(failCnt > 0 ? `已恢复 ${okCnt} 条，失败 ${failCnt} 条` : `已批量恢复 ${okCnt} 条待审批`)
+    await loadApplies(applyStatus.value)
+  } catch (e: any) {
+    toast((e && e.message) || '批量恢复失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function copySingleBatchPwd(item: StaffApplyBatchApproveItem) {
+  uni.setClipboardData({
+    data: `${item.nickname}（工号 ${item.staffNo}）账号：${item.username}  初始密码：${item.initPassword}`,
+    success: () => toast(`已复制「${item.nickname}」初始密码`),
+  })
+}
+
+function copyAllBatchPwds() {
+  const list = (batchApproveResultModal.value && batchApproveResultModal.value.succeeded) || []
+  if (!list.length) return
+  const txt = list.map((it) => `${it.nickname}（工号 ${it.staffNo}）账号：${it.username}  初始密码：${it.initPassword}`).join('\n')
+  uni.setClipboardData({
+    data: txt,
+    success: () => toast(`已复制全部 ${list.length} 人初始密码`),
+  })
 }
 
 const selectableApplyDepts = computed(() => {
@@ -590,7 +752,7 @@ const selectableApplyDepts = computed(() => {
     }
   }
   const sub = depts.value.filter((d) => allow.has(d.id))
-  return sub.length ? sub : depts.value
+  return sub
 })
 const applyDeptLabels = computed(() => selectableApplyDepts.value.map((d) => d.name))
 const applyDeptPickerIdx = computed(() => {
@@ -717,24 +879,60 @@ async function onRestoreApply(row: StaffApplyRow) {
   }
 }
 
+function ensurePermittedTab() {
+  if (activeTab.value === 'staff' && !canStaffTab.value) {
+    if (canRoleTab.value) activeTab.value = 'roles'
+    else if (canApplyTab.value) activeTab.value = 'apply'
+  } else if (activeTab.value === 'roles' && !canRoleTab.value) {
+    if (canStaffTab.value) activeTab.value = 'staff'
+    else if (canApplyTab.value) activeTab.value = 'apply'
+  } else if (activeTab.value === 'apply' && !canApplyTab.value) {
+    if (canStaffTab.value) activeTab.value = 'staff'
+    else if (canRoleTab.value) activeTab.value = 'roles'
+  }
+}
+
 async function loadAll() {
+  ensurePermittedTab()
   loading.value = true
   try {
-    const [dList, sList, pList, cList, aResp] = await Promise.all([
-      getDeptList(),
-      getStaffList(),
-      getPositionList(),
-      getSimpleCategories().catch(() => cats.value),
-      getStaffApplyList(applyStatus.value).catch(() => null),
-    ])
-    depts.value = dList || []
-    staffs.value = sList || []
-    positions.value = pList || []
-    cats.value = cList || []
-    if (aResp) {
-      applyList.value = aResp.list || []
-      applyPendingCount.value = Number(aResp.pendingCount || 0)
-      applyRejectedCount.value = Number(aResp.rejectedCount || 0)
+    if (canStaffTab.value || canRoleTab.value) {
+      const [dList, sList, pList, cList, aResp] = await Promise.all([
+        getDeptList(),
+        getStaffList(),
+        getPositionList(),
+        getSimpleCategories().catch(() => cats.value),
+        canApplyTab.value ? getStaffApplyList(applyStatus.value).catch(() => null) : Promise.resolve(null),
+      ])
+      depts.value = dList || []
+      staffs.value = sList || []
+      positions.value = pList || []
+      cats.value = cList || []
+      if (aResp) {
+        applyList.value = aResp.list || []
+        applyPendingCount.value = Number(aResp.pendingCount || 0)
+        applyRejectedCount.value = Number(aResp.rejectedCount || 0)
+      }
+    } else if (canApplyTab.value) {
+      // 1.4.0 #17/#19：仅含 staff_apply 权限的审批员只拉 /apply/options 与 /apply/list，0 越权 403 请求
+      const [opts, aResp] = await Promise.all([
+        getStaffApplyOptions().catch(() => ({ depts: [], positions: [] })),
+        getStaffApplyList(applyStatus.value),
+      ])
+      depts.value = ((opts && opts.depts) || []).map((d) => ({
+        id: d.id, name: d.name, parentId: 0, sort: 0, canBook: false, commissionEnabled: false,
+      }))
+      positions.value = ((opts && opts.positions) || []).map((p) => ({
+        id: p.id, name: p.name, canVoid: false, canGift: false, giftLimited: false, giftCap: null,
+        discountFloor: 100, canRefund: false, canShift: false, canCash: true,
+        canStoreWineDirect: true, canAuditWine: false, canViewAllWine: true,
+        canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false,
+        editable: false, assignable: true,
+      }))
+      staffs.value = []
+      applyList.value = (aResp && aResp.list) || []
+      applyPendingCount.value = Number((aResp && aResp.pendingCount) || 0)
+      applyRejectedCount.value = Number((aResp && aResp.rejectedCount) || 0)
     }
     // 刷新后若原选中的职位/部门已删除，自动回落到「全部」
     if (railId.value > 0) {
@@ -747,6 +945,10 @@ async function loadAll() {
     if (batchIds.value.length) {
       const eligible = new Set<number>(staffs.value.filter((x) => !x.owner && x.editable).map((x) => x.userId))
       batchIds.value = batchIds.value.filter((id) => eligible.has(id))
+    }
+    if (applyBatchIds.value.length) {
+      const validApply = new Set<number>(applyList.value.filter((x) => x.editable !== false).map((x) => x.id))
+      applyBatchIds.value = applyBatchIds.value.filter((id) => validApply.has(id))
     }
   } catch (e: any) {
     toast((e && e.message) || '加载员工数据失败')
@@ -932,7 +1134,7 @@ function openEditStaff(s: StaffRow) {
   staffForm.mobile = s.mobile || ''
   staffForm.password = ''
   staffForm.positionId = s.positionId || 0
-  staffForm.deptId = s.deptId || (depts.value[0] ? depts.value[0].id : 0)
+  staffForm.deptId = s.deptId || (s.basicProfileEditable && !s.editable ? 0 : (depts.value[0] ? depts.value[0].id : 0))
   staffForm.staffNo = s.staffNo || ''
   staffForm.viewDeptIds = Array.isArray(s.viewDeptIds) ? [...s.viewDeptIds] : []
   staffForm.viewCategoryIds = Array.isArray(s.viewCategoryIds) ? [...s.viewCategoryIds] : []
@@ -991,12 +1193,13 @@ function toggleTablePerm(item: TablePermItem) {
 }
 
 function myWbAllowList(): string[] | null {
+  if (me.readOnly) return []
   return !me.owner && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
     ? me.perms.extPerms.workbenchModules
     : null
 }
 
-/** 根据当前操作者权限解析「商品售卖状况」写入 token，保证与后端 BarPermService.within() 老键精确比对零冲突 */
+/** 根据当前操作者权限解析「商品状况」写入 token，保证与后端 BarPermService.within() 老键精确比对零冲突 */
 function goodsModTokenForMe(): string {
   const myWb = myWbAllowList()
   if (!myWb || myWb.includes('rpt_goods')) return 'rpt_goods'
@@ -1005,13 +1208,13 @@ function goodsModTokenForMe(): string {
   return 'rpt_goods'
 }
 
-/** 归一化工作台模块数组：剔除已迁出目录的 open_gift，并将老键 rpt_sales/rpt_output 与 rpt_goods 按操作者权限无损对齐去重 */
+/** 归一化工作台模块数组：剔除已迁出目录的 open_gift 与 OWNER-only 高危项，并将老键 rpt_sales/rpt_output 与 rpt_goods 按操作者权限无损对齐去重 */
 function normalizeWbModsForMe(raw: string[]): string[] {
   const goodsTok = goodsModTokenForMe()
   const out: string[] = []
   const seen = new Set<string>()
   for (const rawId of raw) {
-    if (!rawId || rawId === 'open_gift') continue
+    if (!rawId || rawId === 'open_gift' || OWNER_ONLY_WB_SET.has(rawId)) continue
     const id = (rawId === 'rpt_sales' || rawId === 'rpt_output' || rawId === 'rpt_goods') ? goodsTok : rawId
     if (seen.has(id)) continue
     seen.add(id)
@@ -1021,6 +1224,7 @@ function normalizeWbModsForMe(raw: string[]): string[] {
 }
 
 function isWbModOn(id: string): boolean {
+  if (OWNER_ONLY_WB_SET.has(id)) return false
   const mods = roleForm.ext.workbenchModules
   if (mods.includes(id)) return true
   if (id === 'rpt_goods') return mods.includes('rpt_sales') || mods.includes('rpt_output')
@@ -1031,13 +1235,17 @@ const selectedWbModCount = computed<number>(() =>
   WB_MOD_GROUPS.reduce((sum, wg) => sum + countWbGroupOn(wg.items), 0),
 )
 
-function countWbGroupOn(items: { id: string }[]): number {
-  return items.filter((it) => isWbModOn(it.id)).length
+function countWbGroupOn(items: { id: string; ownerOnly?: boolean }[]): number {
+  return items.filter((it) => !it.ownerOnly && isWbModOn(it.id)).length
 }
 
-function setWbGroupAll(items: { id: string }[], on: boolean) {
+function countWbGroupAssignable(items: { id: string; ownerOnly?: boolean }[]): number {
+  return items.filter((it) => !it.ownerOnly).length
+}
+
+function setWbGroupAll(items: { id: string; ownerOnly?: boolean }[], on: boolean) {
   if (!roleEditable.value) return
-  const ids = items.map((x) => x.id)
+  const ids = items.filter((x) => !x.ownerOnly).map((x) => x.id)
   if (on) {
     const goodsTok = goodsModTokenForMe()
     const next = roleForm.ext.workbenchModules.slice()
@@ -1124,6 +1332,26 @@ async function onSaveStaff() {
   if (saving.value) return
   const name = staffForm.nickname.trim()
   if (!name) return toast('请填写员工姓名')
+  // 1.4.0 #19 (K5 + Helium P0-5)：非店主编辑平级/上级非店主员工时，严格仅提交纯基础档案白名单（姓名/工号/部门）
+  if (isBasicProfileOnly.value && editingStaff.value) {
+    saving.value = true
+    try {
+      await updateStaffV2({
+        userId: editingStaff.value.userId,
+        nickname: name,
+        deptId: staffForm.deptId || undefined,
+        staffNo: staffForm.staffNo.trim() || undefined,
+      })
+      staffModalOpen.value = false
+      toast('基础档案已更新')
+      await loadAll()
+    } catch (e: any) {
+      toast((e && e.message) || '保存失败')
+    } finally {
+      saving.value = false
+    }
+    return
+  }
   const mob = staffForm.mobile.trim()
   if (staffModalMode.value === 'create' && !/^1\d{10}$/.test(mob)) return toast('新建员工必须填写 11 位手机号')
   let capFen: number | null = null
@@ -1370,8 +1598,12 @@ function openEditRole(p: PositionRow) {
   roleModalOpen.value = true
 }
 
-function toggleWbMod(id: string) {
+function toggleWbMod(id: string, label?: string) {
   if (!roleEditable.value) return
+  if (OWNER_ONLY_WB_SET.has(id)) {
+    toast(`「${label || id}」仅限店主使用，不可授予其他职位`)
+    return
+  }
   if (isWbModOn(id)) {
     const drop = new Set<string>([id])
     if (id === 'rpt_goods') {
@@ -1466,6 +1698,7 @@ async function onSaveRole() {
   }
   saving.value = true
   try {
+    const wasEditing = Number(roleEditingId.value || 0) > 0
     let pid = roleEditingId.value
     if (pid) {
       await updatePosition(body)
@@ -1475,7 +1708,7 @@ async function onSaveRole() {
     }
     if (pid && !roleForm.giftAllAllowed) {
       await savePositionGiftProducts(pid, roleForm.giftProductIds)
-    } else if (pid && roleEditingId.value) {
+    } else if (pid && wasEditing) {
       await savePositionGiftProducts(pid, null)
     }
     roleModalOpen.value = false
@@ -1534,18 +1767,19 @@ onShow(() => {
       <view class="st-head-l">
         <view class="st-back" @click="goBack">‹</view>
         <view class="st-title-wrap">
-          <text class="st-title">员工与职位管理</text>
-          <text class="st-sub">{{ staffs.length }} 人 · {{ depts.length }} 部门 · {{ positions.length }} 职位</text>
+          <text class="st-title">{{ !canStaffTab && !canRoleTab && canApplyTab ? '员工入职审批' : '员工与职位管理' }}</text>
+          <text v-if="canStaffTab || canRoleTab" class="st-sub">{{ staffs.length }} 人 · {{ depts.length }} 部门 · {{ positions.length }} 职位</text>
+          <text v-else class="st-sub">待审批 {{ applyPendingCount }} 条 · 已拒绝 {{ applyRejectedCount }} 条</text>
         </view>
       </view>
-      <view class="st-head-r" @click="openDeptPage">部门树 ›</view>
+      <view v-if="canDeptTree" class="st-head-r" @click="openDeptPage">部门树 ›</view>
     </view>
 
-    <!-- 员工 / 职位 / 审批 切换 -->
+    <!-- 员工 / 职位 / 审批 切换（严格按权限显示 Tab） -->
     <view class="st-tabs">
-      <view class="st-tab" :class="activeTab === 'staff' ? 'st-tab-on' : ''" data-qa="staff-tab-list" @click="activeTab = 'staff'">员工管理</view>
-      <view class="st-tab" :class="activeTab === 'roles' ? 'st-tab-on' : ''" data-qa="staff-tab-roles" @click="batchMode = false; activeTab = 'roles'">职位权限</view>
-      <view class="st-tab st-tab-badge-wrap" :class="activeTab === 'apply' ? 'st-tab-on' : ''" data-qa="staff-tab-apply" @click="batchMode = false; activeTab = 'apply'; loadApplies(applyStatus)">
+      <view v-if="canStaffTab" class="st-tab" :class="activeTab === 'staff' ? 'st-tab-on' : ''" data-qa="staff-tab-list" @click="applyBatchMode = false; activeTab = 'staff'">员工管理</view>
+      <view v-if="canRoleTab" class="st-tab" :class="activeTab === 'roles' ? 'st-tab-on' : ''" data-qa="staff-tab-roles" @click="batchMode = false; applyBatchMode = false; activeTab = 'roles'">职位权限</view>
+      <view v-if="canApplyTab" class="st-tab st-tab-badge-wrap" :class="activeTab === 'apply' ? 'st-tab-on' : ''" data-qa="staff-tab-apply" @click="batchMode = false; activeTab = 'apply'; loadApplies(applyStatus)">
         <text>员工审批</text>
         <text v-if="applyPendingCount > 0" class="st-tab-badge st-mono" data-qa="staff-apply-badge">{{ applyPendingCount > 99 ? '99+' : applyPendingCount }}</text>
       </view>
@@ -1644,6 +1878,7 @@ onShow(() => {
                       <text class="st-name">{{ s.nickname }}</text>
                       <text v-if="s.owner" class="st-owner-tag">店主</text>
                       <text v-else-if="s.status !== 0" class="st-off-tag">已停用</text>
+                      <text v-else-if="!s.editable && s.basicProfileEditable" class="st-basic-tag">基础档案</text>
                     </view>
                     <text class="st-pos-tag">{{ s.positionName || '未分岗' }}</text>
                   </view>
@@ -1702,12 +1937,12 @@ onShow(() => {
           </view>
         </view>
       </scroll-view>
-      <view class="st-foot">
+      <view v-if="canRoleTab" class="st-foot">
         <view class="st-primary-btn" @click="openCreateRole">+ 新增职位</view>
       </view>
     </template>
 
-    <!-- Tab 3：员工审批（1.3.0 Slice 6B #18） -->
+    <!-- Tab 3：员工审批（1.3.0 Slice 6B #18 & 1.4.0 #17 批量勾选审批） -->
     <template v-else-if="activeTab === 'apply'">
       <view class="st-apply-subbar">
         <view
@@ -1722,6 +1957,15 @@ onShow(() => {
           data-qa="apply-filter-rejected"
           @click="switchApplyStatus(2)"
         >已拒绝 ({{ applyRejectedCount }})</view>
+        <view style="flex:1;"></view>
+        <view
+          v-if="applyBatchEligible.length > 0"
+          class="st-mini-btn"
+          style="height:28px;border-radius:999px;"
+          :class="applyBatchMode ? 'st-mini-on' : ''"
+          data-qa="apply-batch-toggle"
+          @click="toggleApplyBatchMode"
+        >{{ applyBatchMode ? '退出批量' : '批量处理' }}</view>
       </view>
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-scroll" style="height:0;min-height:0;">
@@ -1732,52 +1976,80 @@ onShow(() => {
             v-for="ap in applyList"
             :key="ap.id"
             class="st-card st-apply-card"
+            :class="applyBatchMode && applyBatchIds.includes(ap.id) ? 'st-card-sel' : ''"
             :data-qa="'apply-card-' + ap.id"
-            @click="ap.status === 0 && openApplyEdit(ap)"
+            @click="onTapApplyCard(ap)"
           >
-            <view class="st-card-top">
-              <view class="st-name-row">
-                <text class="st-name">{{ ap.nickname }}</text>
-                <text v-if="ap.hasWxBound" class="st-wx-tag">已绑微信</text>
+            <view class="st-card-row">
+              <view v-if="applyBatchMode" class="st-chk" :class="[ap.editable === false ? 'st-chk-dis' : '', applyBatchIds.includes(ap.id) ? 'st-chk-on' : '']">
+                <text v-if="applyBatchIds.includes(ap.id)" class="st-chk-mark">✓</text>
               </view>
-              <text class="st-pos-tag">{{ ap.positionName || '未选职位' }}</text>
-            </view>
-            <view class="st-meta-row">
-              <text class="st-meta">部门：{{ ap.deptName || '总经办' }}</text>
-              <text class="st-meta st-mono">{{ ap.mobile }}</text>
-            </view>
-            <view class="st-meta-row">
-              <text class="st-meta st-mono">提交时间：{{ fmtTime(ap.createTime) }}</text>
-              <text v-if="ap.status === 0 && ap.editable !== false" class="st-apply-hint">点击卡片可修改资料 ›</text>
-            </view>
-            <view v-if="ap.status === 2 && ap.rejectReason" class="st-apply-reason">拒绝原因：{{ ap.rejectReason }}</view>
-            <view class="st-apply-acts" @click.stop>
-              <template v-if="ap.status === 0">
-                <view
-                  class="st-apply-btn-no"
-                  :class="ap.editable === false ? 'st-btn-dim' : ''"
-                  :data-qa="'apply-reject-' + ap.id"
-                  @click="openRejectApply(ap)"
-                >拒绝</view>
-                <view
-                  class="st-apply-btn-ok"
-                  :class="ap.editable === false ? 'st-btn-dim' : ''"
-                  :data-qa="'apply-approve-' + ap.id"
-                  @click="onApproveApply(ap)"
-                >同意入职</view>
-              </template>
-              <template v-else>
-                <view
-                  class="st-apply-btn-restore"
-                  :class="ap.editable === false ? 'st-btn-dim' : ''"
-                  :data-qa="'apply-restore-' + ap.id"
-                  @click="onRestoreApply(ap)"
-                >恢复待审批</view>
-              </template>
+              <view class="st-card-body">
+                <view class="st-card-top">
+                  <view class="st-name-row">
+                    <text class="st-name">{{ ap.nickname }}</text>
+                    <text v-if="ap.smsVerified" class="st-sms-ok-tag">已验短信</text>
+                    <text v-else class="st-sms-no-tag">免短信</text>
+                    <text v-if="ap.hasWxBound" class="st-wx-tag">已绑微信</text>
+                  </view>
+                  <text class="st-pos-tag">{{ ap.positionName || '未选职位' }}</text>
+                </view>
+                <view class="st-meta-row">
+                  <text class="st-meta">部门：{{ ap.deptName || '总经办' }}</text>
+                  <text class="st-meta st-mono">{{ ap.mobile }}</text>
+                </view>
+                <view class="st-meta-row">
+                  <text class="st-meta st-mono">提交时间：{{ fmtTime(ap.createTime) }}</text>
+                  <text v-if="!applyBatchMode && ap.status === 0 && ap.editable !== false" class="st-apply-hint">点击卡片可修改资料 ›</text>
+                </view>
+                <view v-if="ap.status === 2 && ap.rejectReason" class="st-apply-reason">拒绝原因：{{ ap.rejectReason }}</view>
+                <view v-if="!applyBatchMode" class="st-apply-acts" @click.stop>
+                  <template v-if="ap.status === 0">
+                    <view
+                      class="st-apply-btn-no"
+                      :class="ap.editable === false ? 'st-btn-dim' : ''"
+                      :data-qa="'apply-reject-' + ap.id"
+                      @click="openRejectApply(ap)"
+                    >拒绝</view>
+                    <view
+                      class="st-apply-btn-ok"
+                      :class="ap.editable === false ? 'st-btn-dim' : ''"
+                      :data-qa="'apply-approve-' + ap.id"
+                      @click="onApproveApply(ap)"
+                    >同意入职</view>
+                  </template>
+                  <template v-else>
+                    <view
+                      class="st-apply-btn-restore"
+                      :class="ap.editable === false ? 'st-btn-dim' : ''"
+                      :data-qa="'apply-restore-' + ap.id"
+                      @click="onRestoreApply(ap)"
+                    >恢复待审批</view>
+                  </template>
+                </view>
+              </view>
             </view>
           </view>
         </view>
       </scroll-view>
+
+      <!-- 1.4.0 #17：审批批量操作底部栏 -->
+      <view v-if="applyBatchMode" class="st-batch-bar" data-qa="apply-batch-bar">
+        <view class="st-batch-top">
+          <text class="st-meta">已勾选 {{ applyBatchIds.length }} 条</text>
+          <text class="st-link" data-qa="apply-batch-all" @click="toggleApplyBatchSelectAll">{{ allApplyBatchSelected ? '取消全选' : '全选可处理项' }}</text>
+        </view>
+        <view class="st-batch-acts">
+          <view class="st-mini-btn st-flex1" @click="toggleApplyBatchMode">取消</view>
+          <template v-if="applyStatus === 0">
+            <view class="st-mini-btn st-flex1" data-qa="apply-batch-reject" @click="openBatchRejectApplies">批量拒绝</view>
+            <view class="st-mini-red st-flex1" data-qa="apply-batch-approve" @click="onBatchApproveApplies">{{ saving ? '处理中…' : '批量同意' }}</view>
+          </template>
+          <template v-else>
+            <view class="st-mini-red st-flex1" data-qa="apply-batch-restore" @click="onBatchRestoreApplies">{{ saving ? '处理中…' : '批量恢复' }}</view>
+          </template>
+        </view>
+      </view>
     </template>
 
     <!-- 员工审批：修改 4 项暗黑弹层 -->
@@ -1832,6 +2104,59 @@ onShow(() => {
       </view>
     </view>
 
+    <!-- 员工审批：批量拒绝原因暗黑弹层（1.4.0 #17） -->
+    <view v-if="applyBatchRejectOpen" class="st-mask" data-qa="apply-batch-reject-modal" @click="applyBatchRejectOpen = false">
+      <view class="st-sheet" @click.stop>
+        <view class="st-sh-head">
+          <text class="st-sh-title">批量拒绝 {{ applyBatchIds.length }} 条入职申请</text>
+          <view class="st-sh-close" @click="applyBatchRejectOpen = false">关闭</view>
+        </view>
+        <view class="st-sh-body">
+          <view class="st-field">
+            <text class="st-label">拒绝原因（选填，可在已拒绝列表中批量恢复）</text>
+            <input class="st-input" :maxlength="200" :value="applyBatchRejectReason" placeholder="例如：暂未入职 / 信息填写有误" placeholder-style="color:#5B6172" @input="applyBatchRejectReason = val($event)" />
+          </view>
+          <view class="st-primary-btn" data-qa="apply-batch-reject-confirm" @click="onConfirmBatchRejectApplies">{{ saving ? '处理中…' : '确认批量拒绝' }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 员工审批：批量同意初始密码汇总暗黑弹层（1.4.0 #17） -->
+    <view v-if="batchApproveResultModal" class="st-mask" data-qa="apply-batch-result-modal" @click="batchApproveResultModal = null">
+      <view class="st-sheet" style="max-height:82vh;" @click.stop>
+        <view class="st-sh-head">
+          <text class="st-sh-title">批量审批结果 · 成功 {{ batchApproveResultModal.succeeded.length }} / 失败 {{ batchApproveResultModal.failed.length }}</text>
+          <view class="st-sh-close" @click="batchApproveResultModal = null">关闭</view>
+        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-sh-scroll" style="max-height:58vh;">
+          <view class="st-sh-body">
+            <view v-if="batchApproveResultModal.succeeded.length" class="st-box">
+              <text class="st-sec">已开通账号（首次登录须改密，请及时复制转告）</text>
+              <view v-for="it in batchApproveResultModal.succeeded" :key="'bs-' + it.applyId" class="st-batch-pwd-row">
+                <view class="st-batch-pwd-info">
+                  <text class="st-name">{{ it.nickname }} · #{{ it.staffNo }}</text>
+                  <text class="st-meta st-mono">账号：{{ it.username }}  初密：{{ it.initPassword }}</text>
+                </view>
+                <view class="st-mini-btn" style="height:28px;" @click="copySingleBatchPwd(it)">复制</view>
+              </view>
+            </view>
+            <view v-if="batchApproveResultModal.failed.length" class="st-box">
+              <text class="st-sec" style="color:#FF8DA3;">未通过项（保持原状态，未受影响）</text>
+              <view v-for="fl in batchApproveResultModal.failed" :key="'bf-' + fl.applyId" class="st-apply-reason">
+                {{ fl.nickname ? (fl.nickname + '：') : ('申请 #' + fl.applyId + '：') }}{{ fl.reason }}
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+        <view class="st-foot">
+          <view class="st-grid2">
+            <view v-if="batchApproveResultModal.succeeded.length" class="st-mini-btn" style="height:40px;" data-qa="apply-batch-copy-all" @click="copyAllBatchPwds">一键复制全部</view>
+            <view class="st-primary-btn" :style="batchApproveResultModal.succeeded.length ? 'height:40px;' : 'grid-column:1 / -1;height:40px;'" @click="batchApproveResultModal = null">我知道了</view>
+          </view>
+        </view>
+      </view>
+    </view>
+
     <!-- 新增/编辑员工弹层 -->
     <view v-if="staffModalOpen" class="st-mask" @click="staffModalOpen = false">
       <view class="st-sheet" style="height:88vh;" @click.stop>
@@ -1839,30 +2164,34 @@ onShow(() => {
           <text class="st-sh-title">{{ staffModalMode === 'create' ? '新增员工' : ('员工 · ' + (editingStaff ? editingStaff.nickname : '')) }}</text>
           <view class="st-sh-close" @click="staffModalOpen = false">关闭</view>
         </view>
-        <!-- #14d：继承权限改名为「赠送设置」 -->
-        <view class="st-subtabs">
+        <!-- #14d & 1.4.0 #19：平级/上级保护模式仅显示「资料」页签 -->
+        <view v-if="!isBasicProfileOnly" class="st-subtabs">
           <view class="st-subtab" :class="staffModalTab === 'profile' ? 'st-subtab-on' : ''" @click="switchStaffTab('profile')">资料</view>
-          <view class="st-subtab" :class="staffModalTab === 'gift' ? 'st-subtab-on' : ''" data-qa="staff-tab-gift" @click="switchStaffTab('gift')">赠送设置</view>
-          <view v-if="staffModalMode === 'edit'" class="st-subtab" :class="staffModalTab === 'logs' ? 'st-subtab-on' : ''" @click="switchStaffTab('logs')">操作日志</view>
+          <view v-if="staffModalMode === 'create' || (editingStaff && editingStaff.editable)" class="st-subtab" :class="staffModalTab === 'gift' ? 'st-subtab-on' : ''" data-qa="staff-tab-gift" @click="switchStaffTab('gift')">赠送设置</view>
+          <view v-if="staffModalMode === 'edit' && editingStaff && editingStaff.editable" class="st-subtab" :class="staffModalTab === 'logs' ? 'st-subtab-on' : ''" @click="switchStaffTab('logs')">操作日志</view>
         </view>
 
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-sh-scroll" style="height:0;min-height:0;">
           <!-- 子 Tab 1：资料 -->
           <view v-if="staffModalTab === 'profile'" class="st-sh-body">
+            <view v-if="isBasicProfileOnly" class="st-protect-banner" data-qa="staff-basic-only-banner">
+              平级/上级员工保护模式：仅可修改姓名、工号与所属部门，手机号、密码、职位与权限已锁定。
+            </view>
             <view class="st-grid2">
               <view class="st-field">
                 <text class="st-label">员工姓名 *</text>
-                <input class="st-input" :value="staffForm.nickname" placeholder="填真实称呼" placeholder-style="color:#5B6172" @input="staffForm.nickname = val($event)" />
+                <input class="st-input" :disabled="!canSaveEditingStaff" :value="staffForm.nickname" placeholder="填真实称呼" placeholder-style="color:#5B6172" @input="staffForm.nickname = val($event)" />
               </view>
               <view class="st-field">
                 <text class="st-label">工号（留空自动 01 起）</text>
-                <input class="st-input st-mono" :maxlength="16" :value="staffForm.staffNo" placeholder="自动补零" placeholder-style="color:#5B6172" @input="staffForm.staffNo = val($event)" />
+                <input class="st-input st-mono" :disabled="!canSaveEditingStaff" :maxlength="16" :value="staffForm.staffNo" placeholder="自动补零" placeholder-style="color:#5B6172" @input="staffForm.staffNo = val($event)" />
               </view>
             </view>
             <view class="st-grid2">
               <view class="st-field">
-                <text class="st-label">手机号 *</text>
-                <input class="st-input st-mono" type="number" :maxlength="11" :value="staffForm.mobile" placeholder="11 位手机号" placeholder-style="color:#5B6172" @input="staffForm.mobile = val($event)" />
+                <text class="st-label">手机号 {{ isBasicProfileOnly ? '（已锁定）' : '*' }}</text>
+                <view v-if="isBasicProfileOnly || !canSaveEditingStaff" class="st-readonly st-mono">{{ staffForm.mobile || '未填写' }}</view>
+                <input v-else class="st-input st-mono" type="number" :maxlength="11" :value="staffForm.mobile" placeholder="11 位手机号" placeholder-style="color:#5B6172" @input="staffForm.mobile = val($event)" />
               </view>
               <view v-if="staffModalMode === 'create'" class="st-field">
                 <text class="st-label">登录账号（留空用手机）</text>
@@ -1873,27 +2202,29 @@ onShow(() => {
                 <view class="st-readonly">{{ staffForm.username }}</view>
               </view>
             </view>
-            <view class="st-field">
+            <view v-if="!isBasicProfileOnly && canSaveEditingStaff" class="st-field">
               <text class="st-label">{{ staffModalMode === 'create' ? '登录密码（留空自动生成安全初始密码）' : '新密码（留空则不改）' }}</text>
               <input class="st-input" :value="staffForm.password" placeholder="6~16 位，可留空" placeholder-style="color:#5B6172" @input="staffForm.password = val($event)" />
             </view>
             <view class="st-grid2">
               <view class="st-field">
                 <text class="st-label">所属部门</text>
-                <picker mode="selector" :range="deptLabels" :value="deptPickerIdx" @change="onDeptPick">
+                <view v-if="!canSaveEditingStaff" class="st-readonly">{{ deptLabels[deptPickerIdx] || '总经办' }}</view>
+                <picker v-else mode="selector" :range="deptLabels" :value="deptPickerIdx" @change="onDeptPick">
                   <view class="st-picker">{{ deptLabels[deptPickerIdx] || '总经办' }} ▾</view>
                 </picker>
               </view>
               <view v-if="!(editingStaff && editingStaff.owner)" class="st-field">
-                <text class="st-label">所属职位</text>
-                <picker mode="selector" :range="posLabels" :value="posPickerIdx" @change="onPosPick">
+                <text class="st-label">所属职位{{ isBasicProfileOnly ? '（已锁定）' : '' }}</text>
+                <view v-if="isBasicProfileOnly || !canSaveEditingStaff" class="st-readonly">{{ (editingStaff && editingStaff.positionName) || '未分岗' }}</view>
+                <picker v-else mode="selector" :range="posLabels" :value="posPickerIdx" @change="onPosPick">
                   <view class="st-picker">{{ posLabels[posPickerIdx] || '选职位' }} ▾</view>
                 </picker>
               </view>
             </view>
 
-            <!-- #14c + v1.3.0 #14a：可查看数据范围（部门范围 + 商品分类多选下拉） -->
-            <view v-if="!(editingStaff && editingStaff.owner)" class="st-box">
+            <!-- #14c + v1.3.0 #14a：可查看数据范围（部门范围 + 商品分类多选下拉；保护模式下隐藏防越权） -->
+            <view v-if="!(editingStaff && editingStaff.owner) && !isBasicProfileOnly && canSaveEditingStaff" class="st-box">
               <text class="st-sec">可查看数据范围</text>
               <text class="st-label">部门范围</text>
               <view class="st-drop-head" data-qa="staff-view-dept-drop" @click="viewDeptOpen = !viewDeptOpen">
@@ -2066,8 +2397,8 @@ onShow(() => {
           </view>
         </scroll-view>
 
-        <view v-if="(staffModalTab === 'profile' || staffModalTab === 'gift') && (staffModalMode === 'create' || (editingStaff && editingStaff.editable))" class="st-foot">
-          <view class="st-primary-btn" @click="onSaveStaff">{{ saving ? '保存中…' : '保存员工' }}</view>
+        <view v-if="(staffModalTab === 'profile' || staffModalTab === 'gift') && canSaveEditingStaff" class="st-foot">
+          <view class="st-primary-btn" data-qa="staff-save-btn" @click="onSaveStaff">{{ saving ? '保存中…' : (isBasicProfileOnly ? '保存基础档案' : '保存员工') }}</view>
         </view>
       </view>
     </view>
@@ -2264,7 +2595,7 @@ onShow(() => {
             <template v-if="roleForm.ext.workbenchLimitOn">
               <view v-for="wg in WB_MOD_GROUPS" :key="wg.id" class="st-box">
                 <view class="st-grp-head">
-                  <text class="st-sec">{{ wg.title }}（{{ countWbGroupOn(wg.items) }}/{{ wg.items.length }}）</text>
+                  <text class="st-sec">{{ wg.title }}（{{ countWbGroupOn(wg.items) }}/{{ countWbGroupAssignable(wg.items) }}）</text>
                   <view v-if="roleEditable" class="st-grp-acts">
                     <text class="st-link" @click="setWbGroupAll(wg.items, true)">全选</text>
                     <text class="st-link-mut" @click="setWbGroupAll(wg.items, false)">清空</text>
@@ -2275,9 +2606,9 @@ onShow(() => {
                     v-for="wm in wg.items"
                     :key="wm.id"
                     class="st-chip"
-                    :class="isWbModOn(wm.id) ? 'st-chip-on' : ''"
-                    @click="toggleWbMod(wm.id)"
-                  >{{ wm.label }}</view>
+                    :class="[wm.ownerOnly ? 'st-chip-lock' : (isWbModOn(wm.id) ? 'st-chip-on' : '')]"
+                    @click="toggleWbMod(wm.id, wm.label)"
+                  >{{ wm.ownerOnly ? (wm.label + ' · 仅店主') : wm.label }}</view>
                 </view>
               </view>
             </template>
@@ -2494,4 +2825,11 @@ onShow(() => {
 .st-apply-btn-ok { padding: 6px 16px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: #F8FAFC; background: linear-gradient(135deg, #C4253D, #8C1327); }
 .st-apply-btn-restore { padding: 6px 16px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: #0A0B0F; background: #CFD6E6; }
 .st-btn-dim { opacity: 0.4; }
+.st-chip-lock { opacity: 0.45; color: #7C8296; border-style: dashed; }
+.st-basic-tag { font-size: 9.5px; color: #CFD6E6; padding: 1px 5px; border-radius: 5px; background: rgba(207,214,230,0.12); flex-shrink: 0; }
+.st-sms-ok-tag { font-size: 9.5px; color: #CFD6E6; padding: 1px 5px; border-radius: 5px; background: rgba(207,214,230,0.14); flex-shrink: 0; }
+.st-sms-no-tag { font-size: 9.5px; color: #8E93A4; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.06); flex-shrink: 0; }
+.st-protect-banner { font-size: 11px; line-height: 1.45; color: #CFD6E6; padding: 8px 10px; border-radius: 10px; background: rgba(196,37,61,0.12); border: 1px solid rgba(196,37,61,0.28); }
+.st-batch-pwd-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.st-batch-pwd-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 </style>

@@ -52,6 +52,7 @@ const orderWith = async (who, t, productId, quantity = 1) => {
 before(async () => {
   ctx = await createShops(['A'], '清台待办测试')
   ;({ A } = ctx.shops)
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   await setModules(ctx.root, A, ['output'])
   const areaId = ok(await post(A, '/bar/area/create', { name: '大厅' }), '建区域')
   const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'P', start: 1, count: 20, seats: 4 }), '建桌台')

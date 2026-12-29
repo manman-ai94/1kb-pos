@@ -35,7 +35,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PLATFORM_VIEW_ONLY;
 
 /**
  * 支付通道的接口（0.6.8 立；1.0.0 Batch 1 扩展：多配置组回调、一店一特约号动态路由、孤儿单双端告警与一键退、跳码监控、生产安全自检）。
@@ -137,6 +139,28 @@ public class BarPayChannelController {
     public CommonResult<BarPayChannelService.OrphanRefundResult> shopRefundOrphan(@Valid @RequestBody OrphanRefundReqVO reqVO) {
         permService.requireRefund();
         return success(channelService.refundOrphan(reqVO.getPayTxnId(), reqVO.getReason(), reqVO.getRequestId(), false));
+    }
+
+    @PostMapping("/topup-channel-close")
+    @Operation(summary = "1.4.0 Slice 6：门店侧主动查单并关闭未完成扫码储值/跨桌赠酒通道单（解除日结阻断）")
+    public CommonResult<BarPayChannelService.TxnVO> shopClosePendingTopup(@Valid @RequestBody TopupCloseReqVO reqVO) {
+        BarPermService.Perms p = permService.current();
+        if (p == null) {
+            permService.requireCash("关闭待付扫码单");
+        }
+        if (p.isReadOnly()) {
+            throw exception(PLATFORM_VIEW_ONLY);
+        }
+        if (!p.isOwner() && !p.isCanCash()) {
+            permService.requireCash("关闭待付扫码单");
+        }
+        return success(channelService.syncOrClosePendingTopup(reqVO.getTxnId()));
+    }
+
+    @Data
+    public static class TopupCloseReqVO {
+        @NotNull(message = "请指定通道流水编号")
+        private Long txnId;
     }
 
     // ========== 1.0.0 Batch 1（1A + 2A）：平台侧多通道路由、跨店孤儿退、防跳码预警、安全自检 ==========

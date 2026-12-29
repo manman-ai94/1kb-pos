@@ -54,7 +54,7 @@ const board = async (name) => ok(await get(A, '/bar/perf/board', { range: 'today
 const card = async (phone) => ok(await get(jie, '/bar/member/find', { phone }), '找卡')
 const topup = (who, body) => post(who, '/bar/member/topup', { requestId: rid(), payMethod: WX, ...body })
 const seat = async (n = 1, who = jie) => {
-  const t = table(); const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const t = table(); const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, staffId: who.userId }), '开台')
   ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: n }], requestId: rid() }), '点单')
   return { t, id }
 }
@@ -228,18 +228,20 @@ test('桌台内充卡并到那一桌的单上；送的酒算进销售业绩', as
   assert.equal((await board('阿杰')).commission - b0.commission, 3180)
 })
 
-test('订台数：按预订上的负责员工数，退了定金的不算', async () => {
+test('订台数：按预订+营销带台开台去重，退了定金的不算', async () => {
+  const beforeR = await rank()
+  const baseTot = beforeR.bookedTables, baseXi = of(beforeR, '林夕').bookedTables, baseWai = of(beforeR, '外场小陈').bookedTables, baseJie = of(beforeR, '阿杰').bookedTables
   const t1 = table(), t2 = table(), t3 = table()
   const reserve = (t, extra) => post(jie, '/bar/reserve/create', { tableId: t.id, name: '陈小姐', guests: 4, arriveTime: '23:30', deposit: 0, requestId: rid(), ...extra })
   ok(await reserve(t1, { staffId: xi.userId }), '林夕订一桌')
   const gone = ok(await reserve(t2, { staffId: xi.userId }), '林夕再订一桌')
   ok(await reserve(t3, { staffId: wai.userId }), '外场小陈订一桌')
   let r = await rank()
-  assert.deepEqual([r.bookedTables, of(r, '林夕').bookedTables, of(r, '外场小陈').bookedTables, of(r, '阿杰').bookedTables], [3, 2, 1, 0])
+  assert.deepEqual([r.bookedTables - baseTot, of(r, '林夕').bookedTables - baseXi, of(r, '外场小陈').bookedTables - baseWai, of(r, '阿杰').bookedTables - baseJie], [3, 2, 1, 0])
   assert.deepEqual([of(r, '外场小陈').amount, of(r, '外场小陈').bills.length], [0, 0], '只订了台、没业绩的人也列出来')
   ok(await post(jie, '/bar/reserve/cancel', { id: gone, forfeit: false }), '退定金释台')
   r = await sameEverywhere()
-  assert.deepEqual([r.bookedTables, of(r, '林夕').bookedTables], [2, 1], '退了的不算')
+  assert.deepEqual([r.bookedTables - baseTot, of(r, '林夕').bookedTables - baseXi], [2, 1], '退了的不算')
 })
 
 test('要看营业数；看不了账的人看不到提成；没开通业绩和提成每个人那一栏是空的；日期范围跟看板一样', async () => {
@@ -281,9 +283,16 @@ test('两家店互相看不到', async () => {
 const mixed = async (first, second) => {
   const c = await card('13800138842')
   const t = table()
-  const id = ok(await post(first, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const id = ok(await post(first, '/bar/order/open', { tableId: t.id, guests: 2, staffId: first.userId }), '开台')
   ok(await post(first, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '点金汤力')
-  ok(await post(second, '/bar/order/place', { orderId: id, items: [{ productId: p.ng, quantity: 1 }], requestId: rid() }), '点尼格罗尼')
+  if (second.userId === first.userId) {
+    ok(await post(second, '/bar/order/place', { orderId: id, items: [{ productId: p.ng, quantity: 1 }], requestId: rid() }), '点尼格罗尼')
+  } else {
+    const t2 = table()
+    const id2 = ok(await post(second, '/bar/order/open', { tableId: t2.id, guests: 2, staffId: second.userId }), '开辅助桌')
+    ok(await post(second, '/bar/order/place', { orderId: id2, items: [{ productId: p.ng, quantity: 1 }], requestId: rid() }), '点尼格罗尼')
+    ok(await post(jie, '/bar/order/merge', { fromId: id2, toId: id }), '并入主桌')
+  }
   const cardPay = ok(await post(jie, '/bar/member/pay', { orderId: id, cardId: c.id, amount: 6800, requestId: rid() }), '扣卡 68')
   const cashPay = ok(await cash(id, 6800), '现金收 68')
   const gtItem = ok(await get(jie, '/bar/order/get', { id }), '取订单').batches.flatMap((b) => b.items).find((i) => i.productName === '金汤力').id
@@ -340,7 +349,7 @@ test('P1-3 跨天充值算昨天，且 v1.1.3 2A 跨天也禁止撤回充值', a
   sql(`update bar_member_txn set biz_date = date_sub(biz_date, interval 1 day) where id = ${Number(tx)} and tenant_id = ${Number(A.tenantId)}`)
   const j0 = of(await rank(), '阿杰'), b0 = await board('阿杰')
   // 今天同一桌来了别的客人，阿杰点单、收现金
-  const id = ok(await post(jie, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const id = ok(await post(jie, '/bar/order/open', { tableId: t.id, guests: 2, staffId: jie.userId }), '开台')
   ok(await post(jie, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '点单')
   ok(await cash(id, 6800), '现金收 68')
   assert.notEqual((await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '昨天充错了', requestId: rid() })).code, 0, 'v1.1.3 2A：跨天充值同样禁止撤回')

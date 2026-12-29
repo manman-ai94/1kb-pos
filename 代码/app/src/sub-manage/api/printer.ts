@@ -9,12 +9,11 @@ export type PrinterReadyState = 'ok' | 'denied' | 'redirect' | 'error'
 export function hasPrinterAdminPerm(): boolean {
   if (!me.loaded) return true
   if (me.owner || me.readOnly) return true
-  const canAdmin = !!(me.perms && me.perms.canAdmin)
-  if (!canAdmin) return false
   const wb = me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
     ? me.perms.extPerms.workbenchModules
     : null
-  return !wb || wb.includes('printer')
+  if (wb !== null) return wb.includes('printer')
+  return !!(me.perms && me.perms.canAdmin)
 }
 
 export async function ensurePrinterAdminReady(): Promise<PrinterReadyState> {

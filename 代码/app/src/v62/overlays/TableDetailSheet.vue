@@ -13,7 +13,7 @@ import {
   claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
   giftItems, promptVoidOrRefund, declineCrossTableGift,
   openTargetTablePicker, openBatchTransferPicker, addSubBill, openEditTableSheet, updateTableStaff,
-  canVoidDirect, reviewVoidItem, openManualRefundModal, undoTableTopups,
+  canVoidDirect, canRefundDirect, reviewVoidItem, openManualRefundModal, undoTableTopups,
   openGrouponScanModal, openReopenTableModal, cancelPrepayBatchNow,
 } from '../logic/tables'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
@@ -22,7 +22,7 @@ import { openMemberSheet } from '../logic/member63'
 import { openOrderDetailModal } from '../logic/orders'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
-import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders } from '../live'
+import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders, revokeOnTableCreditNow } from '../live'
 import { checkPrepayCancel, waiveMinSpend } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
@@ -242,6 +242,7 @@ watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   checkedTopupIds.value = []
   undoTopupConfirm.value = false
   inlineRefundConfirm.value = null
+  revokeCreditConfirmOpen.value = false
   printModalOpen.value = false
   paidBatchDetail.value = null
   topupDetailCard.value = null
@@ -496,7 +497,9 @@ const consumeBatches = computed<BatchCard[]>(() => {
 
   orderCards.forEach((c) => {
     const allVoided = c.items.length > 0 && c.items.every((i: any) => i.voided)
-    const allPaid = !allVoided && c.items.every((i: any) => i.paidOnline || i.gifted || i.voided)
+    // 1.4.0 #4（P0-1）：按批次 settled_mark 识别整单已结清的后结批次，不污染 item.paid_mark
+    const batchSettled = !allVoided && c.items.some((i: any) => i._batchSettled)
+    const allPaid = !allVoided && (batchSettled || c.items.every((i: any) => i.paidOnline || i.gifted || i.voided))
     const hasGroup = c.items.some((i: any) => i.isGroupPkg && !i.voided)
     const hasSwapDiff = c.items.some((i: any) => !i.voided && i.swapDiffPending)
     const isPrepay = !allVoided && !allPaid && c.items.some((i: any) => !i.voided && i._prepayPending)
@@ -565,12 +568,16 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.total = c.items.reduce((s: number, i: any) => s + (i.voided || i.gifted ? 0 : (i.swapDiffPending ? (Number(i.swapDiffAmount) || 0) : (Number(i.price) || 0) * (Number(i.qty) || 1))), 0)
     } else if (allPaid) {
       const pm = resolvePaidLabel(c.items)
+      const isWholeSettledBatch = batchSettled && !c.items.some((i: any) => i._payMethod || i.isGroupPkg)
+      const hasMixedGroupAndSettled = batchSettled && hasGroup && c.items.some((i: any) => !i.isGroupPkg && !i.voided && !i.gifted)
       c.isPostpay = false
       c.payState = 'paid'
       c.cardCls = ''
       c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
-      c.payLabel = pm.label
-      c.payDotCls = pm.cls
+      c.payLabel = isWholeSettledBatch
+        ? ((sb.value && sb.value._hasCredit) ? '签单挂账' : (c.paidMethodSummary || '已结清'))
+        : (hasMixedGroupAndSettled && pm.label === '团购已核' ? '团购+已结清' : pm.label)
+      c.payDotCls = isWholeSettledBatch && (sb.value && sb.value._hasCredit) ? 'k63-td-ch-cash' : pm.cls
       c.couponCodes = pm.couponCodes || []
     } else if (isUnpaidPending) {
       c.isPostpay = true
@@ -1005,6 +1012,20 @@ function onPayBatch(batch: BatchCard) {
   startCheckout()
 }
 
+// 1.4.0 #20（K3）：在桌签单撤销确认弹层
+const revokeCreditConfirmOpen = ref(false)
+const revokeCreditBusy = ref(false)
+async function doRevokeOnTableCredit() {
+  if (revokeCreditBusy.value || !sb.value || !sb.value._orderId) return
+  revokeCreditBusy.value = true
+  try {
+    const ok = await revokeOnTableCreditNow(Number(sb.value._orderId))
+    if (ok) revokeCreditConfirmOpen.value = false
+  } finally {
+    revokeCreditBusy.value = false
+  }
+}
+
 // 0.8.0 #4 充值订单勾选撤销
 const checkedTopupIds = ref<number[]>([])
 const undoTopupConfirm = ref<boolean>(false)
@@ -1052,7 +1073,7 @@ function doVoidChecked() {
   if (list.length === 1) {
     const first = list[0]
     if (first.isCrossGift) return declineCrossTableGift(first.uid)
-    promptVoidOrRefund(first.uid, !!first.paidOnline)
+    promptVoidOrRefund(first.uid, !!(first.paidOnline || first._batchSettled))
     return
   }
   const normalList = list.filter((i: any) => !i.isCrossGift && !i._wine)
@@ -1069,8 +1090,8 @@ function doSwapChecked() {
     return showToast('团购券、赠品、挂审或待补差商品不支持换品', true)
   }
   const onTablePaid = !!(sb.value && sb.value._settled)
-  const paidList = checkedItems.value.filter((i: any) => i.paidOnline || onTablePaid)
-  const unpaidList = checkedItems.value.filter((i: any) => !i.paidOnline && !onTablePaid)
+  const paidList = checkedItems.value.filter((i: any) => i.paidOnline || i._batchSettled || onTablePaid)
+  const unpaidList = checkedItems.value.filter((i: any) => !i.paidOnline && !i._batchSettled && !onTablePaid)
   if (paidList.length > 0 && unpaidList.length > 0) {
     return showToast('已付款与未付款商品不能混选换品，请分开勾选', true)
   }
@@ -1109,7 +1130,7 @@ function doGiftChecked() {
     return
   }
   if (hasWineChecked.value) return showToast('取酒记录仅支持存酒，不支持改赠', true)
-  const targets = checkedItems.value.filter((i: any) => !i._prepayPending && !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i.swapDiffPending && !i._wine)
+  const targets = checkedItems.value.filter((i: any) => !i._prepayPending && !i.gifted && !i.paidOnline && !i._batchSettled && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i.swapDiffPending && !i._wine)
   if (!targets.length) return showToast('勾选的商品未付未出票或不可改赠，未结订单请付清后操作或点击取消订单', true)
   const uids = targets.map((i: any) => i.uid)
   giftItems(uids)
@@ -1119,6 +1140,7 @@ function doGiftChecked() {
 
 function doGroupVerify() {
   if (!t.value) return
+  if (hasPendingAudit.value) return showToast('本桌有待审批退品/换品，请先审核后再验券', true)
   openGrouponScanModal(t.value.id)
 }
 
@@ -1608,6 +1630,14 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view v-if="!activeTurnBill && minBlocksRefund" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between gap-2 text-xs" data-qa="td-min-blocks-refund">
           <text class="text-[#F3F4F8] text-[11px]">商品已全退，低消占用了已付实收 · 请先免低消再原路退款</text>
           <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center shrink-0" @click="startCheckout()">去免低消</view>
+        </view>
+
+        <view v-if="!activeTurnBill && sb && sb._settled && sb._hasCredit" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between gap-2 text-xs" data-qa="td-credit-settled-bar">
+          <view class="min-w-0 flex-1">
+            <view class="text-[#F3F4F8] font-medium font-mono-num">本单已签单挂账 {{ hideOrderAmt ? '--' : fmt(sb._creditAmount || 0) }}（未回款）</view>
+            <view class="text-[10px] text-[#9DA4B8] mt-0.5">可点清台离桌，或撤销签单恢复未结继续调整 / 重结</view>
+          </view>
+          <view v-if="canRefundDirect()" class="as-btn px-3 py-1.5 rounded-full btn-vapor text-[11px] text-center shrink-0" data-qa="td-revoke-credit-btn" @click="revokeCreditConfirmOpen = true">撤销签单</view>
         </view>
 
         <view v-if="!activeTurnBill && t.status === 'claim'" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs">
@@ -2286,6 +2316,21 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <text class="k63-op-dd-py font-mono-num">{{ sc.py.toUpperCase() }}</text>
             </view>
           </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.4.0 #20（K3）：在桌签单撤销二次确认暗黑弹窗（置于 .sheet-up 外，避免 transform + overflow-hidden 囚禁 fixed 定位） -->
+    <view v-if="revokeCreditConfirmOpen" class="k63-cfm-mask" data-qa="td-revoke-credit-modal">
+      <view class="absolute inset-0 bg-black/80" @click="!revokeCreditBusy && (revokeCreditConfirmOpen = false)"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认撤销在桌签单？</view>
+        <view class="text-xs text-[#CFD6E6] leading-relaxed">
+          将释放挂账员工对应挂账额度、冲红本单签单流水并回补库存占用，桌台立即恢复为未结待付状态（{{ hideOrderAmt ? '--' : fmt((sb && sb._creditAmount) || 0) }}），可重新改单或换其他方式结账。
+        </view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!revokeCreditBusy && (revokeCreditConfirmOpen = false)">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" :class="revokeCreditBusy ? 'opacity-50' : ''" data-qa="td-revoke-credit-confirm" @click="doRevokeOnTableCredit()">{{ revokeCreditBusy ? '撤销中…' : '确认撤销' }}</view>
         </view>
       </view>
     </view>

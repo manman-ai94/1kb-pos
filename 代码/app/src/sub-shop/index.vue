@@ -8,6 +8,7 @@ import { shopNav, isShopScreen, isShopOverlay, closeShopScreen, releaseShopNavLo
 import {
   live,
   shopCan,
+  shopCanModule,
   shopIsOwner,
   shopCanPromo,
   shopMemberOn,
@@ -124,9 +125,9 @@ function checkPermForScreen(sc: string): boolean {
   }
   if (sc === 'shop_members') {
     if ((coreState as any)._shopMembersTab === 'levels') {
-      if (!shopMemberOn() || !shopCan()) {
+      if (!shopMemberOn() || !shopCanModule('member_card')) {
         ;(coreState as any)._shopMembersTab = 'list'
-        showToast('会员等级设置仅店主/店长可用', true)
+        showToast('当前职位无权查看会员等级设置', true)
         return false
       }
       return true
@@ -138,8 +139,32 @@ function checkPermForScreen(sc: string): boolean {
     if (!shopCanPromo()) { showToast('活动折扣需要店主或建优惠权限', true); return false }
     return true
   }
-  if (!shopCan()) {
-    showToast('门店管理仅店主/店长可用', true)
+  if (sc === 'shop_waiter_fixed') {
+    if (!shopIsOwner()) { showToast('提成规则仅店主可管理', true); return false }
+    return true
+  }
+  if (sc === 'shop_rules') {
+    const mode = (coreState as any)._shopRulesMode || 'all'
+    if (mode === 'comm') {
+      if (!shopIsOwner()) { showToast('提成规则仅店主可管理', true); return false }
+      return true
+    }
+    if (!shopCanModule('voucher', 'topup')) { showToast('当前职位暂无此模块权限', true); return false }
+    return true
+  }
+  const modMap: Record<string, string[]> = {
+    shop_staff: ['staff_mgr'],
+    shop_menu: ['goods'],
+    shop_category: ['category'],
+    shop_promo_goods: ['promo_goods'],
+    shop_recipe: ['recipe'],
+    shop_time_window: ['time_window'],
+    shop_tables: ['table_mgr', 'qr_order'],
+  }
+  const mods = modMap[sc]
+  const allowed = mods ? shopCanModule(...mods) : shopCan()
+  if (!allowed) {
+    showToast('当前职位暂无此模块权限', true)
     return false
   }
   return true
@@ -150,20 +175,40 @@ function checkPermForOverlay(ovName: string): boolean {
     showToast('请先登录门店账号', true)
     return false
   }
-  if (ovName === 'MemberTxnModal') {
-    if (!canReadMember()) { showToast('无权限查看会员交易记录或未开通会员储值', true); return false }
-    return true
-  }
   if (ovName === 'MemberIssueCouponModal') {
-    if (!shopMemberOn() || !shopCan()) { showToast('会员发券仅店主/店长可用', true); return false }
+    if (!shopMemberOn() || !shopCanModule('member_coupon')) { showToast('当前职位暂无会员发券权限', true); return false }
     return true
   }
-  if (ovName === 'ShopTierSheet' || ovName === 'ShopCouponSheet' || ovName === 'ShopSpecialSheet') {
+  if (ovName === 'ShopTierSheet' || ovName === 'ShopSpecialSheet') {
     if (!shopIsOwner()) { showToast('该设置仅店主可管理', true); return false }
     return true
   }
+  if (ovName === 'ShopCouponSheet') {
+    if (!shopCanModule('voucher')) { showToast('当前职位暂无礼券设置权限', true); return false }
+    return true
+  }
+  if (ovName === 'ShopOpenGiftSheet') {
+    if (!shopCanModule('table_mgr', 'open_gift')) { showToast('当前职位暂无开台例送管理权限', true); return false }
+    return true
+  }
+  if (ovName === 'ShopDrinkSheet') {
+    if (!shopCanModule('goods')) { showToast('当前职位暂无商品管理权限', true); return false }
+    return true
+  }
+  if (ovName === 'ShopTableSheet') {
+    if (!shopCanModule('table_mgr')) { showToast('当前职位暂无桌台管理权限', true); return false }
+    return true
+  }
+  if (ovName === 'ShopTablePosterSheet') {
+    if (!shopCanModule('qr_order', 'table_mgr')) { showToast('当前职位暂无桌台码权限', true); return false }
+    return true
+  }
+  if (ovName === 'ShopStaffSheet') {
+    if (!shopCanModule('staff_mgr')) { showToast('当前职位暂无员工管理权限', true); return false }
+    return true
+  }
   if (!shopCan()) {
-    showToast('门店管理仅店主/店长可用', true)
+    showToast('当前职位暂无此模块权限', true)
     return false
   }
   return true
@@ -332,7 +377,7 @@ watch(
   },
 )
 
-// 独立弹窗直达模式（工作台直接打开 MemberTxnModal / MemberIssueCouponModal）：仅在前台活跃态响应关闭退回 live62（后台态留待 onShow 接管）
+// 独立弹窗直达模式（工作台直接打开 MemberIssueCouponModal）：仅在前台活跃态响应关闭退回 live62（后台态留待 onShow 接管）
 watch(
   () => (ui as any).overlay,
   (val) => {

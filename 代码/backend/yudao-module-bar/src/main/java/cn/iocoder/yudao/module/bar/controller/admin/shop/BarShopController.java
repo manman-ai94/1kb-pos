@@ -154,10 +154,7 @@ public class BarShopController {
     @PostMapping("/unpaid-cancel")
     @Operation(summary = "0.9.6 #4 保存「未结订单超时自动取消」分钟数（0=关闭，1-120=分钟）。仅店主或后台管理权")
     public CommonResult<Integer> unpaidCancelSave(@Valid @RequestBody UnpaidCancelVO reqVO) {
-        BarPermService.Perms perms = permService.current();
-        if (!perms.isOwner() && !perms.isCanAdmin()) {
-            permService.requireAdmin();
-        }
+        permService.requireModule("未结订单超时取消设置", "param_set");
         shopSettingService.saveUnpaidCancelMinutes(reqVO.getMinutes());
         return success(shopSettingService.unpaidCancelMinutes());
     }

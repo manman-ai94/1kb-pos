@@ -48,7 +48,11 @@ public class BarMemberCouponService {
 
     public record BatchRedeemResult(int count, List<RedeemResult> items) {}
 
-    public record VoucherBatchRedeemResult(int count, int totalFaceValue, int totalActualDiscount, List<VoucherRedeemResult> items) {}
+    public record VoucherBatchRedeemResult(int count, int totalFaceValue, int totalActualDiscount, List<VoucherRedeemResult> items, boolean autoSettled) {
+        public VoucherBatchRedeemResult(int count, int totalFaceValue, int totalActualDiscount, List<VoucherRedeemResult> items) {
+            this(count, totalFaceValue, totalActualDiscount, items, false);
+        }
+    }
 
     @lombok.Data
     public static class ItemComboPickReq {
@@ -95,6 +99,9 @@ public class BarMemberCouponService {
     @Lazy
     private BarPayService payService;
     @Resource
+    @Lazy
+    private BarVoidApprovalService voidApprovalService;
+    @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper paymentMapper;
     @Resource
     private BarVoucherFit voucherFit;
@@ -114,6 +121,8 @@ public class BarMemberCouponService {
     private BarComboService comboService;
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper skuMapper;
+    @Resource
+    private BarShopSettingService shopSettingService;
 
     /** 1.1.3 #12（3A）：商品券单品自选组验券选择 */
     @lombok.Data
@@ -122,7 +131,11 @@ public class BarMemberCouponService {
         private List<Long> productIds;
     }
 
-    public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount) {}
+    public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount, boolean autoSettled) {
+        public VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount) {
+            this(couponId, code, name, faceValue, actualDiscount, false);
+        }
+    }
 
     /** 按充值方案附赠配置签发商品券（调用前已在 topup 事务内） */
     public List<BarMemberCouponDO> issueForTopup(Long cardId, Long topupTxnId, String phone,
@@ -1150,7 +1163,8 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
     @Transactional(rollbackFor = Exception.class)
     public VoucherRedeemResult redeemVoucherToOrder(Long orderId, String rawCode, String channel) {
         VoucherBatchRedeemResult br = redeemVoucherBatchToOrder(orderId, List.of(rawCode), channel, true);
-        return br.items().get(0);
+        VoucherRedeemResult first = br.items().get(0);
+        return new VoucherRedeemResult(first.couponId(), first.code(), first.name(), first.faceValue(), first.actualDiscount(), br.autoSettled());
     }
 
     /**
@@ -1181,6 +1195,8 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
             throw exception(ORDER_NOT_OPEN);
         }
+        // 1.4.0 #4（Carbon P1-1）：存在待审批退品/换品/超额赠送时严禁核销代金券（防抵清触发自动结账/清台致审批死锁）
+        voidApprovalService.requireNoPending(order.getId());
         // Helium P0-3：存在未完成扫码待付单时严禁核销代金券改动应收
         long pendingPay = paymentMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO>()
                 .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO::getOrderId, order.getId())
@@ -1322,6 +1338,18 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         voucherFit.fit(order);
         payService.syncAutoWipeInTx(order);
         payService.requireBucketInvariants(order);
+        // 1.4.0 #4（K1 + Helium P1-1）：在 voucherFit.fit + syncAutoWipeInTx 之后重算 quote(order)；
+        // 仅当 remaining == 0 && normalDue >= 0 && setDue == 0 时自动结清并标 settled_mark=1（默认不清台，严禁动 payGrouponKeepOpen 语义），
+        // 短信与验券票据统一下移至 close() 成功之后派发，防事务回滚误发短信
+        boolean autoSettled = false;
+        BarPayService.Quote afterQ = payService.quote(order);
+        if (afterQ.getRemaining() == 0
+                && afterQ.getNormalDue() >= 0
+                && afterQ.getSetDue() == 0) {
+            boolean autoClear = shopSettingService.autoClearAfterPay();
+            payService.close(order, autoClear);
+            autoSettled = true;
+        }
         if (!lockedCoupons.isEmpty()) {
             String ph = lockedCoupons.get(0).getPhone();
             if (ph != null && ph.matches("1\\d{10}")) {
@@ -1341,7 +1369,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
             printerService.dispatchVerifyLinesAfterCommit(order, firstCid, "mvoucher:" + firstCid + ":" + eventSuffix,
                     "代金券核销", vLines, totalActual);
         }
-        return new VoucherBatchRedeemResult(results.size(), totalFace, totalActual, results);
+        return new VoucherBatchRedeemResult(results.size(), totalFace, totalActual, results, autoSettled);
     }
 
     /** 1.0.6 #6 撤销已核销的代金券（需退款权或店主；恢复券可用并扣回订单优惠额） */
@@ -1387,6 +1415,13 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         order.setVoucherDiscountAmount(next);
         voucherFit.fit(order);
         payService.syncAutoWipeInTx(order);
+        // 1.4.0 #4（K1 + Helium P0-1）：撤券导致整单重新产生欠款时，复位已结批次 settled_mark=0
+        if (payService.quote(order).getRemaining() > 0) {
+            batchMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
+                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getOrderId, order.getId())
+                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getSettledMark, true)
+                    .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getSettledMark, false));
+        }
     }
 
     /** Carbon P0-1：撤台 / 取消先付自动撤台 / 原位全退冲回时，原子释放本单已核销的门店代金券并清零 voucherDiscountAmount，防吞券锁撤充 */

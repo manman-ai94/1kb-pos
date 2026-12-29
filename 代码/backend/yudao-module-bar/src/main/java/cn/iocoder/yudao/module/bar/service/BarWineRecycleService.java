@@ -57,8 +57,13 @@ public class BarWineRecycleService {
 
     public boolean canApproveRecycle() {
         BarPermService.Perms p = permService.current();
-        if (p.isOwner() || p.isCanAdmin()) return true;
-        return p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveRecycle());
+        if (p == null) return false;
+        if (p.isOwner()) return true;
+        if (BarPermService.hasExplicitWbModules(p) && !BarPermService.hasWbModule(p, "wine_recycle")) {
+            return false;
+        }
+        if (p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveRecycle())) return true;
+        return p.isCanAdmin();
     }
 
     public boolean canViewScope() {

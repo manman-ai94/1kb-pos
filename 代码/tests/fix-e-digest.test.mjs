@@ -54,7 +54,7 @@ async function setup(shop) {
 
 // 开下一张空桌、点几样（lines 是 [[酒, 几份], ...]，空的就是只开台），回订单编号
 async function order(who, st, lines) {
-  const id = ok(await post(who, '/bar/order/open', { tableId: st.tables[st.next++], guests: 2 }), '开台')
+  const id = ok(await post(who, '/bar/order/open', { tableId: st.tables[st.next++], guests: 2, staffId: who.userId }), '开台')
   if (lines.length) {
     ok(await post(who, '/bar/order/place', { orderId: id, items: lines.map(([productId, quantity]) => ({ productId, quantity })) }), '点单')
   }

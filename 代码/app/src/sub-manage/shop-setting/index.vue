@@ -22,6 +22,34 @@ const loading = ref(false)
 const saving = ref(false)
 const uploading = ref(false)
 const isOwner = computed(() => !!me.owner)
+const myWb = computed<string[] | null>(() =>
+  !me.owner && !me.readOnly && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules
+    : null,
+)
+const canProfileTab = computed<boolean>(() => {
+  if (me.owner || me.readOnly) return true
+  if (myWb.value !== null) return myWb.value.includes('shop_set')
+  return !!me.perms.canAdmin
+})
+const canParamsTab = computed<boolean>(() => {
+  if (me.owner || me.readOnly) return true
+  if (myWb.value !== null) return false
+  return !!me.perms.canAdmin
+})
+const canSmsTab = computed<boolean>(() => {
+  if (me.owner || me.readOnly) return true
+  if (myWb.value !== null) return myWb.value.includes('sms_log')
+  return !!me.perms.canAdmin
+})
+function ensureValidTab() {
+  if (activeTab.value === 'profile' && canProfileTab.value) return
+  if (activeTab.value === 'params' && canParamsTab.value) return
+  if (activeTab.value === 'sms' && canSmsTab.value) return
+  if (canProfileTab.value) activeTab.value = 'profile'
+  else if (canSmsTab.value) activeTab.value = 'sms'
+  else if (canParamsTab.value) activeTab.value = 'params'
+}
 
 let headPad = 14
 let capRight = 0
@@ -113,7 +141,7 @@ const params = reactive<ShopParamsDTO>({
   voidApprovalEnabled: true,
   swapApprovalEnabled: true,
   showTableAmount: true,
-  postpayAllowCancel: true,
+  postpayAllowCancel: false,
   tableColors: {},
   longPressEnterTable: false,
   autoClearEnabled: false,
@@ -518,7 +546,10 @@ onMounted(async () => {
   if (!me.loaded) {
     await loadMe().catch(() => {})
   }
-  loadData()
+  ensureValidTab()
+  if (canProfileTab.value || canParamsTab.value || canSmsTab.value) {
+    loadData()
+  }
 })
 </script>
 
@@ -533,14 +564,14 @@ onMounted(async () => {
           <text class="ss-sub">{{ profile.openNow ? '营业中 · ' + (profile.openHoursText || '全天') : '当前打烊态' }}</text>
         </view>
       </view>
-      <view class="ss-head-r" @click="openSmsLogPage">短信记录 ›</view>
+      <view v-if="canSmsTab" class="ss-head-r" @click="openSmsLogPage">短信记录 ›</view>
     </view>
 
-    <!-- 3 段式顶部 Tab -->
+    <!-- 3 段式顶部 Tab（Carbon P1-1：按白名单权限动态呈现，杜绝跨模块假入口与越权） -->
     <view class="ss-tabs">
-      <view class="ss-tab" :class="activeTab === 'profile' ? 'ss-tab-on' : ''" @click="activeTab = 'profile'">门店信息</view>
-      <view class="ss-tab" :class="activeTab === 'params' ? 'ss-tab-on' : ''" @click="activeTab = 'params'">经营参数</view>
-      <view class="ss-tab" :class="activeTab === 'sms' ? 'ss-tab-on' : ''" @click="activeTab = 'sms'">短信开关</view>
+      <view v-if="canProfileTab" class="ss-tab" :class="activeTab === 'profile' ? 'ss-tab-on' : ''" @click="activeTab = 'profile'">门店信息</view>
+      <view v-if="canParamsTab" class="ss-tab" :class="activeTab === 'params' ? 'ss-tab-on' : ''" @click="activeTab = 'params'">经营参数</view>
+      <view v-if="canSmsTab" class="ss-tab" :class="activeTab === 'sms' ? 'ss-tab-on' : ''" @click="activeTab = 'sms'">短信开关</view>
     </view>
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="ss-scroll" style="height:0;min-height:0;">
@@ -751,7 +782,7 @@ onMounted(async () => {
               <view class="ss-tog" :class="params.showTableAmount ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="params.postpayAllowCancel = !params.postpayAllowCancel">
-              <view class="ss-sw-info"><text class="ss-sw-title">后结允许取消订单 / 撤台</text><text class="ss-sw-desc">关闭后仅允许退品结清，禁止直接撤台</text></view>
+              <view class="ss-sw-info"><text class="ss-sw-title">有后结账订单允许清台 / 撤台</text><text class="ss-sw-desc">默认关闭；关闭后有后结账记录的桌台禁止直接清台或撤台</text></view>
               <view class="ss-tog" :class="params.postpayAllowCancel ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="params.allowDeleteProduct = !params.allowDeleteProduct">

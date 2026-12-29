@@ -222,8 +222,8 @@ public class BarDigestService {
         // "优惠"拆成两部分看（加起来就是 promo）：结清记录里的打折满减（给的、冲回的分开），剩下的是按优惠送的酒
         // （送了又退的冲掉，就是 promoUsage 里赠送记录那部分）
         int promoGift = promo - (offs.promo[GIVEN] - offs.promo[BACK]);
-        int offAmount = discounts.getRateAmount() + discounts.getReduceAmount() + discounts.getWipeAmount()
-                + discounts.getMemberPriceAmount() + promo;
+        int offAmount = discounts.getRateAmount() + discounts.getReduceAmount() + discounts.getVoucherAmount()
+                + discounts.getWipeAmount() + discounts.getMemberPriceAmount() + promo;
         int grouponOff = offs.groupon[GIVEN] - offs.groupon[BACK];
         d.setOffAmount(offAmount);
         d.setGrouponOff(grouponOff);
@@ -235,6 +235,7 @@ public class BarDigestService {
         Map<String, Integer> back = new LinkedHashMap<>();
         both(given, back, "打折", offs.rate);
         both(given, back, "减免", offs.reduce);
+        both(given, back, "代金券", offs.voucher);
         both(given, back, "抹零", offs.wipe);
         both(given, back, "会员价", offs.member);
         // 按优惠送的酒是负的（送在前一天、退在这一天）：那杯已经算在退单里，跟手动赠送一样不写，也不说成反结账冲回
@@ -358,6 +359,7 @@ public class BarDigestService {
             int side = BarSettleService.isReopen(s) ? BACK : GIVEN;
             o.rate[side] += Math.max(nz(s.getRateOff()), 0);
             o.reduce[side] += Math.max(nz(s.getReduceOff()), 0);
+            o.voucher[side] += Math.max(nz(s.getVoucherOff()), 0);
             o.wipe[side] += Math.max(nz(s.getWipeOff()), 0);
             if (s.getPromoId() != null) {
                 o.promo[side] += Math.max(nz(s.getPromoOff()), 0);
@@ -376,6 +378,7 @@ public class BarDigestService {
     private static class Offs {
         final int[] rate = new int[2];
         final int[] reduce = new int[2];
+        final int[] voucher = new int[2];
         final int[] wipe = new int[2];
         final int[] promo = new int[2];
         final int[] member = new int[2];
@@ -443,10 +446,7 @@ public class BarDigestService {
          * 就是记账页"本月"到这一天的结余。跟支出、结余一样，没开通记账、或者看的人没有"看账和提成"，就是空
          */
         private Integer monthBalance;
-        /**
-         * 让了多少：打折、减免、抹零、优惠（预设优惠，含按优惠送的酒）四样正负相加，单位：分，等于交班单那四格之和。
-         * 结清记正、反结账记负，可能是负的。句子里给的、冲回的分开写（类开头第 6 条），不直接写这个数
-         */
+        /** 这一天结清记录里各项整单让利（打折、减免、代金券、抹零、预设优惠、会员价、团购优惠）净额，单位：分 */
         private int offAmount;
         /** 团购优惠（券面和售价差的那部分），单位：分。结清记正、反结账记负（句子里两边分开写） */
         private int grouponOff;

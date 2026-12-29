@@ -51,7 +51,7 @@ public class BarShiftDO extends BaseDO {
     private Integer cashDiff;
     /** 6.2：是不是盲盘交的 */
     private Boolean blind;
-    /** 6.2：盲盘交了、等老板验收（验收前不能开下一班） */
+    /** 6.2：盲盘交了、等老板验收（验收仅作事后签字留痕，不阻断下一班开班） */
     private Boolean acceptPending;
     private Long acceptedBy;
     private LocalDateTime acceptedAt;
@@ -102,9 +102,12 @@ public class BarShiftDO extends BaseDO {
         /** 手动打折：几单、让了多少 */
         private int rateCount;
         private int rateAmount;
-        /** 手动减免：几单、让了多少 */
+        /** 手动减免：几单、让了多少（1.4.0 #14b 起与门店代金券 voucherAmount 独立存储） */
         private int reduceCount;
         private int reduceAmount;
+        /** 1.4.0 #14b：门店会员代金券抵扣：几单、让了多少（结清正、反结账负；计入 discountAmount） */
+        private int voucherCount;
+        private int voucherAmount;
         /** 抹零：几单、让了多少 */
         private int wipeCount;
         private int wipeAmount;

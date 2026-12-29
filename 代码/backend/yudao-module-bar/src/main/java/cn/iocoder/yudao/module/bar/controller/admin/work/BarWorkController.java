@@ -87,6 +87,18 @@ public class BarWorkController {
         return success(vo);
     }
 
+    @GetMapping("/closing-meta")
+    @Operation(summary = "1.4.0 #18 (Helium P2-6)：打烊战报脱敏元信息（仅含营业夜数与最晚结账时刻，零金额泄露）")
+    public CommonResult<Map<String, Object>> closingMeta() {
+        permService.requireReportModule("打烊战报", "closing_poster");
+        BarStatsService.Pulse pulse = statsService.pulse("today", null, 0);
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("bizDate", pulse.getFrom());
+        out.put("nights", pulse.getNights());
+        out.put("lastSettleAt", pulse.getLastSettleAt());
+        return success(out);
+    }
+
     @GetMapping("/pulse")
     @Operation(summary = "6.2 老板看板：一段时间（today、week、month）的实收、结了几单、各渠道实收和走势上的几个点。"
             + "date 是那一段里的任意一天（不填是今天），back 是再往前翻几段（1 = 昨日、上周、上月）。要看营业数")
@@ -161,7 +173,7 @@ public class BarWorkController {
             @RequestParam(value = "range", required = false) String range,
             @RequestParam(value = "date", required = false) String date,
             @RequestParam(value = "back", required = false) Integer back) {
-        permService.requireBoardData();
+        permService.requireReportModule("营销业绩", "rpt_mkt");
         cn.iocoder.yudao.module.bar.service.BarTeamRankService.Rank rank =
                 teamRankService.rank(statsService.pulseSpan(range, parseDay(date), back == null ? 0 : back).whole());
         // 1.1.0 Batch 2：非店主且配置了 view_dept_ids 部门范围时，仅保留授权部门子树的业绩排行并重算汇总
@@ -197,11 +209,11 @@ public class BarWorkController {
         java.time.LocalDate today = bizDayService.today();
         java.time.LocalDate first = parseDay(from), last = parseDay(to);
         if (first == null && last == null) {
-            permService.requireShiftOrSales();
+            permService.requireShiftOrReportModule("风控日志", "audit_log", "shift_close", "rpt_order");
             first = today;
             last = today;
         } else {
-            permService.requireSeeSales();
+            permService.requireReportModule("风控日志", "audit_log");
             if (first == null || last == null || first.isAfter(last) || last.isAfter(today)
                     || java.time.temporal.ChronoUnit.DAYS.between(first, last) > 62) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(

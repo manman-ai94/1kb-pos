@@ -33,7 +33,7 @@ public class BarDeptController {
     private BarDeptService deptService;
 
     @GetMapping("/tree")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('dept_mgr', 'staff_mgr', 'role_mgr')")
     @Operation(summary = "获取部门树（含人数统计；小店无部门时自动兜底「总经办」）")
     public CommonResult<List<BarDeptService.DeptTreeNode>> tree() {
         return success(deptService.listTree());
@@ -46,14 +46,14 @@ public class BarDeptController {
     }
 
     @PostMapping("/create")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('dept_mgr')")
     @Operation(summary = "新增部门（最多 3 级）")
     public CommonResult<Long> create(@Valid @RequestBody DeptSaveVO req) {
         return success(deptService.create(req.getName(), req.getParentId(), req.getSort(), req.getCanBook(), req.getCommissionEnabled()));
     }
 
     @PostMapping("/update")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('dept_mgr')")
     @Operation(summary = "修改部门（严查环引用与层级上限）")
     public CommonResult<Boolean> update(@Valid @RequestBody DeptSaveVO req) {
         deptService.update(req.getId(), req.getName(), req.getParentId(), req.getSort(), req.getCanBook(), req.getCommissionEnabled());
@@ -61,7 +61,7 @@ public class BarDeptController {
     }
 
     @PostMapping("/delete")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('dept_mgr')")
     @Operation(summary = "删除部门（有子部门或员工时拦截）")
     public CommonResult<Boolean> delete(@Valid @RequestBody IdVO req) {
         deptService.delete(req.getId());

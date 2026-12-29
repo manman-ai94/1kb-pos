@@ -103,37 +103,69 @@ public class BarStockService {
 
     public boolean canApproveStock() {
         BarPermService.Perms p = permService.current();
+        if (p == null) return false;
         if (p.isOwner()) return true;
+        if (BarPermService.hasExplicitWbModules(p)
+                && !BarPermService.hasWbModule(p, "stock", "stock_in", "stock_out", "stock_check")) {
+            return false;
+        }
         return p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveStock());
     }
 
-    /** 能否访问库存/出入库/盘点/供应商/成本等库存接口 */
-    public boolean canAccessStock() {
+    /** 1.4.0 #18 (Helium P1-3 + Carbon P1-3)：按细模块校验库存访问权；开启显式白名单时严格按白名单模块判定，严禁旧 canAdmin/canSeeBooks 绕过 */
+    public boolean canAccessStockModule(String... moduleIds) {
         BarPermService.Perms p = permService.current();
-        if (p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks() || canApproveStock()) return true;
-        if (p.getExtPerms() != null && p.getExtPerms().getWorkbenchModules() != null) {
-            for (String m : p.getExtPerms().getWorkbenchModules()) {
-                if (STOCK_WB_IDS.contains(m)) return true;
+        if (p == null) return false;
+        if (p.isOwner() || p.isReadOnly()) return true;
+        if (BarPermService.hasExplicitWbModules(p)) {
+            return BarPermService.hasWbModule(p, moduleIds);
+        }
+        if (p.isCanShift() && moduleIds != null) {
+            for (String m : moduleIds) {
+                if ("stock_check".equals(m)) {
+                    return true;
+                }
             }
         }
-        return false;
+        return canApproveStock() || p.isCanAdmin() || p.isCanSeeBooks();
+    }
+
+    /** 能否访问库存只读总览/流水/库房/供应商列表 */
+    public boolean canAccessStock() {
+        return canAccessStockModule("stock", "stock_in", "stock_out", "stock_check");
     }
 
     public boolean canSeeStockCost() {
         BarPermService.Perms p = permService.current();
-        return p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks() || canApproveStock();
+        if (p == null) return false;
+        if (p.isOwner() || p.isReadOnly() || canApproveStock()) return true;
+        if (BarPermService.hasExplicitWbModules(p)) {
+            return BarPermService.hasWbModule(p, "stock", "stock_in", "stock_out", "stock_check")
+                    && (p.isCanAdmin() || p.isCanSeeBooks());
+        }
+        return p.isCanAdmin() || p.isCanSeeBooks();
     }
 
-    /** 1.1.2 Helium P1-1 & P2-1：修改商品进价权限（严格排除 canSeeBooks 只读看账与平台只读） */
+    /** 1.1.2 Helium P1-1 & P2-1 & 1.4.0 #18：修改商品进价权限（严格排除 canSeeBooks 只读看账与平台只读，遵守显式白名单） */
     public boolean canEditStockCost() {
         BarPermService.Perms p = permService.current();
         if (p == null || p.isReadOnly()) return false;
-        return p.isOwner() || p.isCanAdmin() || canApproveStock();
+        if (p.isOwner() || canApproveStock()) return true;
+        if (BarPermService.hasExplicitWbModules(p)) {
+            return BarPermService.hasWbModule(p, "stock", "stock_in") && p.isCanAdmin();
+        }
+        return p.isCanAdmin();
     }
 
     public void requireStockAccess() {
         if (!canAccessStock()) {
             throw exception(PERM_DENIED, "访问库存管理");
+        }
+    }
+
+    public void requireStockModule(String label, String... moduleIds) {
+        if (!canAccessStockModule(moduleIds)) {
+            throw exception(PERM_DENIED, label);
         }
     }
 
@@ -421,7 +453,7 @@ public class BarStockService {
     /** 一键进货：按当前预警缺口（warnQty - qty，至少 1）自动生成待审核 CG 采购入库草稿 */
     @Transactional(rollbackFor = Exception.class)
     public DocActionResult createRestockDraftFromWarn(Long warehouseId, String requestId) {
-        requireStockAccess();
+        requireStockModule("预警一键进货", "stock_in");
         Long whId = resolveWarehouseId(warehouseId);
         StockOverviewVO ov = overview(whId, null, null, false, true);
         List<DocItemCmd> cmds = new ArrayList<>();
@@ -446,14 +478,18 @@ public class BarStockService {
         if (!MANUAL_IN_TYPES.contains(type) && !MANUAL_OUT_TYPES.contains(type) && !isCheck) {
             throw invalidParamException("不支持的手工单据类型：" + type);
         }
-        // Helium P1-5：严控单据创建权限，杜绝普通员工越权创建 PD 盘点单锁死全店日结
+        // Helium P1-5 & Carbon P1-3：严控单据创建权限，按入库(stock_in)/出库(stock_out)/盘点(stock_check)拆分，杜绝单勾只读 stock 越权建单或锁死日结
         if (isCheck) {
             BarPermService.Perms p = permService.current();
-            if (!canApproveStock() && !p.isCanShift()) {
+            boolean allowCheck = canApproveStock()
+                    || (p.isCanShift() && (!BarPermService.hasExplicitWbModules(p) || BarPermService.hasWbModule(p, "stock_check")));
+            if (!allowCheck) {
                 throw exception(PERM_DENIED, "创建盘点单");
             }
+        } else if (MANUAL_IN_TYPES.contains(type)) {
+            requireStockModule("采购入库", "stock_in");
         } else {
-            requireStockAccess();
+            requireStockModule("商品出库", "stock_out");
         }
         String normRid = StrUtil.blankToDefault(StrUtil.trim(cmd.requestId()), null);
         if (normRid != null) {
@@ -611,6 +647,11 @@ public class BarStockService {
         }
         String type = StrUtil.isBlank(cmd.docType()) ? doc.getDocType() : StrUtil.trim(cmd.docType()).toUpperCase(Locale.ROOT);
         boolean origIn = Objects.equals(doc.getDirection(), BarStockDocDO.DIR_IN);
+        if (origIn) {
+            requireStockModule("编辑入库单", "stock_in");
+        } else {
+            requireStockModule("编辑出库单", "stock_out");
+        }
         if (origIn && !MANUAL_IN_TYPES.contains(type)) {
             throw invalidParamException("入库单仅支持切换为采购/退领/报溢入库类型");
         }
@@ -1403,7 +1444,7 @@ public class BarStockService {
 
     public CheckVarianceReportVO checkVarianceAnalysis(Long docId, LocalDate fromDate, LocalDate toDate,
                                                        String varianceType, Long categoryId) {
-        requireStockAccess();
+        requireStockModule("盘点盈亏分析", "stock_check", "stock");
         boolean seeCost = canSeeStockCost();
         List<BarStockDocDO> docs;
         if (docId != null && docId > 0) {

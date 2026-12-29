@@ -8,7 +8,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref, watch } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, activeSubBill } from '../core'
 import { renderTableDetailSheet, scanVerifyGrouponNow } from '../logic/tables'
-import { live, whoNow, fetchPayMethods, memberCouponsByPhone, loadPay, redeemVoucherNow, redeemVoucherBatchNow, refreshTables, isQuickCheckout, checkoutOrderId, quickCheckoutSubBill, quickCheckoutUnpaidYuan, quickCheckoutSettled, finishQuickCheckout } from '../live'
+import { live, whoNow, fetchPayMethods, memberCouponsByPhone, loadPay, redeemVoucherBatchNow, refreshTables, isQuickCheckout, checkoutOrderId, quickCheckoutSubBill, quickCheckoutUnpaidYuan, quickCheckoutSettled, finishQuickCheckout } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import {
@@ -84,22 +84,54 @@ const lastQueriedPhone = ref<string>('')
 let couponSeq = 0
 const currentTableObj = computed<any>(() => (state.tables || []).find((x: any) => x.id === props.tid) || null)
 const currentSubBill = computed<any>(() => (props.fromCheckout && isQuickCheckout() ? quickCheckoutSubBill() : activeSubBill(currentTableObj.value)))
-const tableUnpaidYuan = computed<number>(() => {
-  if (props.fromCheckout && isQuickCheckout()) return quickCheckoutUnpaidYuan()
-  const sb = currentSubBill.value
-  if (!sb) return 0
-  if (sb.unpaid != null) return Math.max(0, Number(sb.unpaid) || 0)
-  // Helium F10：兜底求和剔除团购套餐（团购不可用门店代金券抵扣）并扣除单品折扣
-  return (sb.items || []).reduce((s: number, it: any) => {
-    if (!it || it.gifted || it.voided || it.paidOnline || it.isGroupPkg) return s
-    return s + Math.max(0, Number(it.price || 0) * Number(it.qty || 1) - Number(it._promoOff || 0) / 100 - Number(it._memberPriceOff || 0) / 100)
-  }, 0)
-})
 const currentOrderId = computed<number>(() => {
   if (props.orderId && Number(props.orderId) > 0) return Number(props.orderId)
   if (props.fromCheckout && isQuickCheckout()) return checkoutOrderId()
   return Number((currentSubBill.value && currentSubBill.value._orderId) || 0)
 })
+const livePayInfo = ref<any>(null)
+async function refreshLivePayInfo() {
+  if (!live.on || !currentOrderId.value) { livePayInfo.value = null; return }
+  try {
+    livePayInfo.value = await Api.getPayInfo(currentOrderId.value)
+  } catch (e) {}
+}
+const tableUnpaidYuan = computed<number>(() => {
+  if (live.on && livePayInfo.value && livePayInfo.value.normalDue != null) {
+    return Math.max(0, yuan(livePayInfo.value.normalDue))
+  }
+  if (props.fromCheckout && isQuickCheckout()) return quickCheckoutUnpaidYuan()
+  const sb = currentSubBill.value
+  if (!sb) return 0
+  if (sb._unpaid != null) return Math.max(0, Number(sb._unpaid) || 0)
+  // Helium F10：兜底求和剔除团购套餐与已结批次（团购不可用门店代金券抵扣）并扣除单品折扣
+  return (sb.items || []).reduce((s: number, it: any) => {
+    if (!it || it.gifted || it.voided || it.paidOnline || it.isGroupPkg || it._batchSettled) return s
+    return s + Math.max(0, Number(it.price || 0) * Number(it.qty || 1) - Number(it._promoOff || 0) / 100 - Number(it._memberPriceOff || 0) / 100)
+  }, 0)
+})
+const tableMinDiffYuan = computed<number>(() => {
+  if (live.on && livePayInfo.value && livePayInfo.value.minDiff != null) {
+    return Math.max(0, yuan(livePayInfo.value.minDiff))
+  }
+  const sb = currentSubBill.value
+  return sb && sb._minDiff != null ? Math.max(0, Number(sb._minDiff) || 0) : 0
+})
+const tableGroupDueYuan = computed<number>(() => {
+  if (live.on && livePayInfo.value && livePayInfo.value.setDue != null) {
+    return Math.max(0, yuan(livePayInfo.value.setDue))
+  }
+  return pendingList.value.reduce((s: number, it: any) => s + Number(it.price || 0) * Math.max(1, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)), 0)
+})
+const tableAutoWipeYuan = computed<number>(() => {
+  if (live.on && livePayInfo.value && livePayInfo.value.autoWipeOff != null) {
+    return Math.max(0, yuan(livePayInfo.value.autoWipeOff))
+  }
+  return 0
+})
+const voucherCapYuan = computed<number>(() =>
+  Math.max(0, Math.round((tableUnpaidYuan.value + tableAutoWipeYuan.value - tableMinDiffYuan.value) * 100) / 100),
+)
 
 function grouponSummaryOf(m: any): string {
   return describeGrouponSet(m, state.menu || []).summary
@@ -176,6 +208,7 @@ async function queryMemberCoupons(overridePhone?: string) {
 
 onMounted(async () => {
   if (live.on) {
+    refreshLivePayInfo()
     fetchPayMethods('pos_order').then((pms) => {
       // Carbon P1-5：合法空数组 [] 也必须覆盖，不能用 pms.length 守卫退回全开
       if (Array.isArray(pms)) {
@@ -357,12 +390,12 @@ async function executeVoucherCodes(codes: string[], confirmOverflow: boolean, sn
   redeemingBusy.value = true
   try {
     if (props.fromCheckout) {
-      const res = codes.length > 1 || confirmOverflow
-        ? await redeemVoucherBatchNow(codes, confirmOverflow)
-        : await redeemVoucherNow(codes[0])
+      const res = await redeemVoucherBatchNow(codes, confirmOverflow)
       if (res) {
         confirmOpen.value = false
         confirmGroup.value = null
+        if ((res as any).autoSettled) return
+        await refreshLivePayInfo()
         if (/^1\d{10}$/.test(lastQueriedPhone.value)) await queryMemberCoupons(lastQueriedPhone.value)
       }
       return
@@ -373,9 +406,19 @@ async function executeVoucherCodes(codes: string[], confirmOverflow: boolean, sn
       const res = await Api.redeemMemberVoucherBatch(currentOrderId.value, codes, confirmOverflow)
       await refreshTables().catch(() => {})
       const cnt = Number((res && res.count) || codes.length)
-      showToast(`已核销 ${cnt} 张代金券，抵扣 ${fmt(yuan((res && res.totalActualDiscount) || 0))}（不计入实收）`)
       confirmOpen.value = false
       confirmGroup.value = null
+      if (res && res.autoSettled) {
+        closeOverlay()
+        if (!state.autoClearAfterPay && props.tid) {
+          state.activeTableId = props.tid
+          renderTableDetailSheet()
+        }
+        showToast(state.autoClearAfterPay ? '代金券已抵清并自动清台' : '代金券已抵清，本单已自动结账（暂不清台）')
+        return
+      }
+      showToast(`已核销 ${cnt} 张代金券，抵扣 ${fmt(yuan((res && res.totalActualDiscount) || 0))}（不计入实收）`)
+      await refreshLivePayInfo()
       if (/^1\d{10}$/.test(lastQueriedPhone.value)) await queryMemberCoupons(lastQueriedPhone.value)
     } catch (e: any) {
       showToast((e && e.message) || '代金券核销失败', true)
@@ -420,11 +463,13 @@ async function onTapCouponGroup(g: MergedCouponGroup) {
   if (!g || !g.first || !g.codes.length || live.busy || redeemingBusy.value) return
   const snapOid = currentOrderId.value
   if (g.couponType === 2) {
-    if (tableUnpaidYuan.value <= 0) {
-      return showToast('本桌暂无未结/后结消费，需先点单后方可核销代金券', true)
+    if (live.on && !livePayInfo.value && snapOid > 0) await refreshLivePayInfo()
+    if (voucherCapYuan.value <= 0) {
+      return showToast('本桌暂无可抵扣的非低消未结消费，需先点单后方可核销代金券', true)
     }
-    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, tableUnpaidYuan.value)
-    if (g.count > 1 || over > 0) {
+    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, voucherCapYuan.value)
+    const willAutoSettle = tableMinDiffYuan.value <= 0 && tableGroupDueYuan.value <= 0 && voucherCapYuan.value > 0 && yuan(Number(g.first.faceValue || 0)) >= voucherCapYuan.value
+    if (g.count > 1 || over > 0 || willAutoSettle) {
       confirmSnapOid.value = snapOid
       confirmGrouponSet.value = null
       confirmGroup.value = g
@@ -507,15 +552,23 @@ async function confirmVerify() {
     return showToast('验抖音/美团券请先点选对应团购套餐', true)
   }
   if (isMemberCouponCode.value) {
+    let hitVoucher = mergedVoucherGroups.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === clean.toUpperCase()))
     let hitGroup = mergedProductGroups.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === clean.toUpperCase()))
-    // Helium Red-Team P1-5：直接扫码或手输 1K 券码未先查手机号时，实时按码拉取券元数据，含单品组/可选套餐自动弹选品确认窗
-    if (!hitGroup && live.on) {
+    // Helium Red-Team P1-5 & v1.4.0 Carbon P1-3：手输/扫码 1K 券码未先查手机号时，实时按码拉取券元数据，分流代金券确认或商品券选品确认
+    if (!hitVoucher && !hitGroup && live.on) {
       const fetched = await Api.getMemberCoupons({ code: clean }).catch(() => [])
-      const okOne = (fetched || []).find((x: any) => x && Number(x.status) === 0 && Number(x.couponType || 1) === 1)
+      const okOne = (fetched || []).find((x: any) => x && Number(x.status) === 0)
       if (okOne) {
         const merged = mergeCoupons([okOne], state.menu || [])
-        if (merged.length) hitGroup = merged[0]
+        if (merged.length) {
+          if (merged[0].couponType === 2) hitVoucher = merged[0]
+          else hitGroup = merged[0]
+        }
       }
+    }
+    if (hitVoucher) {
+      await onTapCouponGroup({ ...hitVoucher, codes: [clean], count: 1 })
+      return
     }
     if (hitGroup && hitGroup.hasOptionalCombo) {
       confirmSnapOid.value = currentOrderId.value
@@ -601,8 +654,8 @@ async function confirmVerify() {
             </view>
             <view v-if="coupons.length" class="space-y-2">
               <view v-if="mergedVoucherGroups.length" class="space-y-1.5">
-                <view class="px-2.5 py-1.5 rounded-xl text-[10.5px]" :class="tableUnpaidYuan > 0 ? 'bg-[#C4253D]/15 text-[#E5687D]' : 'bg-white/[0.04] text-[#9DA4B8]'" data-qa="voucher-consume-hint">
-                  {{ tableUnpaidYuan > 0 ? ('本桌有未结/后结待付消费 ' + fmt(tableUnpaidYuan) + '，可点击下方代金券直接抵扣') : '本桌暂无未结/后结消费，需先点单后方可核销代金券' }}
+                <view class="px-2.5 py-1.5 rounded-xl text-[10.5px]" :class="voucherCapYuan > 0 ? 'bg-[#C4253D]/15 text-[#E5687D]' : 'bg-white/[0.04] text-[#9DA4B8]'" data-qa="voucher-consume-hint">
+                  {{ voucherCapYuan > 0 ? ('本桌可抵未结/后结消费 ' + fmt(voucherCapYuan) + '，可点击下方代金券直接抵扣') : '本桌暂无可抵扣的非低消未结消费，需先点单后方可核销代金券' }}
                 </view>
                 <view
                   v-for="vg in mergedVoucherGroups"
@@ -618,7 +671,7 @@ async function confirmVerify() {
                     </view>
                     <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ vg.first.code }}{{ vg.count > 1 ? (' 等 ' + vg.count + ' 张') : '' }} · {{ fmtExpire(vg.first.expireDate || vg.first.expireAt) }}</view>
                   </view>
-                  <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="tableUnpaidYuan > 0 ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-voucher-redeem" @click="onTapCouponGroup(vg)">{{ tableUnpaidYuan > 0 ? '抵扣' : '需点单' }}</view>
+                  <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="voucherCapYuan > 0 ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-voucher-redeem" @click="onTapCouponGroup(vg)">{{ voucherCapYuan > 0 ? '抵扣' : '需点单' }}</view>
                 </view>
               </view>
               <view v-if="mergedProductGroups.length" class="space-y-1.5">
@@ -676,16 +729,6 @@ async function confirmVerify() {
         @click="confirmVerify()"
       >{{ lockedTarget ? '确认验券抵扣该团购商品' : isMemberCouponCode ? '确认核销系统商品券' : '确认验券并挂入本桌' }}</view>
 
-      <CouponRedeemConfirmModal
-        :open="confirmOpen"
-        :group="confirmGroup"
-        :groupon-set="confirmGrouponSet"
-        :table-unpaid="tableUnpaidYuan"
-        :busy="redeemingBusy || live.busy"
-        @close="confirmOpen = false; confirmGroup = null; confirmGrouponSet = null"
-        @confirm="onConfirmModalSubmit"
-      />
-
       <!-- 1.1.0 L3 P1-8：安全 3 按钮抵扣确认弹层（点蒙层或取消绝不触发核销写操作） -->
       <view v-if="offsetPrompt" class="fixed inset-0 z-50 flex items-center justify-center px-6" style="background:rgba(0,0,0,0.78);" @click="offsetPrompt = null">
         <view class="w-full rounded-2xl bg-[#101016] border border-white/[0.12] p-5 space-y-3" @click.stop>
@@ -701,5 +744,19 @@ async function confirmVerify() {
         </view>
       </view>
     </view>
+
+    <!-- v1.4.0 Slice 1 (#2 Helium P1-1)：置于 .sheet-up 之外，避免 transform + overflow-hidden 囚禁 position:fixed 与 z-index:80 -->
+    <CouponRedeemConfirmModal
+      :open="confirmOpen"
+      :group="confirmGroup"
+      :groupon-set="confirmGrouponSet"
+      :table-unpaid="tableUnpaidYuan"
+      :min-diff="tableMinDiffYuan"
+      :group-due="tableGroupDueYuan"
+      :auto-wipe-off="tableAutoWipeYuan"
+      :busy="redeemingBusy || live.busy"
+      @close="confirmOpen = false; confirmGroup = null; confirmGrouponSet = null"
+      @confirm="onConfirmModalSubmit"
+    />
   </view>
 </template>

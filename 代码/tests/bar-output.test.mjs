@@ -81,6 +81,7 @@ test('整桌都退了再撤台的，一份都不算', async () => {
   const item = await place(jie, id, p.negroni, 2)
   assert.equal((await board(lead)).quantity, 9)
   ok(await post(zhou, '/bar/order/void-item', { itemId: item, quantity: 2, reason: '客人走了', notMade: true }), '全退（还没做，点成"未出品"）')
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(jie, '/bar/order/cancel', { id }), '撤台')
   const b = await board(lead)
   assert.equal(b.quantity, 7)

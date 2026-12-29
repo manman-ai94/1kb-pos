@@ -33,8 +33,32 @@ export const createMemberCard = (body: { phone: string; name?: string; cardNo?: 
 /** 1.0.9 #22 会员列表手工消费扣减余额（金额单位：分，先本后赠） */
 export const manualConsumeMember = (body: { cardId: number; amount: number; reason?: string; requestId?: string }) =>
   request<number>('POST', '/bar/member/manual-consume', body)
-/** 一张卡的一条流水。type：1 充值 2 扣卡消费 3 退款退回卡里 4 撤回充值 5 积分调整；金额单位分，扣的是负数 */
-export interface MemberTxn { id: number; type: number; principalDelta: number; giftDelta: number; pointsDelta?: number; payMethod: number | null; payMethodId?: number | null; payMethodName?: string | null; orderId: number | null; undone: boolean; operatedAt: number; note: string | null; who: string | null; staffId: number | null; staffName: string | null; tableNo: string | null }
+/** 一张卡的一条流水。type：1 充值 2 扣卡消费 3 退款退回卡里 4 撤回充值 5 积分调整 6 期初迁入；金额单位分，扣的是负数 */
+export interface MemberTxn {
+  id: number
+  type: number
+  principalDelta: number
+  giftDelta: number
+  pointsDelta?: number
+  afterPrincipal?: number | null
+  afterGift?: number | null
+  afterBalance?: number | null
+  afterPoints?: number | null
+  amountMasked?: boolean
+  balanceMasked?: boolean
+  payMethod: number | null
+  payMethodId?: number | null
+  payMethodName?: string | null
+  orderId: number | null
+  undone: boolean
+  undoStatus?: number
+  operatedAt: number
+  note: string | null
+  who: string | null
+  staffId: number | null
+  staffName: string | null
+  tableNo: string | null
+}
 /** 一张卡的流水，新的在前，最多 200 条。要能经手现金 */
 export const getMemberTxns = (cardId: number) => request<MemberTxn[]>('GET', '/bar/member/txns', { cardId })
 /** 撤回一笔充值：卡里的本金、赠送都还够这一笔才撤得了；业绩和提成冲回原归属员工。要能经手现金，还要有退款权限 */
@@ -202,12 +226,14 @@ export interface RedeemedVoucher {
   name: string
   faceValue: number
   actualDiscount: number
+  autoSettled?: boolean
 }
 export interface RedeemedVoucherBatch {
   count: number
   totalFaceValue: number
   totalActualDiscount: number
   items: RedeemedVoucher[]
+  autoSettled?: boolean
 }
 export const redeemMemberVoucher = (orderId: number, code: string) =>
   request<RedeemedVoucher>('POST', '/bar/member/coupon-redeem-voucher', { orderId, code })
@@ -255,6 +281,13 @@ export interface MemberTxnQueryRow {
   waiterName: string | null
   itemsSummary: string | null
   undone: boolean
+  undoStatus?: number
+  afterPrincipal?: number | null
+  afterGift?: number | null
+  afterBalance?: number | null
+  afterPoints?: number | null
+  amountMasked?: boolean
+  balanceMasked?: boolean
   operatedAt: number | string | null
   bizDate: string | null
   note: string | null
@@ -268,6 +301,9 @@ export const queryMemberTxns = (params: {
   staffId?: number
   waiterName?: string
   productName?: string
+  txnType?: 'all' | 'topup' | 'spend' | 'revoke'
+  minAmountFen?: number
+  maxAmountFen?: number
 }) => request<MemberTxnQueryRow[]>('GET', '/bar/member/txn-query', params)
 export const updateMemberCard = (body: { cardId: number; name?: string; phone?: string; levelCode?: string; priceType?: number; discountRate?: number; status?: number }) =>
   request<boolean>('POST', '/bar/member/card-update', body)

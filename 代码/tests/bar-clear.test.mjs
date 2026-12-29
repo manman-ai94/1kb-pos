@@ -18,7 +18,7 @@ const ORDER_TABLE_SETTLED = 1100004010
 const ORDER_NOT_SETTLED = 1100004011
 const ORDER_TABLE_CHANGED = 1100004013
 
-const open = async (who, tableId, guests = 2) => ok(await post(who, '/bar/order/open', { tableId, guests }), '开台')
+const open = async (who, tableId, guests = 2) => ok(await post(who, '/bar/order/open', { tableId, guests, staffId: who.userId }), '开台')
 const place = (who, orderId, items, extra = {}) => post(who, '/bar/order/place', { orderId, items, ...extra })
 const pay = (who, orderId, method, amount, extra = {}) => post(who, '/bar/pay/pay', { orderId, method, amount, ...extra })
 const clear = (who, orderId) => post(who, '/bar/order/clear', { orderId })
@@ -204,7 +204,7 @@ test('换不到已结清的桌，并不进已结清的单', async () => {
 })
 
 test('结清了还没清台：工作台的业绩、交班单已经算上了，清台不改这些数', async () => {
-  const id = ok(await post(cj, '/bar/order/open', { tableId: t.c1, guests: 2 }), '开台')
+  const id = ok(await post(cj, '/bar/order/open', { tableId: t.c1, guests: 2, staffId: cj.userId }), '开台')
   ok(await place(cj, id, [{ productId: p.cgt, quantity: 1 }]), '点单')
   ok(await pay(cj, id, CASH, 6800), '收齐')
   const check = async (what) => {

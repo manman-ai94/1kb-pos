@@ -112,6 +112,7 @@ test('没有班时：点单、退单、赠送、0 元单结清、反结账会自
   const gone = await orderOn(waiter, t.tables[5], 1)
   ok(await post(cashier, '/bar/order/void-item', { itemId: gone.itemId, quantity: 1, reason: '点错了' }), '退掉')
   await closeShift()
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(waiter, '/bar/order/cancel', { id: gone.id }), '撤台')
   await noShift('撤台')
   assert.deepEqual(sql(`select ifnull(closed_shift_id, 'null') from bar_order where id = ${Number(gone.id)} and tenant_id = ${Number(A.tenantId)}`), ['null'], '没有班，撤台不记班次')

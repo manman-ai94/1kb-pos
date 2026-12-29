@@ -765,7 +765,8 @@ public class BarAuthController {
         @NotBlank(message = "请填 11 位手机号")
         @Pattern(regexp = "^1\\d{10}$", message = "请填 11 位有效手机号")
         private String mobile;
-        @NotBlank(message = "请填短信验证码")
+        /** 1.4.0 #15：短信验证码非必填；留空免短信提交但不绑微信，填了则先校验再绑微信 */
+        @Size(max = 12, message = "验证码格式不正确")
         private String smsCode;
         private Long deptId;
         private Long positionId;

@@ -24,7 +24,7 @@ const post = (who, path, body) => call('POST', path, { ...who, body })
 const get = (who, path, query) => call('GET', path, { ...who, query })
 const hallT = () => { const t = halls.shift(); assert.ok(t, '大厅的桌不够用了'); return t }
 const boxT = () => { const t = boxes.shift(); assert.ok(t, '包厢的桌不够用了'); return t }
-const open = async (who = jie, t = hallT(), extra = {}) => ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, ...extra }), '开台')
+const open = async (who = jie, t = hallT(), extra = {}) => ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, staffId: who.userId, ...extra }), '开台')
 const place = async (id, productId, quantity, who = jie, hold = false) => ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId, quantity, hold }], requestId: rid() }), '点单')
 // 收款：现金当场到账；微信、支付宝是扫码，等客人付（本机用"模拟到账"点一下）。回这一笔收款的编号
 const pay = async (id, method, amount, who = jie) => {
@@ -76,6 +76,7 @@ before(async () => {
   jie = await addStaff(A, '阿杰', { canShift: true, canRefund: true, canVoid: true, canGift: true, giftCap: 50000 })
   await enableCreditSign(A, jie)
   xi = await addStaff(A, '林夕', { canGift: true, giftCap: 30000 })
+  await enableCreditSign(A, xi)
   wai = await addStaff(A, '外场小陈', {})
   today = bizToday()
 })
@@ -147,11 +148,11 @@ test('造数：昨天两张（一张在此时之前、一张之后）、上周�
   // 实收四笔：t1 现金 204（阿杰，待会儿改成支付宝，符合 1.0.4 1B 仅纯现金单可改方式）、t2 现金 156（林夕）、签单回款 微信 68、免低消那桌 现金 68
   const t1 = await open(jie); await place(t1, p.gt, 3); p.t1pay = await pay(t1, CASH, GT * 3)
   const t2 = await open(xi); await place(t2, p.ng, 2, xi); await pay(t2, CASH, NG * 2, xi)
-  // 签单三笔：王总 68、李姐 78 没回款；王总另一笔 68 回了款（微信）
-  const c1 = await open(jie); await place(c1, p.gt, 1); ok(await post(jie, '/bar/pay/credit-sign', { orderId: c1, signer: '王总', requestId: rid() }), '签单')
-  const c2 = await open(jie); await place(c2, p.ng, 1); ok(await post(jie, '/bar/pay/credit-sign', { orderId: c2, signer: '李姐', requestId: rid() }), '签单')
+  // 签单三笔：阿杰 68、阿杰 78 没回款；阿杰另一笔 68 回了款（微信）
+  const c1 = await open(jie); await place(c1, p.gt, 1); ok(await post(jie, '/bar/pay/credit-sign', { orderId: c1, creditStaffUserId: jie.userId, requestId: rid() }), '签单')
+  const c2 = await open(jie); await place(c2, p.ng, 1); ok(await post(jie, '/bar/pay/credit-sign', { orderId: c2, creditStaffUserId: xi.userId, requestId: rid() }), '签单')
   const c3 = await open(jie); await place(c3, p.gt, 1)
-  const tab3 = ok(await post(jie, '/bar/pay/credit-sign', { orderId: c3, signer: '王总', requestId: rid() }), '签单')
+  const tab3 = ok(await post(jie, '/bar/pay/credit-sign', { orderId: c3, creditStaffUserId: jie.userId, requestId: rid() }), '签单')
   ok(await post(A, '/bar/pay/credit-repay', { id: tab3, method: WX, requestId: rid() }), '回款')
   // 会员充值：微信 1000 送 100、现金 500（v1.1.3 2A：充值流水不可撤回）
   ok(await post(jie, '/bar/member/topup', { phone: '13800006711', name: '陈总', principal: 100000, gift: 10000, payMethod: WX, requestId: rid() }), '充值')
@@ -168,6 +169,7 @@ test('造数：昨天两张（一张在此时之前、一张之后）、上周�
   ok(await post(jie, '/bar/order/void-item', { itemId: (await itemsOf(v2))[0].id, quantity: 2, reason: '客人走了', requestId: rid() }), '退 2 杯')
   const v3 = await open(jie); await place(v3, p.gt, 1)
   ok(await post(jie, '/bar/order/void-item', { itemId: (await itemsOf(v3))[0].id, quantity: 1, reason: '不要了', requestId: rid() }), '退 1 杯')
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(jie, '/bar/order/cancel', { id: v3 }), '撤台')
   // 免低消两桌：w1 低消 500、消费 68、免了、结清（现金 68）；w2 低消 300、消费 78、免了、还坐着
   const w1 = await open(jie, hallT(), { minSpend: 50000 }); await place(w1, p.gt, 1)
@@ -226,7 +228,7 @@ test('造数：昨天两张（一张在此时之前、一张之后）、上周�
   ok(await post(B, '/bar/pay/pay', { orderId: bo, method: CASH, amount: 1100, clearTable: true, requestId: rid() }), 'B 店收款')
   const bo2 = ok(await post(B, '/bar/order/open', { tableId: bt[1], guests: 2 }), 'B 店开台')
   ok(await post(B, '/bar/order/place', { orderId: bo2, items: [{ productId: bp, quantity: 3 }], requestId: rid() }), 'B 店点单')
-  ok(await post(B, '/bar/pay/credit-sign', { orderId: bo2, signer: 'B 店的老板', requestId: rid() }), 'B 店签单')
+  ok(await post(B, '/bar/pay/credit-sign', { orderId: bo2, creditStaffUserId: B.userId, requestId: rid() }), 'B 店签单')
 })
 
 // 今天的实收：t1 204 + t2 156 + 签单回款 68 + w1 68
@@ -368,8 +370,8 @@ test('问数 ② 谁卖得最多：今天、上周、本班、前几名；跟销
 test('问数 ③ 签单没收、④ 会员充值、⑤ 本班赠酒：金额和条数精确', async () => {
   for (const q of ['还有多少签单没收', '签单还有多少没回款', '挂账一共多少']) {
     const a = await ask(q)
-    assert.deepEqual([a.intent, a.ok, a.amount, a.count, rows(a), a.range], ['creditUnpaid', true, GT + NG, 2, [['李姐', NG], ['王总', GT]], null], q)
-    assert.equal(a.answer, '还有 2 笔签单没收，一共 ¥146；最多的是李姐 ¥78。', q)
+    assert.deepEqual([a.intent, a.ok, a.amount, a.count, rows(a), a.range], ['creditUnpaid', true, GT + NG, 2, [['林夕', NG], ['阿杰', GT]], null], q)
+    assert.equal(a.answer, '还有 2 笔签单没收，一共 ¥146；最多的是林夕 ¥78。', q)
   }
   // 充值：微信 1000（另一笔 300 充了又撤）、现金 500；只算本金、撤回的减掉
   for (const q of ['今天充了多少会员卡', '今晚会员充值多少', '今天储值了多少']) {
@@ -445,7 +447,8 @@ test('两家店各算各的：B 店的简报和问数里没有 A 店的数', asy
   let a = await ask('今天实收多少', B)
   assert.deepEqual([a.amount, a.count, rows(a)], [1100, 1, [['现金', 1100]]])
   a = await ask('还有多少签单没收', B)
-  assert.deepEqual([a.amount, a.count, rows(a)], [3300, 1, [['B 店的老板', 3300]]])
+  const bOwnerName = ok(await get(B, '/bar/staff/list'), 'B员工').find((u) => u.owner).nickname
+  assert.deepEqual([a.amount, a.count, rows(a)], [3300, 1, [[bOwnerName, 3300]]])
   a = await ask('昨日实收多少', B)
   assert.deepEqual([a.amount, a.count], [0, 0])
   a = await ask('今晚订了哪几桌', B)

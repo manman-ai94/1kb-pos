@@ -271,7 +271,7 @@ public class BarApprovalController {
         @NotNull(message = "请选要换购的新商品")
         private Long productId;
         @Min(value = 1, message = "数量至少为 1")
-        @Max(value = 99, message = "数量最多 99")
+        @Max(value = BarOrderService.MAX_ITEM_QUANTITY, message = "数量最多 99999")
         private Integer quantity = 1;
     }
 
@@ -284,7 +284,7 @@ public class BarApprovalController {
         /** 兼容旧单品换品入参 */
         private Long newProductId;
         @Min(value = 1, message = "数量至少为 1")
-        @Max(value = 99, message = "数量最多 99")
+        @Max(value = BarOrderService.MAX_ITEM_QUANTITY, message = "数量最多 99999")
         private Integer newQuantity = 1;
         /** 0.9.6 #7 多新品换品：目标新商品及数量列表 */
         @Valid

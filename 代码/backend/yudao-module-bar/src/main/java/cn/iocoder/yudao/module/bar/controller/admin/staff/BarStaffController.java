@@ -33,15 +33,16 @@ import java.util.stream.Collectors;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 /**
- * 员工和岗位的接口。店主，或者岗位开了"后台管理"的人能用（BarRoles.ADMIN）。
- * 管后台的人只能给别人开不超过自己的权限、管不了比自己大的人和岗位、改不了自己（见 BarStaffService 开头的注释）。
- * 每个岗位、每个员工都回"看的人能不能改"（editable、assignable），界面按它变灰；后端照样拦。平台进店时一律是假。
+ * 员工、岗位和入职审批接口（1.4.0 #17/#19 Helium P0-5 撤类级 @PreAuthorize，逐方法显式细权鉴权，0 裸接口）：
+ * - /apply/*：staff_apply / staff_mgr（白名单模式下严格校验）
+ * - /position-create|update|delete|gift-products：role_mgr（且守 requireManageable）
+ * - /position-list：staff_mgr / role_mgr（仅 role_mgr 可编辑）
+ * - /list /create* /update* /status /reset-password /batch-gift-cap /op-log：staff_mgr（严禁 role_mgr 与 staff_apply 单独调用）
  */
 @Tag(name = "酒吧 - 员工和岗位")
 @RestController
 @RequestMapping("/bar/staff")
 @Validated
-@PreAuthorize(BarRoles.ADMIN)
 public class BarStaffController {
 
     @Resource
@@ -62,9 +63,11 @@ public class BarStaffController {
     // ========== 岗位 ==========
 
     @GetMapping("/position-list")
+    @PreAuthorize("@barPermService.canModule('staff_mgr', 'role_mgr')")
     @Operation(summary = "这家店的岗位，和每个岗位能做什么、有几个人、看的人能不能改")
     public CommonResult<List<PositionVO>> positionList() {
         BarPermService.Perms me = permService.current();
+        boolean canEditRole = permService.canModule("role_mgr");
         Map<Long, Long> counts = staffService.getPositionIdMap().values().stream()
                 .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
         return success(staffService.getPositionList().stream().map(p -> {
@@ -77,19 +80,21 @@ public class BarStaffController {
             vo.setExtPerms(BarPermService.parseExtPerms(p.getExtPermsJson(), p));
             vo.setStaffCount(counts.getOrDefault(p.getId(), 0L).intValue());
             BarStaffService.PositionFlags flags = staffService.positionFlags(me, p);
-            vo.setEditable(flags.editable());
+            vo.setEditable(canEditRole && flags.editable());
             vo.setAssignable(flags.assignable());
             return vo;
         }).toList());
     }
 
     @PostMapping("/position-create")
+    @PreAuthorize("@barPermService.canModule('role_mgr')")
     @Operation(summary = "加一个岗位。所有字段都要带")
     public CommonResult<Long> positionCreate(@Valid @RequestBody PositionVO reqVO) {
         return success(staffService.createPosition(toPosition(reqVO), reqVO.getGiftLimited()));
     }
 
     @PostMapping("/position-update")
+    @PreAuthorize("@barPermService.canModule('role_mgr')")
     @Operation(summary = "改一个岗位的名字和权限。整条覆盖：所有字段都要带，少一个报错、什么都不改")
     public CommonResult<Boolean> positionUpdate(@Valid @RequestBody PositionVO reqVO) {
         boolean monthlyProvided = Boolean.TRUE.equals(reqVO.getMonthlyCapProvided()) || reqVO.getMonthlyGiftCap() != null;
@@ -99,6 +104,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/position-delete")
+    @PreAuthorize("@barPermService.canModule('role_mgr')")
     @Operation(summary = "删一个岗位。上面还有人的删不掉")
     public CommonResult<Boolean> positionDelete(@Valid @RequestBody IdVO reqVO) {
         staffService.deletePosition(reqVO.getId());
@@ -106,6 +112,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/position-gift-products")
+    @PreAuthorize("@barPermService.canModule('role_mgr')")
     @Operation(summary = "0.9.0 #5 按职位勾选可赠送商品（productIds 为 null 表示全店商品可赠，否则按列表限制）")
     public CommonResult<Boolean> positionGiftProducts(@Valid @RequestBody PositionGiftProductsVO reqVO) {
         staffService.savePositionGiftProducts(reqVO.getId(), reqVO.getProductIds());
@@ -142,6 +149,7 @@ public class BarStaffController {
     // ========== 员工 ==========
 
     @GetMapping("/list")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @Operation(summary = "这家店所有的人：店主、员工、已停用的")
     public CommonResult<List<StaffVO>> list() {
         BarPermService.Perms me = permService.current();
@@ -150,6 +158,7 @@ public class BarStaffController {
         Map<Long, BarStatsService.Perf> perf = moduleService.isOn(BarModules.PERF) && me.isCanSeeSales()
                 ? statsService.performance(bizDayService.monthRange()) : null;
         java.util.Set<Long> allowedPerfUsers = deptService.allowedDeptUserIds(me);
+        boolean maskOutOfScopePii = !me.isOwner() && !me.isReadOnly() && allowedPerfUsers != null;
         Map<Long, Long> positionIds = staffService.getPositionIdMap();
         Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO> metaMap = staffService.getStaffMetaMap();
         List<cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO> depts = deptService.listAll();
@@ -166,11 +175,12 @@ public class BarStaffController {
             boolean owner = permService.isOwner(u.getId());
             BarPositionDO position = positions.get(positionIds.get(u.getId()));
             cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO meta = metaMap.get(u.getId());
+            boolean outOfScope = maskOutOfScopePii && !java.util.Objects.equals(u.getId(), myId) && !allowedPerfUsers.contains(u.getId());
             StaffVO vo = new StaffVO();
             vo.setUserId(u.getId());
-            vo.setUsername(u.getUsername());
+            vo.setUsername(outOfScope ? "" : u.getUsername());
             vo.setNickname(u.getNickname());
-            vo.setMobile(u.getMobile());
+            vo.setMobile(outOfScope ? maskMobile(u.getMobile()) : u.getMobile());
             vo.setStatus(u.getStatus());
             vo.setLoginDate(u.getLoginDate());
             vo.setOwner(owner);
@@ -201,11 +211,24 @@ public class BarStaffController {
                 vo.setMonthAmount(perf.containsKey(u.getId()) ? perf.get(u.getId()).getAmount() : 0);
             }
             vo.setEditable(staffService.staffEditable(me, myId, u.getId(), owner, position));
+            vo.setBasicProfileEditable(staffService.staffBasicProfileEditable(me, myId, u.getId(), owner, position, meta, defDeptId));
             return vo;
         }).toList());
     }
 
+    private static String maskMobile(String mobile) {
+        if (mobile == null || mobile.isBlank()) {
+            return "";
+        }
+        String m = mobile.trim();
+        if (m.length() >= 7) {
+            return m.substring(0, 3) + "****" + m.substring(m.length() - 4);
+        }
+        return "****";
+    }
+
     @PostMapping("/create-v2")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password", "initPassword"})
     @Operation(summary = "1.1.0 Batch 2 & 1.3.0 Slice 2：新建员工（工号/部门/可看部门与分类范围/独立月赠额/挂账签单额度）")
     public CommonResult<BarStaffService.CreateStaffV2Result> createV2(@Valid @RequestBody CreateV2VO reqVO) {
@@ -217,6 +240,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/update-v2")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
     @Operation(summary = "1.1.0 Batch 2 & 1.3.0 Slice 2：编辑员工扩展档案（部门/工号/可看部门与分类范围/赠品白名单/月赠额/挂账签单额度）")
     public CommonResult<Boolean> updateV2(@Valid @RequestBody UpdateV2VO reqVO) {
@@ -232,6 +256,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/batch-gift-cap")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @Operation(summary = "1.1.0 Batch 2：批量设置员工月度赠送额度")
     public CommonResult<Integer> batchGiftCap(@Valid @RequestBody BatchGiftCapVO reqVO) {
         return success(staffService.batchSetMonthlyGiftCap(
@@ -239,6 +264,7 @@ public class BarStaffController {
     }
 
     @GetMapping("/op-log")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @Operation(summary = "1.1.0 Batch 2：按员工分页检索敏感操作日志")
     public CommonResult<cn.iocoder.yudao.framework.common.pojo.PageResult<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO>> opLog(
             @RequestParam(value = "operatorId", required = false) Long operatorId,
@@ -249,6 +275,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/create")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
     @Operation(summary = "添加员工：建一个能登录的账号，并分好岗位。首次登录要先改密码")
     public CommonResult<Long> create(@Valid @RequestBody CreateVO reqVO) {
@@ -256,6 +283,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/update")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
     @Operation(summary = "改员工的名字、手机号、岗位；填了新密码就顺便重设密码（他下次登录要先改密码）")
     public CommonResult<Boolean> update(@Valid @RequestBody UpdateVO reqVO) {
@@ -264,6 +292,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/status")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @Operation(summary = "停用或启用一个员工。停用之后他马上掉线；在职账号满了不能启用")
     public CommonResult<Boolean> status(@Valid @RequestBody StatusVO reqVO) {
         staffService.updateStaffStatus(reqVO.getUserId(), reqVO.getStatus());
@@ -271,15 +300,24 @@ public class BarStaffController {
     }
 
     @PostMapping("/reset-password")
+    @PreAuthorize("@barPermService.canModule('staff_mgr')")
     @ApiAccessLog(responseEnable = false)
     @Operation(summary = "0.6.6 重置一个员工的密码：系统生成一个临时密码回给界面（只回这一次）。他下次登录要先改密码，已经登录的手机马上掉线。店主的不能重置")
     public CommonResult<String> resetPassword(@Valid @RequestBody ResetPasswordVO reqVO) {
         return success(staffService.resetPassword(reqVO.getUserId()));
     }
 
-    // ========== 1.3.0 Slice 6B：员工入职审批 ==========
+    // ========== 1.3.0 Slice 6B & 1.4.0 #17：员工入职审批与批量审批 ==========
+
+    @GetMapping("/apply/options")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
+    @Operation(summary = "1.4.0 #17：获取审批员权限范围内的部门与可分配职位选项（仅返回 id/name）")
+    public CommonResult<BarStaffApplyService.ApplyOptionsVO> applyOptions() {
+        return success(staffApplyService.getApplyOptions());
+    }
 
     @GetMapping("/apply/list")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
     @Operation(summary = "1.3.0 Slice 6B：查询待审批(0)或已拒绝(2)的员工入职申请列表（含待审红点角标数）")
     public CommonResult<BarStaffApplyService.ApplyListVO> applyList(
             @RequestParam(value = "status", defaultValue = "0") Integer status) {
@@ -287,6 +325,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/apply/update")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
     @Operation(summary = "1.3.0 Slice 6B：审批前修改申请人的姓名、手机号、部门、职位（防提权与手机号防重）")
     public CommonResult<Boolean> applyUpdate(@Valid @RequestBody ApplyUpdateVO reqVO) {
         staffApplyService.updateApply(new BarStaffApplyService.UpdateApplyCmd(
@@ -295,24 +334,65 @@ public class BarStaffController {
     }
 
     @PostMapping("/apply/approve")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
     @ApiAccessLog(responseEnable = false, sanitizeKeys = {"initPassword"})
     @Operation(summary = "1.3.1 安全热修：审批通过员工入职（单事务悲观锁校验名额与防重，8位随机初始密码 + mustChangePwd=true）")
     public CommonResult<BarStaffApplyService.ApproveResult> applyApprove(@Valid @RequestBody ApplyIdVO reqVO) {
         return success(staffApplyService.approveApply(reqVO.getId()));
     }
 
+    @PostMapping("/apply/batch-approve")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"initPassword"})
+    @Operation(summary = "1.4.0 #17：批量审批通过员工入职（按 ID 升序逐条独立事务审批，返回成功初密清单与失败明细）")
+    public CommonResult<BarStaffApplyService.BatchApproveResult> applyBatchApprove(@Valid @RequestBody ApplyBatchIdsVO reqVO) {
+        return success(staffApplyService.batchApproveApplies(reqVO.getIds()));
+    }
+
     @PostMapping("/apply/reject")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
     @Operation(summary = "1.3.0 Slice 6B：拒绝员工入职申请")
     public CommonResult<Boolean> applyReject(@Valid @RequestBody ApplyRejectVO reqVO) {
         staffApplyService.rejectApply(reqVO.getId(), reqVO.getRejectReason());
         return success(true);
     }
 
+    @PostMapping("/apply/batch-reject")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
+    @Operation(summary = "1.4.0 #17：批量拒绝员工入职申请（逐条独立事务）")
+    public CommonResult<BarStaffApplyService.BatchActionResult> applyBatchReject(@Valid @RequestBody ApplyBatchRejectVO reqVO) {
+        return success(staffApplyService.batchRejectApplies(reqVO.getIds(), reqVO.getRejectReason()));
+    }
+
     @PostMapping("/apply/restore")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
     @Operation(summary = "1.3.0 Slice 6B：将已拒绝的入职申请恢复为待审批（二次校验同店手机号未注册）")
     public CommonResult<Boolean> applyRestore(@Valid @RequestBody ApplyIdVO reqVO) {
         staffApplyService.restoreApply(reqVO.getId());
         return success(true);
+    }
+
+    @PostMapping("/apply/batch-restore")
+    @PreAuthorize("@barPermService.canAdminOrWb('staff_apply', 'staff_mgr')")
+    @Operation(summary = "1.4.0 #17：批量恢复已拒绝的入职申请为待审批（逐条独立事务）")
+    public CommonResult<BarStaffApplyService.BatchActionResult> applyBatchRestore(@Valid @RequestBody ApplyBatchIdsVO reqVO) {
+        return success(staffApplyService.batchRestoreApplies(reqVO.getIds()));
+    }
+
+    @Data
+    public static class ApplyBatchIdsVO {
+        @NotEmpty(message = "请至少选择 1 条申请记录")
+        @Size(max = 50, message = "单次最多批量处理 50 条申请")
+        private List<Long> ids;
+    }
+
+    @Data
+    public static class ApplyBatchRejectVO {
+        @NotEmpty(message = "请至少选择 1 条申请记录")
+        @Size(max = 50, message = "单次最多批量处理 50 条申请")
+        private List<Long> ids;
+        @Size(max = 200, message = "拒绝原因最多 200 个字")
+        private String rejectReason;
     }
 
     @Data
@@ -458,6 +538,8 @@ public class BarStaffController {
         private Integer monthAmount;
         /** 看的人能不能改他（名字、手机号、岗位、重设密码、停用启用）。平台进店时是假 */
         private Boolean editable;
+        /** 1.4.0 #19：非店主编辑平级/上级非店主员工时为 true（仅开放纯基础档案：姓名/工号/部门） */
+        private Boolean basicProfileEditable;
     }
 
     @Data

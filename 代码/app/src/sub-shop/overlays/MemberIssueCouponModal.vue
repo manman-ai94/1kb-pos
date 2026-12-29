@@ -3,7 +3,7 @@ defineOptions({ options: { virtualHost: true } })
 // 1.0.10 今日-11：会员发券弹层（支持工作台选人发券 & 会员列表右栏直达发券，图形礼券卡 + 数量步进 + ridKeeper 幂等）
 import { computed, onMounted, ref } from 'vue'
 import { state as coreState, closeOverlay, fmt, showToast } from '../../v62/core'
-import { live, shopCan, shopIsOwner, shopIssueMemberCoupons } from '../shopLive'
+import { live, shopCanModule, shopIsOwner, shopIssueMemberCoupons } from '../shopLive'
 import * as Api from '@/api/bar'
 import { yuan } from '../../v62/live/shared'
 
@@ -174,7 +174,7 @@ async function openMemberPicker() {
 }
 
 async function confirmIssue() {
-  if (live.busy || !shopCan()) return
+  if (live.busy || !shopCanModule('member_coupon')) return
   if (!pickedCards.value.length) return showToast('请至少选择 1 位要发券的会员', true)
   const items: { templateId: number; quantity: number }[] = []
   Object.keys(qtyMap.value).forEach((k) => {

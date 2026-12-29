@@ -43,14 +43,14 @@ public class BarOutputDeptController {
     }
 
     @PostMapping("/create")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('out_dept')")
     @Operation(summary = "新增出品部门")
     public CommonResult<Long> create(@Valid @RequestBody SaveVO req) {
         return success(outputDeptService.create(req.getName(), req.getSort(), req.getStatus()));
     }
 
     @PostMapping("/update")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('out_dept')")
     @Operation(summary = "编辑出品部门")
     public CommonResult<Boolean> update(@Valid @RequestBody SaveVO req) {
         outputDeptService.update(req.getId(), req.getName(), req.getSort(), req.getStatus());
@@ -58,7 +58,7 @@ public class BarOutputDeptController {
     }
 
     @PostMapping("/delete")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('out_dept')")
     @Operation(summary = "删除出品部门（自动解绑其名下商品）")
     public CommonResult<Boolean> delete(@Valid @RequestBody IdVO req) {
         outputDeptService.delete(req.getId());
@@ -66,7 +66,7 @@ public class BarOutputDeptController {
     }
 
     @PostMapping("/bind-products")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('out_dept')")
     @Operation(summary = "批量绑定商品到出品部门（单商品仅 1 个出品部门，默认整组同步，自动覆盖旧归属）")
     public CommonResult<Integer> bindProducts(@Valid @RequestBody BindProductsVO req) {
         boolean replace = req.getReplace() == null || Boolean.TRUE.equals(req.getReplace());
@@ -74,7 +74,7 @@ public class BarOutputDeptController {
     }
 
     @PostMapping("/unbind-products")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('out_dept')")
     @Operation(summary = "批量解绑商品的出品部门归属")
     public CommonResult<Integer> unbindProducts(@Valid @RequestBody UnbindProductsVO req) {
         return success(outputDeptService.unbindProducts(req.getId(), req.getProductIds()));

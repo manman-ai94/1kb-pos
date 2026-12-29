@@ -55,10 +55,10 @@ before(async () => {
   jie = await addStaff(A, '阿杰', {})
 
   // 阿杰点 1 瓶麦卡伦、1 杯金汤力（1348 元），小李点 1 杯金汤力（68 元），店主收现金收齐。阿杰记一笔冰块 50 元。然后交班
-  const o1 = ok(await post(jie, '/bar/order/open', { tableId: t.a1, guests: 2 }), '开台')
+  const o1 = ok(await post(jie, '/bar/order/open', { tableId: t.a1, guests: 2, staffId: jie.userId }), '开台')
   ok(await post(jie, '/bar/order/place', { orderId: o1, items: [{ productId: p.macallan, quantity: 1 }, { productId: p.gt, quantity: 1 }] }), '阿杰点单')
   ok(await post(A, '/bar/pay/pay', { orderId: o1, method: CASH, amount: 134800 }), '收现金')
-  const o2 = ok(await post(li, '/bar/order/open', { tableId: t.a2, guests: 2 }), '开台')
+  const o2 = ok(await post(li, '/bar/order/open', { tableId: t.a2, guests: 2, staffId: li.userId }), '开台')
   ok(await post(li, '/bar/order/place', { orderId: o2, items: [{ productId: p.gt, quantity: 1 }] }), '小李点单')
   ok(await post(A, '/bar/pay/pay', { orderId: o2, method: CASH, amount: 6800 }), '收现金')
   ok(await post(jie, '/bar/ledger/expense-add', { amount: 5000, category: 2, note: '冰块' }), '阿杰记一笔冰块')
@@ -171,7 +171,7 @@ test('沽清：什么权限都没有的阿杰能沽清、能恢复，沽清了�
   assert.equal(await status(p.gt), 1)
   ok(await post(jie, '/bar/product/sold-out', { id: p.gt, soldOut: true }), '再点一次沽清也没事')
   assert.equal(await status(p.gt), 1)
-  const id = ok(await post(jie, '/bar/order/open', { tableId: t.a3, guests: 2 }), '开台')
+  const id = ok(await post(jie, '/bar/order/open', { tableId: t.a3, guests: 2, staffId: jie.userId }), '开台')
   failWith(await post(jie, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 1 }] }), PRODUCT_NOT_ON_SALE, '沽清的酒点不了')
   ok(await post(jie, '/bar/product/sold-out', { id: p.gt, soldOut: false }), '阿杰恢复在售')
   assert.equal(await status(p.gt), 0)

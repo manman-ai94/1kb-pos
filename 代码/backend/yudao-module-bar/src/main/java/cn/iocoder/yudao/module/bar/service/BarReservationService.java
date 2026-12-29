@@ -422,6 +422,20 @@ public class BarReservationService {
                 .ne(BarReservationDO::getStatus, BarReservationDO.STATUS_REFUNDED));
     }
 
+    /** 1.4.0 #6a（Helium P1-1 / Carbon P1-5）：按订单编号批量查出爽约没收定金单（含跨营业日提前取消没收） */
+    public java.util.Set<Long> forfeitOrderIds(java.util.Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return reservationMapper.selectList(new LambdaQueryWrapperX<BarReservationDO>()
+                        .in(BarReservationDO::getOrderId, orderIds)
+                        .eq(BarReservationDO::getStatus, BarReservationDO.STATUS_FORFEITED))
+                .stream()
+                .map(BarReservationDO::getOrderId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
     /** 某个营业日里处理掉的预订（退定金的、没收的），风控日志用。按处理的时间落在这一天的 6 点到第二天 6 点算 */
     public List<BarReservationDO> canceledOn(LocalDate day) {
         LocalDateTime from = day.atTime(BarBizDayService.CUT_HOUR, 0);

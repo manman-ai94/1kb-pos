@@ -5,7 +5,7 @@
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, setModules, addGroupon, bizToday, addDays, currentShiftId, setBatchTime, setOrderedByNull } from './lib.mjs'
+import { call, createShops, addStaff, setModules, addGroupon, bizToday, addDays, currentShiftId, setBatchTime, setOrderedByNull, sql } from './lib.mjs'
 
 let ctx, A, B, zhou, jie, lead
 const p = {}

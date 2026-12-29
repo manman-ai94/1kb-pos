@@ -222,17 +222,20 @@ export function openCreditSignerModal(due) {
   const m = calcCheckoutMetrics();
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账的酒水', true); return; }
   if (m.groupDue > 0) { showToast('团购套餐不可签单，请先核销团购券', true); return; }
-  const signers = ['陈股东', '老板本人', '王总（协议）'];
-  openOverlay('CreditSignerModal', { due, signers });
+  const staffList = [
+    { userId: 1, name: '店主', staffNo: '001', owner: true, unlimited: true, creditSignCap: null, creditInFlight: 0, creditLeft: null },
+    { userId: 2, name: '阿杰', staffNo: '002', owner: false, unlimited: false, creditSignCap: 500000, creditInFlight: 0, creditLeft: 500000 },
+  ];
+  openOverlay('CreditSignerModal', { due, staffList });
 }
 
-export function commitCreditTab(signer, due) {
-  if (live.on) return L.commitCreditTab(signer);
+export function commitCreditTab(creditStaffUserId, signerName, due) {
+  if (live.on) return L.commitCreditTab(creditStaffUserId, signerName);
   const m = calcCheckoutMetrics();
-  state.creditTabs.unshift({ id: uid(), signer, table: m.t.id, amt: due, time: '刚刚', note: '台面签单挂账', settled: false });
-  finalizeTableAfterPay(m, '签单挂账 · ' + signer, 'credit', due, true);
+  state.creditTabs.unshift({ id: uid(), signer: signerName, table: m.t.id, amt: due, time: '刚刚', note: '台面签单挂账', settled: false });
+  finalizeTableAfterPay(m, '签单挂账 · ' + signerName, 'credit', due, !state.autoClearAfterPay ? false : true);
   closeOverlay();
-  showToast(`${m.t.id} 已挂账至 ${signer} · 不计入今日实收`);
+  showToast(`${m.t.id} 已挂账至 ${signerName} · 不计入今日实收`);
 }
 
 export function payNormal(label, ch, due) {

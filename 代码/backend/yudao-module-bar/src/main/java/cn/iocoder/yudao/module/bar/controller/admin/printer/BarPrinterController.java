@@ -41,28 +41,28 @@ public class BarPrinterController {
     private BarPrinterRetryJob printerRetryJob;
 
     @GetMapping("/vendors")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "获取支持的云打印机厂商列表及密钥就绪状态")
     public CommonResult<List<BarPrinterService.VendorVO>> vendors() {
         return success(printerService.listVendors());
     }
 
     @GetMapping("/list")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "获取本店全部云打印机配置")
     public CommonResult<List<BarPrinterService.PrinterVO>> list() {
         return success(printerService.listPrinters());
     }
 
     @PostMapping("/create")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "新增云打印机")
     public CommonResult<Long> create(@Valid @RequestBody SaveReqVO req) {
         return success(printerService.create(toCmd(req)));
     }
 
     @PostMapping("/update")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "修改云打印机配置")
     public CommonResult<Boolean> update(@Valid @RequestBody SaveReqVO req) {
         if (req.getId() == null) {
@@ -73,7 +73,7 @@ public class BarPrinterController {
     }
 
     @PostMapping("/toggle")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "启用或停用云打印机")
     public CommonResult<Boolean> toggle(@Valid @RequestBody ToggleReqVO req) {
         printerService.toggle(req.getId(), Boolean.TRUE.equals(req.getEnabled()));
@@ -81,7 +81,7 @@ public class BarPrinterController {
     }
 
     @PostMapping("/delete")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "删除云打印机")
     public CommonResult<Boolean> delete(@Valid @RequestBody IdReqVO req) {
         printerService.delete(req.getId());
@@ -89,21 +89,21 @@ public class BarPrinterController {
     }
 
     @PostMapping("/register")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "向厂商云平台注册云打印机（未配真 Key 时自动沙盒模拟）")
     public CommonResult<BarPrinterService.ActionResultVO> register(@Valid @RequestBody IdReqVO req) {
         return success(printerService.register(req.getId()));
     }
 
     @PostMapping("/test-print")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "发送测试出票并返回小票文本预览")
     public CommonResult<BarPrinterService.ActionResultVO> testPrint(@Valid @RequestBody IdReqVO req) {
         return success(printerService.testPrint(req.getId()));
     }
 
     @GetMapping("/jobs")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "分页查询云打印任务记录与小票预览")
     public CommonResult<PageResult<BarPrinterService.PrintJobVO>> jobs(
             @RequestParam(value = "printerId", required = false) Long printerId,
@@ -114,7 +114,7 @@ public class BarPrinterController {
     }
 
     @PostMapping("/job/retry")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canAdminOrWb('printer')")
     @Operation(summary = "重试失败的云打印任务")
     public CommonResult<BarPrinterService.ActionResultVO> retryJob(@Valid @RequestBody IdReqVO req) {
         return success(printerService.retryJob(req.getId()));

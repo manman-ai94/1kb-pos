@@ -863,6 +863,9 @@ public class BarExcelService {
             txn.setPrincipalDelta(principalFen);
             txn.setGiftDelta(giftFen);
             txn.setPointsDelta(points);
+            txn.setAfterPrincipal(principalFen);
+            txn.setAfterGift(giftFen);
+            txn.setAfterPoints(points);
             txn.setPayMethod(null);
             txn.setShiftId(null);
             txn.setStaffId(null);

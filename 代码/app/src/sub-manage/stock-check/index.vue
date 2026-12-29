@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import {
   getStockOverview,
   getSimpleCategories,
@@ -78,7 +78,14 @@ const filledCount = computed(() =>
 )
 
 function toast(title: string) { uni.showToast({ title, icon: 'none', duration: 2000 }) }
-function goBack() { uni.navigateBack() }
+function goBack() {
+  const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+  if (pages.length > 1) {
+    uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/live62/index' }) })
+    return
+  }
+  uni.reLaunch({ url: '/pages/live62/index' })
+}
 function val(e: any) { return String((e && e.detail && e.detail.value) || '') }
 function yuan(fen: number) { return (Math.round(Number(fen || 0)) / 100).toFixed(2) }
 function fmtTime(s?: string | number | null): string {
@@ -273,6 +280,12 @@ function onCancel(d: StockDocRow) {
 }
 
 let mounted = false
+onLoad((opts: any) => {
+  const t = opts && opts.tab ? String(opts.tab).trim() : ''
+  if (t === 'docs' || t === 'variance' || t === 'entry') {
+    activeTab.value = t
+  }
+})
 onMounted(() => {
   mounted = true
   resetCheckTimeNow()
@@ -514,7 +527,7 @@ onShow(() => { if (mounted) loadAll() })
 .sc-meta { font-size: 10.5px; color: #8E93A4; }
 .sc-st { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
 .sc-st-ok { background: rgba(140,224,176,0.15); color: #8CE0B0; }
-.sc-st-wait { background: rgba(255,184,107,0.16); color: #FFB86B; }
+.sc-st-wait { background: rgba(196,37,61,0.18); color: #E06478; }
 .sc-st-off { background: rgba(255,255,255,0.07); color: #7C8296; }
 .sc-items { border-top: 1px solid rgba(255,255,255,0.05); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 .sc-acts { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }

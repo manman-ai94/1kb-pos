@@ -275,7 +275,7 @@ test('2. #6 营业报表全渠道恒等式、美团/抖音拆分、自定义实�
   // 单8（A8）：签单未回 ¥100（绝不计入当日实收与订单数，计入 unpaidCreditAmount）
   const o8 = ok(await post(cashierA, '/bar/order/open', { tableId: tablesHallA[7].id, guests: 2 }), '开A8')
   ok(await post(cashierA, '/bar/order/place', { orderId: o8, items: [{ productId: pWhiskyA, quantity: 1 }], requestId: rid() }), 'A8点单')
-  creditTabIdA8 = ok(await post(cashierA, '/bar/pay/credit-sign', { orderId: o8, signer: '陈总', requestId: rid() }), 'A8签单挂账')
+  creditTabIdA8 = ok(await post(cashierA, '/bar/pay/credit-sign', { orderId: o8, creditStaffUserId: cashierA.userId, requestId: rid() }), 'A8签单挂账')
 
   // 单9（A9）：当前在桌未结 ¥140（1×麦卡伦 ¥100 + 1×薯条 ¥40 后结未付）
   const o9 = ok(await post(cashierA, '/bar/order/open', { tableId: tablesHallA[8].id, guests: 2 }), '开A9')

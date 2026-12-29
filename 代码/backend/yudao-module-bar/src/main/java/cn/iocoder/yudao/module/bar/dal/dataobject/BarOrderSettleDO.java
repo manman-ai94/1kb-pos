@@ -54,8 +54,10 @@ public class BarOrderSettleDO extends BaseDO {
     private Boolean wipeZero;
     /** 手动打折让掉多少，单位：分 */
     private Integer rateOff;
-    /** 手动减免让掉多少，单位：分 */
+    /** 手动减免让掉多少，单位：分（1.4.0 #14b 起与门店代金券 voucherOff 独立存储） */
     private Integer reduceOff;
+    /** 1.4.0 #14b：门店会员代金券独立抵扣额（分），与手动减免分离防双算 */
+    private Integer voucherOff;
     /** 预设优惠（打折、满减）让掉多少，单位：分（整改 D）。整改 D 之前的记录补数据时从打折、减免里挪过来 */
     private Integer promoOff;
     /** 1.0.5 Batch 4A（3A）：结清时启用会员价绑定的会员卡 ID */

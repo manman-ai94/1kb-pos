@@ -401,7 +401,7 @@ test('5) 退款降档（按杯退 & 按比例退 & 原位全退）+ 改固定提
 
   // (c) 签单未回款彻底隔离，回款当日补记
   const o5 = await openAndPlace(w5, [{ productId: p100, quantity: 2 }])
-  const tabId = ok(await post(cashier, '/bar/pay/credit-sign', { orderId: o5.oid, signer: '李总', requestId: rid() }), '签单200')
+  const tabId = ok(await post(cashier, '/bar/pay/credit-sign', { orderId: o5.oid, creditStaffUserId: cashier.userId, requestId: rid() }), '签单200')
   assert.equal(await waiterRow(A, w5.userId), null, '签单未回款严禁计入服务员业绩与阶梯提成')
   const tabs = ok(await get(cashier, '/bar/pay/credit-list'), '查签单列表')
   const realTabId = tabs.find((x) => x.orderId === o5.oid)?.id ?? tabId
@@ -633,7 +633,7 @@ test('8) L3 回归：Helium P0-1 在桌单 prepayPending 防虚增 + Carbon P1-1
 
   // (c) Helium P1-2：签单结清 -> 现金回款 -> 反结账回在桌态（未重结），订单在服务员业绩中绝不凭空消失！
   const o11 = await openAndPlace(w11, [{ productId: p100, quantity: 2 }])
-  const tab11 = ok(await post(cashier, '/bar/pay/credit-sign', { orderId: o11.oid, signer: '王总', requestId: rid() }), '签单200')
+  const tab11 = ok(await post(cashier, '/bar/pay/credit-sign', { orderId: o11.oid, creditStaffUserId: cashier.userId, requestId: rid() }), '签单200')
   assert.equal(await waiterRow(A, w11.userId), null, '签单未回款不计入')
   const list11 = ok(await get(cashier, '/bar/pay/credit-list'), '查签单')
   const realTab11 = list11.find((x) => x.orderId === o11.oid)?.id ?? tab11

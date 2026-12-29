@@ -160,6 +160,17 @@ const boardData = computed(() => {
   return !ext || (ext.boardVisible !== false && ext.boardShowBizData !== false)
 })
 
+const REPORT_WB_IDS = [
+  'rpt_biz', 'rpt_table', 'rpt_goods', 'rpt_sales', 'rpt_output',
+  'rpt_mkt', 'rpt_staff', 'rpt_order', 'rpt_gift', 'rpt_daily', 'rpt_promo', 'rpt_discount',
+  'credit_tabs', 'audit_log', 'closing_poster', 'member_txn',
+]
+const hasReportWb = computed(() => {
+  const wb = me.perms && me.perms.extPerms && me.perms.extPerms.workbenchModules
+  if (!Array.isArray(wb)) return false
+  return wb.some((id) => REPORT_WB_IDS.includes(id))
+})
+
 export const view = reactive({
   /** 这台设备照这个人的权限给：手机，或者点开了"这台是我自己的"的平板 */
   ownOrPhone,
@@ -171,8 +182,8 @@ export const view = reactive({
   boardData,
   /** 看账和提成的那些：记账、今日支出和结余、提成的数 */
   books: computed(() => ownOrPhone.value && me.perms.canSeeBooks),
-  /** "我的"里有没有"这台是我自己的"那一行：平板上，而且这个人能看营业数或者看账和提成 */
-  ownSwitch: computed(() => device.pad && (me.perms.canSeeSales || me.perms.canSeeBooks))
+  /** "我的"里有没有"这台是我自己的"那一行：平板上，而且这个人能看营业数、看账提成，或白名单获授报表模块（Carbon P1-5） */
+  ownSwitch: computed(() => device.pad && (me.perms.canSeeSales || me.perms.canSeeBooks || hasReportWb.value))
 })
 
 // ---------- 营业日 ----------

@@ -138,7 +138,7 @@ async function fetchReport(f?: string, t?: string) {
     }
   } catch (e: any) {
     if (seq !== reqSeq) return
-    const msg = (e && (e.msg || e.message)) || '服务员业绩报表加载失败，请重试'
+    const msg = (e && (e.msg || e.message)) || '点单业绩报表加载失败，请重试'
     errMsg.value = msg
     if (data.value) toast(msg)
   } finally {
@@ -295,7 +295,7 @@ onShow(() => {
       <view class="wp-head-l">
         <view class="wp-back" data-qa="waiter-back" @click="goBack">‹</view>
         <view class="wp-title-wrap">
-          <text class="wp-title">服务员业绩报表</text>
+          <text class="wp-title">点单业绩报表</text>
           <text class="wp-sub wp-mono">{{ (data && data.bizPeriodLabel) || '点单业绩与阶梯提成' }}</text>
         </view>
       </view>
@@ -327,7 +327,7 @@ onShow(() => {
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="wp-scroll" style="height:0;min-height:0;">
       <view class="wp-body">
         <view v-if="accessDenied" class="wp-denied" data-qa="waiter-denied">
-          <text class="wp-denied-t">暂无服务员业绩报表查看权限</text>
+          <text class="wp-denied-t">暂无点单业绩报表查看权限</text>
           <text class="wp-denied-d">当前职位未开启经营数据查看权限，或当前设备处于公共收银锁屏态</text>
           <view class="wp-denied-btn" @click="goBack">返回上一页</view>
         </view>
@@ -381,7 +381,7 @@ onShow(() => {
               <text class="wp-tiers-k">当期全额累进阶梯：</text>
               <text v-for="(tr, ti) in data.tiers" :key="ti" class="wp-tier-chip">{{ tierDesc(tr.minAmount, tr.maxAmount, tr.rateBp) }}</text>
             </view>
-            <view v-if="data.deptRestricted" class="wp-scope-tip">当前仅展示你授权部门范围内的服务员业绩数据</view>
+            <view v-if="data.deptRestricted" class="wp-scope-tip">当前仅展示你授权部门范围内的点单业绩数据</view>
           </view>
 
           <!-- 三视角分段切页：个人 / 团队 / 无业绩 -->

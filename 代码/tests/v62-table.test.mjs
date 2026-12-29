@@ -46,7 +46,7 @@ test('能选的负责员工是这家店的人；别家店的人、乱填的不�
   assert.equal((await post(jie, '/bar/order/open', { tableId: table().id, guests: 2, staffId: bOpts[0].id })).code, 1100032001)
 })
 
-test('开台指定负责员工：别人帮忙点的也算他的业绩；没指定的照旧谁点的归谁', async () => {
+test('开台指定负责员工：别人帮忙点的也算他的业绩；没指定的归自来客不归下单人（v1.4.0 K2）', async () => {
   const xiId = ok(await get(jie, '/bar/order/staff-options'), '负责员工').find((o) => o.name === '林夕').id
   const [jie0, xi0] = [await perfOf('阿杰'), await perfOf('林夕')]
   const id = ok(await post(jie, '/bar/order/open', { tableId: table().id, guests: 2, staffId: xiId }), '阿杰开台、负责员工填林夕')
@@ -58,18 +58,20 @@ test('开台指定负责员工：别人帮忙点的也算他的业绩；没指�
   assert.equal((await row(jie, id2)).staffId ?? null, null)
   await place(jie, id2, 1)
   ok(await post(jie, '/bar/pay/pay', { orderId: id2, method: CASH, amount: 6800, requestId: rid() }), '收齐')
-  assert.equal(await perfOf('阿杰') - jie0, 6800, '谁点的归谁')
+  assert.equal(await perfOf('阿杰') - jie0, 0, 'v1.4.0 K2：无营销散客单归自来客，不归下单人阿杰')
+  const tr = ok(await get(A, '/bar/work/team-rank', { range: 'today' }), '营销排行')
+  assert.equal(tr.staff.find((s) => s.userId === 0)?.amount, 6800, '无营销散客单归自来客独立行')
 })
 
-test('认领本桌：之后点的归我，之前点的不动', async () => {
-  const [jie0, xi0] = [await perfOf('阿杰'), await perfOf('林夕')]
-  const id = ok(await post(xi, '/bar/order/open', { tableId: table().id, guests: 2 }), '林夕开台')
-  await place(xi, id, 1)
-  ok(await post(jie, '/bar/order/claim', { id }), '阿杰认领')
-  assert.equal((await row(jie, id)).staffName, '阿杰')
-  await place(xi, id, 1)                                // 认领以后林夕又帮忙点了一杯
-  ok(await post(jie, '/bar/pay/pay', { orderId: id, method: CASH, amount: 13600, requestId: rid() }), '收齐')
-  assert.deepEqual([await perfOf('阿杰') - jie0, await perfOf('林夕') - xi0], [6800, 6800])
+test('认领本桌：普通员工开无营销桌禁抢归；仅客人自助扫码开台允许认领（v1.4.0 K2）', async () => {
+  const id = ok(await post(xi, '/bar/order/open', { tableId: table().id, guests: 2 }), '林夕开无营销桌')
+  assert.equal((await post(jie, '/bar/order/claim', { id })).code, 1100032005, '普通无营销开台不可被 claim 抢归')
+  const qrT = table()
+  const qrTable = ok(await get(A, '/bar/table/list'), '查桌台').find((x) => x.id === qrT.id)
+  ok(await call('POST', '/bar/guest/order', { body: { t: qrTable.qrToken, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() } }), '客人扫码自开台')
+  const qrOrd = ok(await get(A, '/bar/order/open-list'), '查扫码单').find((o) => o.tableId === qrTable.id)
+  ok(await post(jie, '/bar/order/claim', { id: qrOrd.id }), '阿杰认领客人扫码自开台')
+  assert.equal((await row(jie, qrOrd.id)).staffName, '阿杰')
 })
 
 test('熟客尾号：第几次来按结清并清台过的单数；尾号要 4 位数字', async () => {

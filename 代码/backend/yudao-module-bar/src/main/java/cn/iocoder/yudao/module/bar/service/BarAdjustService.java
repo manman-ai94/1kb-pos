@@ -1028,9 +1028,9 @@ public class BarAdjustService {
         staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
                 .eq(BarStaffDO::getId, row.getId())
                 .set(BarStaffDO::getGiftShiftId, held.id())
-                .set(BarStaffDO::getGiftUsed, Math.addExact(used, amount))
+                .set(BarStaffDO::getGiftUsed, (int) Math.min(Integer.MAX_VALUE, (long) used + amount))
                 .set(BarStaffDO::getMonthlyGiftMonth, bizMonth)
-                .set(BarStaffDO::getMonthlyGiftUsed, Math.addExact(mUsed, amount)));
+                .set(BarStaffDO::getMonthlyGiftUsed, (int) Math.min(Integer.MAX_VALUE, (long) mUsed + amount)));
     }
 
     /**

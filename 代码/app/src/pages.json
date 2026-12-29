@@ -68,7 +68,11 @@
 				{ "path": "goods/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
 				{ "path": "tables/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
 				{ "path": "waiter/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
-				{ "path": "gift/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
+				{ "path": "gift/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "member-txn/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "daily-summary/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "promo/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "discount/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
 			]
 		}
 	],

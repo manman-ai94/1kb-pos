@@ -6,18 +6,68 @@ import { fail, live, whoNow, yuan } from './shared'
 import { refreshMenu } from './tables'
 
 // ---------- 权限与模块开关 ----------
+/** 1.4.0 #18/#19 (Helium P0-5)：高危 OWNER-only 模块，绝不可通过工作台白名单向非店主放行 */
+export const OWNER_ONLY_WB_MODULES = ['pay_way', 'comm_rule', 'param_set'] as const
+/** 当前登录非店主账号是否显式配置了工作台模块白名单 */
+export const shopWbAllow = (): string[] | null =>
+  live.on && !me.owner && !me.readOnly && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules
+    : null
 /** 能不能进门店管理：店主或有"后台管理"的人（平台进店只读的不给） */
 export const shopCan = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin)
-/** 能不能管限时折扣活动：与后端 BarPromoController.requirePromo 对齐（店主或有建优惠权限） */
-export const shopCanPromo = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canPromo)
+/** 1.4.0 #18：按工作台模块白名单精确判定门店后台子模块访问权（显式白名单按命中放行，排除 OWNER-only；未配白名单回退 canAdmin） */
+export const shopCanModule = (...ids: string[]): boolean => {
+  if (!live.on || me.readOnly) return false
+  if (me.owner) return true
+  const wb = shopWbAllow()
+  if (wb !== null) {
+    return ids.some((id) => !OWNER_ONLY_WB_MODULES.includes(id as any) && wb.includes(id))
+  }
+  return !!me.perms.canAdmin
+}
+/** 能不能管限时折扣活动：与后端 BarPromoController.requirePromoModule 对齐 */
+export const shopCanPromo = () => {
+  if (!live.on || me.readOnly) return false
+  if (me.owner) return true
+  const wb = shopWbAllow()
+  if (wb !== null) return wb.includes('discount')
+  return !!me.perms.canPromo
+}
 /** 是不是店主：提成规则、充卡档位只有店主能改 */
 export const shopIsOwner = () => live.on && !me.readOnly && !!me.owner
 /** 能不能看营业数据（用于控制做法加价统计等敏感汇总入口） */
-export const shopCanSeeSales = () => live.on && (!!me.owner || !!me.perms.canSeeSales)
-/** 1.1.2 #11/#12d：能不能查看商品成本进价（含只读看账 canSeeBooks） */
-export const shopCanSeeCost = () => live.on && (!!me.owner || !!me.perms.canAdmin || !!me.perms.canSeeBooks || !!(me.perms.extPerms && me.perms.extPerms.approveStock))
-/** 1.1.2 Helium P1-1：能不能编辑商品成本进价（严格排除 canSeeBooks 只读看账与平台只读） */
-export const shopCanEditCost = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin || !!(me.perms.extPerms && me.perms.extPerms.approveStock))
+export const shopCanSeeSales = () => {
+  if (!live.on) return false
+  if (me.owner || me.readOnly) return true
+  const wb = shopWbAllow()
+  if (wb !== null) return wb.includes('rpt_goods') || wb.includes('rpt_sales') || wb.includes('rpt_output') || wb.includes('recipe')
+  return !!me.perms.canSeeSales
+}
+const STOCK_READ_WB = ['stock', 'stock_in', 'stock_out', 'stock_check']
+const STOCK_EDIT_WB = ['stock', 'stock_in']
+/** 1.1.2 #11/#12d & 1.4.0 #18 (Helium P2-NEW-1)：能不能查看商品成本进价（与 BarStockService.canSeeStockCost 严格对齐，遵守显式白名单） */
+export const shopCanSeeCost = () => {
+  if (!live.on) return false
+  if (me.owner || me.readOnly) return true
+  const wb = shopWbAllow()
+  if (wb !== null) {
+    const hitStock = STOCK_READ_WB.some((id) => wb.includes(id))
+    return hitStock && (!!me.perms.canAdmin || !!me.perms.canSeeBooks || !!(me.perms.extPerms && me.perms.extPerms.approveStock))
+  }
+  return !!me.perms.canAdmin || !!me.perms.canSeeBooks || !!(me.perms.extPerms && me.perms.extPerms.approveStock)
+}
+/** 1.1.2 Helium P1-1 & 1.4.0 #18 (Helium P2-NEW-1)：能不能编辑商品成本进价（严格排除 canSeeBooks 与平台只读，遵守显式白名单） */
+export const shopCanEditCost = () => {
+  if (!live.on || me.readOnly) return false
+  if (me.owner) return true
+  const wb = shopWbAllow()
+  if (wb !== null) {
+    const hitEdit = STOCK_EDIT_WB.some((id) => wb.includes(id))
+    const hitAny = STOCK_READ_WB.some((id) => wb.includes(id))
+    return (hitAny && !!(me.perms.extPerms && me.perms.extPerms.approveStock)) || (hitEdit && !!me.perms.canAdmin)
+  }
+  return !!me.perms.canAdmin || !!(me.perms.extPerms && me.perms.extPerms.approveStock)
+}
 /** 这家店开没开通业绩提成、会员储值 */
 export const shopPerfOn = () => me.modules.includes('perf')
 export const shopMemberOn = () => me.modules.includes('member')
@@ -267,7 +317,7 @@ export async function shopSetSkuSoldout(body: Api.SetSoldoutBody) {
 }
 
 export async function shopBatchSetSoldout(body: { skuIds: number[]; mode: number; qty?: number }) {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('soldout') || live.busy) return false
   if (!body.skuIds || !body.skuIds.length) { showToast('请先选择商品规格', true); return false }
   live.busy = true
   let committed = false
@@ -291,7 +341,7 @@ export async function shopBatchSetSoldout(body: { skuIds: number[]; mode: number
 }
 
 export async function shopClearAllSoldout() {
-  if (!shopCan() || live.busy) return false
+  if (!shopCanModule('soldout') || live.busy) return false
   live.busy = true
   try {
     const n = await Api.clearAllSoldout()
@@ -332,7 +382,7 @@ export async function memberPlans() {
 }
 
 export async function loadShopSigners() {
-  if (!shopCan()) return
+  if (!shopCanModule('signer_mgr')) return
   const s = box()
   try {
     const rows = (await Api.getSignerList()).map(signerOf)
@@ -371,7 +421,7 @@ export async function creditSignerChips() {
 }
 
 export async function loadShopOpenGift() {
-  if (!shopCan()) return false
+  if (!shopCanModule('table_mgr', 'open_gift')) return false
   const s = box()
   try {
     const [g, cats, products, areas, tables] = await Promise.all([Api.getOpenGift(), Api.getCategories(), Api.getProducts(), Api.getAreas(), Api.getTables()])

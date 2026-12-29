@@ -36,9 +36,11 @@ before(async () => {
 after(async () => { await ctx.cleanup() })
 
 test('一行一行，加起来等于我的提成；按份固定的标出来；别人的不在我这里；退款扣回是负的一行', async () => {
-  const id = ok(await post(jie, '/bar/order/open', { tableId: tables[0].id, guests: 2 }), '开台')
+  const id = ok(await post(jie, '/bar/order/open', { tableId: tables[0].id, guests: 2, staffId: jie.userId }), '开台')
   ok(await post(jie, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 2 }, { productId: p.mac, quantity: 1 }], requestId: rid() }), '阿杰点')
-  ok(await post(xi, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '林夕点')
+  const idXi = ok(await post(xi, '/bar/order/open', { tableId: tables[1].id, guests: 2, staffId: xi.userId }), '林夕开辅助桌')
+  ok(await post(xi, '/bar/order/place', { orderId: idXi, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '林夕点')
+  ok(await post(jie, '/bar/order/merge', { fromId: idXi, toId: id }), '并入P1')
   const payId = ok(await post(jie, '/bar/pay/pay', { orderId: id, method: CASH, amount: 148400, requestId: rid() }), '收齐 1484')
   let mine = await lines(jie)
   assert.deepEqual(mine.map((l) => [l.kind, l.name, l.quantity, l.tableNo, l.amount, l.commission, l.fixed]).sort(),

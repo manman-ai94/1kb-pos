@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.bar.service;
 
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
@@ -9,6 +10,7 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
 import cn.iocoder.yudao.module.bar.enums.BarModules;
@@ -77,6 +79,8 @@ public class BarTeamRankService {
     @Resource
     private BarOrderBatchMapper batchMapper;
     @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
     private BarRefundMapper refundMapper;
 
     /** 一段营业日里（两头都含）的销售业绩排行 */
@@ -84,15 +88,116 @@ public class BarTeamRankService {
         Rank out = new Rank();
         out.setFrom(range.from());
         out.setTo(range.to());
-        // 订台：按预订上的负责员工数；没写负责员工的只算进总数
+        // 1.4.0 #6a（K2）：今日总订台 = 统计区间内营销实际带台开台桌数（预订到店 + 现场选营销开台） + 未到店锁定预订，按 reservation.orderId 与 (tableId, sitId) 严格去重
         Map<Long, Integer> booked = new HashMap<>();
         List<BarReservationDO> reservations = reservationService.bookedOf(range.from(), range.to());
-        out.setBookedTables(reservations.size());
-        reservations.forEach(r -> {
-            if (r.getStaffId() != null) {
-                booked.merge(r.getStaffId(), 1, Integer::sum);
+        LocalDateTime fromTime = range.from().atTime(BarBizDayService.CUT_HOUR, 0);
+        LocalDateTime toTime = range.to().plusDays(1).atTime(BarBizDayService.CUT_HOUR, 0);
+        List<BarOrderDO> openedOrders = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .ge(BarOrderDO::getOpenedAt, fromTime)
+                .lt(BarOrderDO::getOpenedAt, toTime)
+                .gt(BarOrderDO::getTableId, BarOrderDO.QUICK_TABLE_ID)
+                .ne(BarOrderDO::getStatus, BarOrderDO.STATUS_CANCELED)
+                .orderByAsc(BarOrderDO::getId));
+        Set<Long> forfeitOrderIds = new HashSet<>();
+        for (BarReservationDO r : reservations) {
+            if (Integer.valueOf(BarReservationDO.STATUS_FORFEITED).equals(r.getStatus()) && r.getOrderId() != null) {
+                forfeitOrderIds.add(r.getOrderId());
             }
-        });
+        }
+        // 1.4.0 #6a（Carbon P1-5）：补充按开台订单 ID 查跨日提前爽约没收单，避免今日没收明日预订漏排
+        if (!openedOrders.isEmpty()) {
+            forfeitOrderIds.addAll(reservationService.forfeitOrderIds(
+                    openedOrders.stream().map(BarOrderDO::getId).toList()));
+        }
+        Map<Long, BarOrderDO> openedById = new HashMap<>(openedOrders.size() * 2);
+        // 1.4.0 #6a（Carbon P1-5）：已结留桌续点（takeOver：old.nextOrderId = new.id，且两者 sitId 均为 null）归并同一落座根单，防双计订台
+        Map<Long, Long> takeOverParent = new HashMap<>();
+        for (BarOrderDO o : openedOrders) {
+            openedById.put(o.getId(), o);
+            if (o.getNextOrderId() != null) {
+                takeOverParent.put(o.getNextOrderId(), o.getId());
+            }
+        }
+        Set<Long> countedOrderIds = new HashSet<>();
+        Set<Long> arrivedOrderIds = new HashSet<>();
+        Set<String> countedTableSits = new HashSet<>();
+        int totalBooked = 0;
+        for (BarOrderDO o : openedOrders) {
+            if (forfeitOrderIds.contains(o.getId())) {
+                continue;
+            }
+            // 先把所有真实到店（非爽约/非取消）订单记入 arrivedOrderIds，防止到店后改回「自来客」在循环 2 回退误计给原预订营销
+            arrivedOrderIds.add(o.getId());
+            if (o.getStaffId() == null) {
+                continue;
+            }
+            Long rootId = o.getId();
+            int guard = 0;
+            while (takeOverParent.containsKey(rootId) && guard++ < 64) {
+                rootId = takeOverParent.get(rootId);
+            }
+            BarOrderDO rootOrder = openedById.getOrDefault(rootId, o);
+            Long effSitId = o.getSitId() != null ? o.getSitId() : rootOrder.getSitId();
+            String sitKey = effSitId != null ? (o.getTableId() + ":" + effSitId) : ("ord:" + rootId);
+            countedOrderIds.add(o.getId());
+            if (countedTableSits.add(sitKey)) {
+                totalBooked++;
+                booked.merge(o.getStaffId(), 1, Integer::sum);
+            }
+        }
+        Set<Long> missingResOrderIds = new HashSet<>();
+        for (BarReservationDO r : reservations) {
+            if (Integer.valueOf(BarReservationDO.STATUS_FORFEITED).equals(r.getStatus())
+                    || Integer.valueOf(BarReservationDO.STATUS_REFUNDED).equals(r.getStatus())) {
+                continue;
+            }
+            if (r.getOrderId() != null && !openedById.containsKey(r.getOrderId())) {
+                missingResOrderIds.add(r.getOrderId());
+            }
+        }
+        Map<Long, BarOrderDO> extraOrders = missingResOrderIds.isEmpty() ? Map.of()
+                : orderMapper.selectBatchIds(missingResOrderIds).stream()
+                .collect(java.util.stream.Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
+        for (BarReservationDO r : reservations) {
+            // 1.4.0 #6a（Helium P1-1 / Carbon P1-5）：爽约没收定金单与已退订一律不计订台
+            if (Integer.valueOf(BarReservationDO.STATUS_FORFEITED).equals(r.getStatus())
+                    || Integer.valueOf(BarReservationDO.STATUS_REFUNDED).equals(r.getStatus())) {
+                continue;
+            }
+            Long oid = r.getOrderId();
+            if (oid != null) {
+                if (countedOrderIds.contains(oid) || arrivedOrderIds.contains(oid)) {
+                    continue;
+                }
+                BarOrderDO ord = openedById.getOrDefault(oid, extraOrders.get(oid));
+                if (ord != null && Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(ord.getStatus())) {
+                    continue;
+                }
+                // 已到店订单严格以订单当前营销归属为准；若已被改回自来客（staffId == null），不再回退计原预订营销
+                if (ord != null && ord.getStaffId() == null) {
+                    continue;
+                }
+                if (ord != null && ord.getTableId() != null && ord.getSitId() != null) {
+                    String sitKey = ord.getTableId() + ":" + ord.getSitId();
+                    if (!countedTableSits.add(sitKey)) {
+                        continue;
+                    }
+                }
+                countedOrderIds.add(oid);
+                totalBooked++;
+                Long staffId = (ord != null && ord.getStaffId() != null) ? ord.getStaffId() : r.getStaffId();
+                if (staffId != null) {
+                    booked.merge(staffId, 1, Integer::sum);
+                }
+            } else if (Integer.valueOf(BarReservationDO.STATUS_LOCKED).equals(r.getStatus())) {
+                totalBooked++;
+                if (r.getStaffId() != null) {
+                    booked.merge(r.getStaffId(), 1, Integer::sum);
+                }
+            }
+        }
+        out.setBookedTables(totalBooked);
         if (!moduleService.isOn(BarModules.PERF)) {
             return out;
         }
@@ -134,29 +239,27 @@ public class BarTeamRankService {
             }
         });
 
-        // 每个人的明细
+        // 每个人的明细（1.4.0 #6b K2：保留 SELF_ORDER=0L 作为「自来客」独立行明细，无提成）
         Map<Long, List<Bill>> bills = new HashMap<>();
         for (BarOrderSettleDO s : shown) {
             BarShareService.Split split = BarShareService.split(s);
             for (Long userId : usersOf(split, orders.gifts(s.getOrderId()))) {
-                if (userId == BarShareService.SELF_ORDER) {
-                    continue;
-                }
+                boolean isWalkIn = Objects.equals(userId, BarShareService.SELF_ORDER);
                 bills.computeIfAbsent(userId, k -> new ArrayList<>())
-                        .addAll(billsOf(s, split, userId, orders, pays.get(s.getId()), cuts.get(s.getId()), showCommission));
+                        .addAll(billsOf(s, split, userId, orders, isWalkIn ? null : pays.get(s.getId()), cuts.get(s.getId()), showCommission));
             }
         }
         addTopups(bills, topups, topupPay, showCommission);
 
-        // 列谁：这一段里有业绩、有明细或者订了台的人；客人自助不列（跟看板一样）
+        // 列谁：这一段里有业绩、有明细或者订了台的人；1.4.0 #6b（K2）保留 SELF_ORDER (0L) 作为「自来客」独立行（无提成、排末尾、计入总额）
         Set<Long> users = new TreeSet<>();
         users.addAll(perf.keySet());
         users.addAll(sales.keySet());
         users.addAll(bills.keySet());
         users.addAll(booked.keySet());
-        users.remove(BarShareService.SELF_ORDER);
         List<Staff> staff = new ArrayList<>();
         for (Long userId : users) {
+            boolean isWalkIn = Objects.equals(userId, BarShareService.SELF_ORDER);
             BarStatsService.Perf p = perf.getOrDefault(userId, new BarStatsService.Perf());
             List<Bill> mine = bills.getOrDefault(userId, List.of());
             int booking = booked.getOrDefault(userId, 0);
@@ -166,7 +269,7 @@ public class BarTeamRankService {
             }
             Staff st = new Staff();
             st.setUserId(userId);
-            st.setName(staffNameService.getNickname(userId));
+            st.setName(isWalkIn ? "自来客" : staffNameService.getNickname(userId));
             st.setAmount(p.getAmount());
             st.setSalesAmount(sold);
             st.setOrderCount(p.getOrderCount());
@@ -181,16 +284,22 @@ public class BarTeamRankService {
             st.setEffectiveAmount(effective);
             st.setDeductAmount(cs[0] - effective);
             if (sheet != null) {
-                BarPerfService.Line line = sheet.of(userId);
-                st.setTopupCommission(line.getTopupCommission());
-                st.setEffectiveCommission(line.getCommission() - line.getTopupCommission());
+                if (isWalkIn) {
+                    st.setTopupCommission(0);
+                    st.setEffectiveCommission(0);
+                } else {
+                    BarPerfService.Line line = sheet.of(userId);
+                    st.setTopupCommission(line.getTopupCommission());
+                    st.setEffectiveCommission(line.getCommission() - line.getTopupCommission());
+                }
             }
             st.setBookedTables(booking);
             st.setBills(sorted(mine));
             staff.add(st);
         }
-        // 0.9.4 #4：按有效业绩排（同额按充值业绩、再按人），跟看板 pulse.staff 的前三一个排法
-        staff.sort(Comparator.comparingInt(Staff::getEffectiveAmount).reversed()
+        // 0.9.4 #4 & 1.4.0 #6b：真实员工按有效业绩降序排（同额按充值业绩、再按人），「自来客」(0L) 排末尾不抢占真实员工排名位
+        staff.sort(Comparator.comparing((Staff s) -> Objects.equals(s.getUserId(), BarShareService.SELF_ORDER))
+                .thenComparing(Comparator.comparingInt(Staff::getEffectiveAmount).reversed())
                 .thenComparing(Comparator.comparingInt(Staff::getTopupAmount).reversed())
                 .thenComparing(Staff::getUserId));
         out.setStaff(staff);

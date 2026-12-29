@@ -93,6 +93,8 @@ public class BarShiftService {
     @Resource
     private BarShiftMapper shiftMapper;
     @Resource
+    private BarDailyCloseMapper dailyCloseMapper;
+    @Resource
     @org.springframework.context.annotation.Lazy
     private BarPrinterService printerService;
     @Resource
@@ -430,56 +432,84 @@ public class BarShiftService {
 
     // ========== 交班 ==========
 
+    /** 1.4.0 Slice 6：班次结班事务快照（供盲盘交班与收银日结统一复用，0 重复算账） */
+    public record ClosedShiftSnap(Long shiftId, LocalDate bizDate, int cashCounted, int cashExpected,
+                                  int cashDiff, LocalDateTime closedAt) {}
+
     /**
      * 交班：填实际点出来的现金，把这一班的账算好存下来，这一班结束。返回这一班的编号。
      * 认班次编号：按编号锁住那一班，已经交了的报"这一班已经交了"。
      */
     public Long close(Long shiftId, int cashCounted) {
-        return closeInternal(shiftId, cashCounted, false);
+        return closeInternal(shiftId, cashCounted, false).shiftId();
     }
 
-    private Long closeInternal(Long shiftId, int cashCounted, boolean blind) {
+    private ClosedShiftSnap closeInternal(Long shiftId, int cashCounted, boolean blind) {
         return transactionTemplate.execute(tx -> {
             // 先把这一班锁住：两个人同时交班只有一个成功；按住这一班的操作（收钱、退钱、记支出、存取酒……）
             // 要等它们做完才轮到这里，这一班的账才算得全
             BarShiftDO shift = lockShift(shiftId);
-            if (!isOpen(shift)) {
-                throw exception(SHIFT_CHANGED);
-            }
-            // 1.1.0 Batch 3：存在待审核盘点单（PD status=0）时硬拦截日结交班，无待审盘点单时 100% 兼容放行
-            stockService.requireNoPendingCheckDoc();
-            Report report = compute(shift);
-            shiftMapper.update(null, new LambdaUpdateWrapper<BarShiftDO>()
-                    .eq(BarShiftDO::getId, shift.getId())
-                    .set(BarShiftDO::getStatus, BarShiftDO.STATUS_CLOSED)
-                    .set(BarShiftDO::getOpenKey, null)
-                    .set(BarShiftDO::getClosedBy, SecurityFrameworkUtils.getLoginUserId())
-                    .set(BarShiftDO::getClosedAt, LocalDateTime.now())
-                    .set(BarShiftDO::getCashCounted, cashCounted)
-                    .set(BarShiftDO::getReceivedAmount, report.getReceived())
-                    .set(BarShiftDO::getCashDiff, cashCounted - report.getCashExpected()));
-            // 交班单是一整块 JSON，用实体来存，让框架帮着转
-            BarShiftDO update = new BarShiftDO();
-            update.setId(shift.getId());
-            update.setReport(report);
-            shiftMapper.updateById(update);
-            // 1.1.0 Batch 3：日结事务内原子生成 XS 销售出库 / CJ 存酒入库（需开开关）/ HS 剩余回收统一入库
-            stockService.onShiftClosedInTx(shift);
-            // 1.3.0 Slice 6A：事务提交后异步打印收银台日结/交班单（盲盘模式严守红线隐藏应有现金与差额）
-            printerService.dispatchShiftCloseAfterCommit(shift, report, cashCounted, blind);
-            if (mcpWebhookService != null) {
-                Long tid = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
-                Map<String, Object> ev = new java.util.LinkedHashMap<>();
-                ev.put("shiftId", shift.getId());
-                ev.put("bizDate", shift.getBizDate() == null ? null : shift.getBizDate().toString());
-                ev.put("receivedAmountFen", report.getReceived());
-                ev.put("cashExpectedFen", report.getCashExpected());
-                ev.put("cashCountedFen", cashCounted);
-                ev.put("cashDiffFen", cashCounted - report.getCashExpected());
-                mcpWebhookService.dispatchEventAfterCommit(tid, "shop", "daily.close_digest", ev);
-            }
-            return shift.getId();
+            return closeLockedInTx(shift, cashCounted, blind);
         });
+    }
+
+    /**
+     * 在已持有目标班次 FOR UPDATE 独占锁的活动事务内原子完成结班（供交班、盲盘交班与收银日结共用）。
+     * blind=true 时同步写 blind=true、accept_pending=true 推老板验收，并触发日结库存单（XS/CJ/HS）与事务提交后异步打单。
+     */
+    ClosedShiftSnap closeLockedInTx(BarShiftDO shift, int cashCounted, boolean blind) {
+        if (!isOpen(shift)) {
+            throw exception(SHIFT_CHANGED);
+        }
+        // 1.1.0 Batch 3：存在待审核盘点单（PD status=0）时硬拦截日结交班，无待审盘点单时 100% 兼容放行
+        stockService.requireNoPendingCheckDoc();
+        Report report = compute(shift);
+        LocalDateTime closedAt = LocalDateTime.now();
+        int cashExpected = report.getCashExpected();
+        int cashDiff = cashCounted - cashExpected;
+        LambdaUpdateWrapper<BarShiftDO> upd = new LambdaUpdateWrapper<BarShiftDO>()
+                .eq(BarShiftDO::getId, shift.getId())
+                .set(BarShiftDO::getStatus, BarShiftDO.STATUS_CLOSED)
+                .set(BarShiftDO::getOpenKey, null)
+                .set(BarShiftDO::getClosedBy, SecurityFrameworkUtils.getLoginUserId())
+                .set(BarShiftDO::getClosedAt, closedAt)
+                .set(BarShiftDO::getCashCounted, cashCounted)
+                .set(BarShiftDO::getReceivedAmount, report.getReceived())
+                .set(BarShiftDO::getCashDiff, cashDiff);
+        if (blind) {
+            upd.set(BarShiftDO::getBlind, true)
+                    .set(BarShiftDO::getAcceptPending, true);
+        }
+        shiftMapper.update(null, upd);
+        // 交班单是一整块 JSON，用实体来存，让框架帮着转
+        BarShiftDO update = new BarShiftDO();
+        update.setId(shift.getId());
+        update.setReport(report);
+        shiftMapper.updateById(update);
+        // 1.1.0 Batch 3：日结事务内原子生成 XS 销售出库 / CJ 存酒入库（需开开关）/ HS 剩余回收统一入库
+        stockService.onShiftClosedInTx(shift);
+        // 1.3.0 Slice 6A：事务提交后异步打印收银台日结/交班单（盲盘模式严守红线隐藏应有现金与差额）
+        printerService.dispatchShiftCloseAfterCommit(shift, report, cashCounted, blind);
+        if (mcpWebhookService != null) {
+            Long tid = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
+            Map<String, Object> ev = new java.util.LinkedHashMap<>();
+            ev.put("shiftId", shift.getId());
+            ev.put("bizDate", shift.getBizDate() == null ? null : shift.getBizDate().toString());
+            ev.put("receivedAmountFen", report.getReceived());
+            ev.put("cashExpectedFen", cashExpected);
+            ev.put("cashCountedFen", cashCounted);
+            ev.put("cashDiffFen", cashDiff);
+            mcpWebhookService.dispatchEventAfterCommit(tid, "shop", "daily.close_digest", ev);
+            if (blind) {
+                Map<String, Object> blindEv = new java.util.LinkedHashMap<>();
+                blindEv.put("shiftId", shift.getId());
+                blindEv.put("cashCountedFen", cashCounted);
+                blindEv.put("cashDiffFen", cashDiff);
+                mcpWebhookService.dispatchEventAfterCommit(tid, "shop", "shift.blind_pending_accept", blindEv);
+            }
+        }
+        return new ClosedShiftSnap(shift.getId(), BarBizDayService.bizDateOf(shift),
+                cashCounted, cashExpected, cashDiff, closedAt);
     }
 
     // ========== 6.2 盲盘交班、老板验收 ==========
@@ -487,27 +517,11 @@ public class BarShiftService {
     /**
      * 盲盘交班：跟交班一样把这一班的账存下来，另外记上"盲盘交的、等老板验收"。返回现金差额（实点 − 应有，分）：
      * 交之前店员看不到应有多少，交完才告诉他差多少。人人能交（他只填了一个数）。
-     * 交了以后验收之前不能开下一班（开班、自动开班都报"上一班的交班单等老板验收"）；没结的桌留在桌上，下一班接着收。
+     * 交班后不阻断营业，下一班随时可手动开班或收首笔钱自动开班（老板验收仅作事后签字留痕）；没结的桌留在桌上，下一班接着收。
      */
     public int blindClose(Long shiftId, int cashCounted) {
-        Integer diff = transactionTemplate.execute(tx -> {
-            closeInternal(shiftId, cashCounted, true);
-            shiftMapper.update(null, new LambdaUpdateWrapper<BarShiftDO>()
-                    .eq(BarShiftDO::getId, shiftId)
-                    .set(BarShiftDO::getBlind, true)
-                    .set(BarShiftDO::getAcceptPending, true));
-            int d = nz(shiftMapper.selectById(shiftId).getCashDiff());
-            if (mcpWebhookService != null) {
-                Long tid = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
-                Map<String, Object> ev = new java.util.LinkedHashMap<>();
-                ev.put("shiftId", shiftId);
-                ev.put("cashCountedFen", cashCounted);
-                ev.put("cashDiffFen", d);
-                mcpWebhookService.dispatchEventAfterCommit(tid, "shop", "shift.blind_pending_accept", ev);
-            }
-            return d;
-        });
-        return diff == null ? 0 : diff;
+        ClosedShiftSnap snap = closeInternal(shiftId, cashCounted, true);
+        return snap == null ? 0 : snap.cashDiff();
     }
 
     /** 6.2 风控：某个营业日里盲盘交的班，新的在前 */
@@ -736,6 +750,8 @@ public class BarShiftService {
         r.setRateAmount(discounts.getRateAmount());
         r.setReduceCount(discounts.getReduceCount());
         r.setReduceAmount(discounts.getReduceAmount());
+        r.setVoucherCount(discounts.getVoucherCount());
+        r.setVoucherAmount(discounts.getVoucherAmount());
         r.setWipeCount(discounts.getWipeCount());
         r.setWipeAmount(discounts.getWipeAmount());
         r.setPromoOffCount(discounts.getPromoCount());
@@ -1039,9 +1055,16 @@ public class BarShiftService {
         report.setChanges(getChangeList(shift.getId()));
         BarShiftDO update = new BarShiftDO();
         update.setId(shift.getId());
-        update.setCashDiff(nz(shift.getCashCounted()) - report.getCashExpected());
+        int newDiff = nz(shift.getCashCounted()) - report.getCashExpected();
+        update.setCashDiff(newDiff);
         update.setReport(report);
         shiftMapper.updateById(update);
+        // 1.4.0 Slice 6（Carbon P2-1）：同步已关联该班次的收银日结台账现金字段，保持 bar_daily_close 与 bar_shift 永久一致
+        dailyCloseMapper.update(null, new LambdaUpdateWrapper<BarDailyCloseDO>()
+                .eq(BarDailyCloseDO::getShiftId, shift.getId())
+                .set(BarDailyCloseDO::getCashCounted, nz(shift.getCashCounted()))
+                .set(BarDailyCloseDO::getCashExpected, report.getCashExpected())
+                .set(BarDailyCloseDO::getCashDiff, newDiff));
     }
 
     /** 这一班撤台的单里，点过酒的有几张 */

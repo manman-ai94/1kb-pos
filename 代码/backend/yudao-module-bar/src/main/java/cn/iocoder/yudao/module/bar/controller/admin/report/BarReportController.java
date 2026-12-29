@@ -24,6 +24,8 @@ public class BarReportController {
 
     @Resource
     private BarReportService reportService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarReportExtraService reportExtraService;
 
     @GetMapping("/biz")
     @Operation(summary = "#6 营业报表：按任意营业日单日或区间（默认今日）查询营业额、实收渠道明细、会员充扣与未结/签单")
@@ -74,6 +76,34 @@ public class BarReportController {
             @RequestParam(value = "fromDate", required = false) String fromDate,
             @RequestParam(value = "toDate", required = false) String toDate) {
         return success(reportService.giftReport(fromDate, toDate));
+    }
+
+    @GetMapping("/daily-summary")
+    @Operation(summary = "1.4.0 #12 每日营业汇总表：默认近 7 天（上限 90 天），单次批量按营业日聚合营业额/实收/会员/6渠道")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarReportExtraService.DailySummaryReportVO> dailySummary(
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate) {
+        return success(reportExtraService.dailySummaryReport(fromDate, toDate));
+    }
+
+    @GetMapping("/promo")
+    @Operation(summary = "1.4.0 #13 促销报表：4 维筛选、按桌台/按人员(个人+部门树)汇总促销金额与退款冲减后提成")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarReportExtraService.PromoReportVO> promo(
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate,
+            @RequestParam(value = "tableNo", required = false) String tableNo,
+            @RequestParam(value = "staffId", required = false) Long staffId,
+            @RequestParam(value = "productId", required = false) Long productId) {
+        return success(reportExtraService.promoReport(fromDate, toDate, tableNo, staffId, productId));
+    }
+
+    @GetMapping("/discount")
+    @Operation(summary = "1.4.0 #14 优惠汇总表：折扣(实体代金券/折扣/抹零，0双算) + 礼券(发券与核销，含拉动消费)")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarReportExtraService.DiscountReportVO> discount(
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate,
+            @RequestParam(value = "keyword", required = false) String keyword) {
+        return success(reportExtraService.discountReport(fromDate, toDate, keyword));
     }
 
 }

@@ -858,9 +858,15 @@ public class BarPayChannelService implements BarPayChannelHook {
         Long actor = payment == null ? null : payment.getReceivedBy();
         try {
             if (impersonate != null && actor != null) {
-                asUser(actor, tenantId, impersonate, () -> payService.confirmReceived(txn.getPaymentId(), method, markPaid));
+                asUser(actor, tenantId, impersonate, () -> cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+                    payService.confirmReceived(txn.getPaymentId(), method, markPaid);
+                    return null;
+                }));
             } else {
-                payService.confirmReceived(txn.getPaymentId(), method, markPaid);
+                cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+                    payService.confirmReceived(txn.getPaymentId(), method, markPaid);
+                    return null;
+                });
             }
             // 支付成功后才发客人点单 / 跨桌赠酒的顶部实时任务（未付绝不刷爆吧台屏）
             if (guestMeta != null) {
@@ -1037,7 +1043,7 @@ public class BarPayChannelService implements BarPayChannelHook {
         int finalMethod = (method != null && isScan(method)) ? method : BarPaymentDO.METHOD_WECHAT;
 
         Runnable work = () -> {
-            BarOrderItemDO created = txTemplate.execute(tx -> {
+            BarOrderItemDO created = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> txTemplate.execute(tx -> {
                 // 先锁受赠桌主单（遵守全仓锁序：先 bar_order，再明细/支付/通道流水），整条履约原子提交或整体回滚，绝不遗留脏单
                 payService.lockOpenOrder(targetOrderId);
                 BarPayChannelTxnDO cur = txnMapper.selectById(txnId);
@@ -1097,7 +1103,7 @@ public class BarPayChannelService implements BarPayChannelHook {
                 };
                 payService.confirmReceived(payId, finalMethod, markPaid);
                 return row;
-            });
+            }));
             if (created != null) {
                 liveService.add(BarLiveEventDO.KIND_GIFT, targetNo, created.getOrderId(), created.getId(),
                         "跨桌赠酒 · " + fromLabel + " → " + targetNo,
@@ -1279,6 +1285,63 @@ public class BarPayChannelService implements BarPayChannelHook {
             }
         }
         scheduleNextBackoff(txn);
+    }
+
+    /**
+     * 1.4.0 Slice 6（Helium P1-2 & Carbon P1-2）：门店侧主动同步或关闭未完成的会员扫码储值流水（biz_scene=2, status=0）。
+     * 先调通道查单；若已支付则严格校验金额后入账，若未支付则调通道关单并在明确 CLOSED 后闭单，杜绝日结被弃单储值永久卡死。
+     */
+    public TxnVO syncOrClosePendingTopup(Long txnId) {
+        requireNoTx();
+        if (txnId == null) {
+            throw exception(PAYMENT_NOT_EXISTS);
+        }
+        BarPayChannelTxnDO txn = txnMapper.selectById(txnId);
+        boolean isMemberTopup = txn != null && Integer.valueOf(BarPayChannelTxnDO.BIZ_MEMBER_TOPUP).equals(txn.getBizScene());
+        boolean isGiftIntent = txn != null && Integer.valueOf(BarPayChannelTxnDO.BIZ_ORDER).equals(txn.getBizScene())
+                && (txn.getPaymentId() == null || txn.getPaymentId() == 0L);
+        if (txn == null || !Integer.valueOf(BarPayChannelTxnDO.KIND_PAY).equals(txn.getKind())
+                || (!isMemberTopup && !isGiftIntent)) {
+            throw exception(PAYMENT_NOT_EXISTS);
+        }
+        if (txn.getStatus() == BarPayChannelTxnDO.PAY_PENDING) {
+            Long tenantId = TenantContextHolder.getTenantId();
+            BarPayChannel ch = find(txn.getChannel());
+            BarPayChannel.RouteContext route = routeOf(txn);
+            if (ch == null) {
+                throw exception(PAY_CHANNEL_NOT_READY, "通道不可用");
+            }
+            String notReady = ch.notReadyReason(route);
+            if (notReady != null) {
+                throw exception(PAY_CHANNEL_NOT_READY, notReady);
+            }
+            BarPayChannel.QueryResult q = ch.query(txn.getTxnNo(), route);
+            if (q != null && q.status() == BarPayChannel.Status.SUCCESS) {
+                if (q.amount() == null || !q.amount().equals(txn.getAmount())) {
+                    note(txn.getId(), "查单金额不符：通道 " + q.amount() + " 分 vs 本地 " + txn.getAmount() + " 分");
+                    throw exception(PAY_CHANNEL_AMOUNT_MISMATCH);
+                }
+                settlePaid(ch, txn, q.channelTradeNo(), q.method(), tenantId, null);
+            } else if (q != null && q.status() == BarPayChannel.Status.CLOSED) {
+                closeAndCleanupAtomically(txn, q.channelTradeNo());
+            } else {
+                BarPayChannel.CloseResult cr = ch.close(txn.getTxnNo(), route);
+                if (cr != null && cr.status() == BarPayChannel.Status.SUCCESS) {
+                    boolean badAmount = (ch.isRealChannel() && cr.amount() == null)
+                            || (cr.amount() != null && !cr.amount().equals(txn.getAmount()));
+                    if (badAmount) {
+                        note(txn.getId(), "关单通道说已付但金额缺失或不符：" + cr.amount() + " 分 vs 本地 " + txn.getAmount() + " 分");
+                        throw exception(PAY_CHANNEL_AMOUNT_MISMATCH);
+                    }
+                    settlePaid(ch, txn, cr.channelTradeNo(), cr.method(), tenantId, null);
+                } else if (cr != null && cr.status() == BarPayChannel.Status.CLOSED) {
+                    closeAndCleanupAtomically(txn, null);
+                } else {
+                    throw exception(PAY_CHANNEL_CLOSE_UNKNOWN);
+                }
+            }
+        }
+        return toVO(txnMapper.selectById(txn.getId()));
     }
 
     /**

@@ -40,6 +40,12 @@ export async function login(tenantId, username, password) {
   return r.data.accessToken
 }
 
+async function loginWithId(tenantId, username, password) {
+  const r = await call('POST', '/system/auth/login', { tenantId, body: { username, password } })
+  if (r.code !== 0) throw new Error(`登录失败（${username}）：${r.code} ${r.msg}`)
+  return { token: r.data.accessToken, userId: r.data.userId }
+}
+
 // 建店用哪一套权限（底座叫"租户套餐"）。2026-12-01 简报小事 8：给店主另建了一套只放店里用得着的，名字叫"店铺"，建店一律用它。
 // "店铺"里一个底座菜单都没有：店铺后台、商家端只调酒吧自己的接口（/bar/**），那些接口按店主角色（tenant_admin）和岗位查权限，
 // 不看底座的菜单权限；所以店主调底座的用户、角色、部门这些管理接口一律报"没有该操作权限"（fix-brief-package 守着）。
@@ -84,7 +90,8 @@ export async function createShops(keys = ['A', 'B'], label = '测试店', opts =
       body: { name, contactName: '自动测试', status: 0, packageId, expireTime: Date.now() + 7 * 24 * 3600 * 1000, accountCount: 10, username, password }
     })
     if (r.code !== 0) throw new Error(`建店失败：${r.code} ${r.msg}`)
-    shops[key] = { tenantId: r.data, name, username, password, packageId, token: await login(r.data, username, password) }
+    const lg = await loginWithId(r.data, username, password)
+    shops[key] = { tenantId: r.data, name, username, password, packageId, token: lg.token, userId: lg.userId }
   }
   const cleanup = async () => {
     for (const s of Object.values(shops)) await call('DELETE', '/system/tenant/delete', { ...root, query: { id: s.tenantId } })
@@ -301,6 +308,7 @@ export function setBatchUnmade(shop, batchId) {
 // 把一样酒的点单人改成空（整改 D：客人自己扫码点的，算"客人自助"；第 2 批才有扫码点单，测试先这样造）。只改测试自己建的店
 export function setOrderedByNull(shop, itemId) {
   updateOne('bar_order_item', shop, itemId, 'ordered_by = NULL')
+  sql(`update bar_order_batch b join bar_order_item i on i.batch_id = b.id and i.tenant_id = b.tenant_id set b.self_order = b'1' where b.tenant_id = ${Number(shop.tenantId)} and i.id = ${Number(itemId)}`)
 }
 
 // 取进行中那一班的编号（交班、改备用金要带）。没有进行中的班是 null。who 是店主或员工的登录凭证

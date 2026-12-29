@@ -766,7 +766,7 @@ onUnmounted(() => {
               <view
                 v-for="ch in shopPicker.shops"
                 :key="ch.shopCode || ch.shopName"
-                class="k63-lg-sheet-opt"
+                class="k63-lg-sheet-opt k63-lg-shop-opt"
                 :data-qa="'login-pick-' + (ch.shopCode || ch.shopName)"
                 @click="onPickShop(ch)"
               >

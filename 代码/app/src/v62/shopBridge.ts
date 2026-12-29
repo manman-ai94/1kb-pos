@@ -26,7 +26,6 @@ export const SUB_SHOP_OVERLAYS = new Set<string>([
   'ShopSpecialSheet',
   'ShopTablePosterSheet',
   'ShopOpenGiftSheet',
-  'MemberTxnModal',
   'MemberIssueCouponModal',
 ])
 
@@ -204,7 +203,7 @@ export function openSubShopScreen(screen: string, beforeNav?: () => (() => void)
   })
 }
 
-/** 从工作台直接打开归属于 sub-shop 的全屏弹窗（如 MemberTxnModal / MemberIssueCouponModal），内存桥直传 props 零 URL 截断 */
+/** 从工作台直接打开归属于 sub-shop 的全屏弹窗（如 MemberIssueCouponModal），内存桥直传 props 零 URL 截断 */
 export function openSubShopOverlay(name: string, props: Record<string, any> = {}) {
   if (!isShopOverlay(name)) return
   if (isSubShopOnTop()) {

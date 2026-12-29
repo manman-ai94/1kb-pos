@@ -32,14 +32,14 @@ public class BarAreaController {
 
     @PostMapping("/create")
     @Operation(summary = "新增区域")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Long> create(@Valid @RequestBody BarAreaSaveReqVO reqVO) {
         return success(floorService.createArea(reqVO));
     }
 
     @PutMapping("/update")
     @Operation(summary = "修改区域")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Boolean> update(@Valid @RequestBody BarAreaSaveReqVO reqVO) {
         floorService.updateArea(reqVO);
         return success(true);
@@ -47,7 +47,7 @@ public class BarAreaController {
 
     @DeleteMapping("/delete")
     @Operation(summary = "删除区域")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         floorService.deleteArea(id);
         return success(true);

@@ -303,7 +303,7 @@ test('4) Helium L3 红队回归：P0-1 并发结账零死锁 + P0-2 签单回款
   const cInfo = ok(await get(A, '/bar/pay/info', { orderId: cOrd }), '查签单桌待付')
   const tabId = ok(await post(A, '/bar/pay/credit-sign', {
     orderId: cOrd,
-    signer: '王董',
+    creditStaffUserId: A.userId,
     note: '熟客挂账',
     clearTable: true,
     requestId: rid(),

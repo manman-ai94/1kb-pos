@@ -6,8 +6,9 @@ defineOptions({ options: { virtualHost: true } })
 // - 右上角「一键清台」按物理桌逐桌批量安全清台，严禁强清未结或挂审桌台。
 import { computed, onMounted, ref } from 'vue'
 import type { BlockedTableItem, ClearTableItem } from '@/api/bar'
-import { state as coreState, tmp as coreTmp, fmt, closeOverlay, openOverlay } from '../core'
-import { loadClearBoard, clearTablesBatchNow } from '../live'
+import { me, view } from '@/utils/session'
+import { state as coreState, tmp as coreTmp, fmt, closeOverlay, openOverlay, showToast } from '../core'
+import { live, loadClearBoard, clearTablesBatchNow } from '../live'
 import { yuan } from '../live/shared'
 import { parseDateMs } from '../logic/couponCombo'
 
@@ -22,6 +23,21 @@ const blocked = ref<BlockedTableItem[]>([])
 
 const clearCount = computed(() => clearable.value.length)
 const blockedCount = computed(() => blocked.value.length)
+const canGoEod = computed(() => {
+  if (!live.on) return state.role === 'boss'
+  if (me.readOnly) return false
+  if (me.owner && !view.ownOrPhone) return false
+  return me.owner || !!(me.perms && me.perms.canShift && me.perms.canCash !== false)
+})
+
+function onTapDailyClose() {
+  if (!live.on) {
+    showToast('收银日结需登录真门店账号使用', true)
+    return
+  }
+  closeOverlay()
+  uni.navigateTo({ url: '/sub-report/biz/index?eod=1' })
+}
 
 function fmtTime(val: any): string {
   if (!val) return ''
@@ -132,6 +148,14 @@ onMounted(() => {
           </view>
         </view>
         <view class="flex items-center gap-2 shrink-0">
+          <view
+            v-if="canGoEod"
+            class="wcb-btn-eod"
+            hover-class="k63-press"
+            :hover-stay-time="70"
+            data-qa="wcb-go-eod"
+            @click="onTapDailyClose()"
+          >日结</view>
           <view
             class="wcb-btn-all"
             :class="clearCount > 0 && !busy ? 'wcb-btn-all-on' : 'wcb-btn-all-off'"
@@ -263,6 +287,16 @@ onMounted(() => {
   font-size: 11px;
   color: #8E95A8;
   margin-top: 2px;
+}
+.wcb-btn-eod {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: rgba(229, 232, 240, 0.14);
+  border: 0.5px solid rgba(229, 232, 240, 0.34);
+  color: #F4F6FA;
 }
 .wcb-btn-all {
   padding: 7px 12px;

@@ -516,6 +516,7 @@ public class BarStatsService {
             int sign = BarSettleService.sign(s);
             int rate = nz(s.getRateOff());
             int reduce = nz(s.getReduceOff());
+            int voucher = nz(s.getVoucherOff());
             int promo = nz(s.getPromoOff());
             int wipe = nz(s.getWipeOff());
             int memberPrice = nz(s.getMemberPriceOff());
@@ -526,6 +527,10 @@ public class BarStatsService {
             if (reduce > 0) {
                 d.reduceCount += sign;
                 d.reduceAmount += sign * reduce;
+            }
+            if (voucher > 0) {
+                d.voucherCount += sign;
+                d.voucherAmount += sign * voucher;
             }
             if (promo > 0) {
                 d.promoCount += sign;
@@ -539,7 +544,7 @@ public class BarStatsService {
                 d.memberPriceCount += sign;
                 d.memberPriceAmount += sign * memberPrice;
             }
-            int off = rate + reduce + promo + wipe + memberPrice;
+            int off = rate + reduce + voucher + promo + wipe + memberPrice;
             if (off > 0) {
                 d.count += sign;
                 d.amount += sign * off;
@@ -1373,6 +1378,9 @@ public class BarStatsService {
         private int rateAmount;
         private int reduceCount;
         private int reduceAmount;
+        /** 1.4.0 #14b：门店会员代金券抵扣（与手动减免分离，并计入整单总优惠） */
+        private int voucherCount;
+        private int voucherAmount;
         /** 预设优惠的打折、满减（按优惠送的酒不在这里，见 {@link #promoUsage}） */
         private int promoCount;
         private int promoAmount;

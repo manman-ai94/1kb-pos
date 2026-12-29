@@ -34,8 +34,23 @@ const saveRule = async (shop, rateBp, products, groupons) => {
   await sleep(2100)
 }
 const rule = async (who) => ok(await get(who, '/bar/perf/rule'), '取提成规则')
-const open = async (who, tableId) => ok(await post(who, '/bar/order/open', { tableId, guests: 2 }), '开台')
-const place = async (who, orderId, items) => ok(await post(who, '/bar/order/place', { orderId, items }), '点单')
+const orderOwner = new Map()
+const orderShop = new Map()
+const open = async (who, tableId) => {
+  const id = ok(await post(who, '/bar/order/open', { tableId, guests: 2, staffId: who.userId }), '开台')
+  orderOwner.set(id, who.userId)
+  orderShop.set(id, who.tenantId)
+  return id
+}
+const tmpTableByTenant = new Map()
+const place = async (who, orderId, items) => {
+  if (orderOwner.get(orderId) === who.userId || !tmpTableByTenant.has(who.tenantId)) {
+    return ok(await post(who, '/bar/order/place', { orderId, items }), '点单')
+  }
+  const tmpId = ok(await post(who, '/bar/order/open', { tableId: tmpTableByTenant.get(who.tenantId), guests: 2, staffId: who.userId }), '开辅助桌')
+  ok(await post(who, '/bar/order/place', { orderId: tmpId, items }), '点单')
+  return ok(await post(who, '/bar/order/merge', { fromId: tmpId, toId: orderId }), '并入主桌')
+}
 const info = async (who, orderId) => ok(await get(who, '/bar/pay/info', { orderId }), '取账')
 // 单上某个套餐那一行（kind 1）的明细编号，收套餐券要带
 const setRow = async (owner, orderId, grouponId) => {
@@ -54,7 +69,8 @@ const settled = async (who, orderId) => { const x = await info(who, orderId); re
 // 一家店建桌台和酒
 const setup = async (shop, tables) => {
   const areaId = ok(await post(shop, '/bar/area/create', { name: '大厅' }), '建区域')
-  const ids = ok(await post(shop, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: tables, seats: 4 }), '建桌台')
+  const ids = ok(await post(shop, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: tables + 1, seats: 4 }), '建桌台')
+  tmpTableByTenant.set(shop.tenantId, ids.pop())
   const cat = ok(await post(shop, '/bar/category/create', { name: '酒水' }), '建分类')
   const mk = async (name, price) => ok(await post(shop, '/bar/product/create', { categoryId: cat, name, price }), '建商品')
   return { tables: ids, gt: await mk('金汤力', 6800), mojito: await mk('莫吉托', 5800), macallan: await mk('麦卡伦 12 年', 128000), fries: await mk('薯条', 3800) }

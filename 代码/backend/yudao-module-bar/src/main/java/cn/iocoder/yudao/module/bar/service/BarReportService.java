@@ -109,9 +109,74 @@ public class BarReportService {
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarProductSkuMapper skuMapper;
+    @Resource
     private BarAreaMapper areaMapper;
     @Resource
     private BarTableMapper tableMapper;
+
+    /** 1.4.0 Slice 6：收银日结内部单日财务快照（与 bizReport 严格同源 0 分误差，不卡 rpt_biz 报表看数权限） */
+    record DayFinancialSnap(long turnoverFen, long actualRevFen, long totalReceivedFen) {}
+
+    DayFinancialSnap computeDayFinancialSnapshot(LocalDate bizDate) {
+        LocalDate day = bizDate != null ? bizDate : bizDayService.today();
+        List<BarPaymentDO> payments = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .eq(BarPaymentDO::getBizDate, day)
+                .orderByAsc(BarPaymentDO::getId));
+        List<BarRefundDO> refunds = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getBizDate, day)
+                .orderByAsc(BarRefundDO::getId));
+        Set<Long> refPayIds = refunds.stream()
+                .filter(r -> r.getPaymentId() != null && r.getCountInRev() == null)
+                .map(BarRefundDO::getPaymentId)
+                .collect(Collectors.toSet());
+        Map<Long, BarPaymentDO> origPayById = new HashMap<>();
+        if (!refPayIds.isEmpty()) {
+            for (List<Long> chunk : chunks(refPayIds)) {
+                paymentMapper.selectBatchIds(chunk).forEach(p -> {
+                    if (p != null && p.getId() != null) {
+                        origPayById.put(p.getId(), p);
+                    }
+                });
+            }
+        }
+        long actualRev = 0L;
+        long memberSpend = 0L;
+        for (BarPaymentDO p : payments) {
+            long amt = nz(p.getAmount());
+            int m = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
+            if (m == BarPaymentDO.METHOD_MEMBER) {
+                memberSpend += amt;
+            } else if (p.countsInRevenue()) {
+                actualRev += amt;
+            }
+        }
+        for (BarRefundDO r : refunds) {
+            long amt = nz(r.getAmount());
+            int m = r.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : r.getMethod();
+            if (m == BarPaymentDO.METHOD_MEMBER) {
+                memberSpend -= amt;
+            } else {
+                BarPaymentDO orig = r.getPaymentId() == null ? null : origPayById.get(r.getPaymentId());
+                boolean inRev = r.getCountInRev() != null
+                        ? r.countsInRevenue()
+                        : (orig != null ? orig.countsInRevenue() : r.countsInRevenue());
+                if (inRev) {
+                    actualRev -= amt;
+                }
+            }
+        }
+        long cardTopup = memberTxnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                        .eq(BarMemberTxnDO::getBizDate, day)
+                        .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP, BarMemberTxnDO.TYPE_UNDO))
+                .stream()
+                .mapToLong(t -> nz(t.getPrincipalDelta()))
+                .sum();
+        long turnover = actualRev + memberSpend;
+        long totalReceived = actualRev + cardTopup;
+        return new DayFinancialSnap(turnover, actualRev, totalReceived);
+    }
 
     // =========================================================================
     // 1. #6 营业报表（GET /bar/report/biz）
@@ -138,10 +203,10 @@ public class BarReportService {
                 .le(BarRefundDO::getBizDate, range.to())
                 .orderByAsc(BarRefundDO::getId));
 
-        // 为老数据团购退款补齐原收款记录的 grouponPlatform / payMethodId / payMethodName
+        // 为老数据团购退款或 countInRev=null 退款补齐原收款记录的 grouponPlatform / payMethodId / payMethodName / countInRev
         Set<Long> refPayIds = refunds.stream()
                 .filter(r -> r.getPaymentId() != null && (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(r.getMethod())
-                        || r.getPayMethodId() == null))
+                        || r.getPayMethodId() == null || r.getCountInRev() == null))
                 .map(BarRefundDO::getPaymentId)
                 .collect(Collectors.toSet());
         Map<Long, BarPaymentDO> origPayById = new HashMap<>();
@@ -209,8 +274,10 @@ public class BarReportService {
             long amt = nz(r.getAmount());
             int m = r.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : r.getMethod();
             boolean isMem = m == BarPaymentDO.METHOD_MEMBER;
-            boolean inRev = r.countsInRevenue();
             BarPaymentDO orig = r.getPaymentId() == null ? null : origPayById.get(r.getPaymentId());
+            boolean inRev = r.getCountInRev() != null
+                    ? r.countsInRevenue()
+                    : (orig != null ? orig.countsInRevenue() : r.countsInRevenue());
             Integer gPlat = orig != null ? orig.getGrouponPlatform() : null;
             Long pmId = r.getPayMethodId() != null ? r.getPayMethodId() : (orig != null ? orig.getPayMethodId() : null);
             String pmName = r.getPayMethodName() != null ? r.getPayMethodName() : (orig != null ? orig.getPayMethodName() : null);
@@ -283,11 +350,12 @@ public class BarReportService {
         long turnover = actualRev + memberSpend;
         long totalReceived = actualRev + cardTopup;
 
-        // 结清记录：订单数与优惠让利（已自动剔除 creditPending=true）
+        // 结清记录：订单数与优惠让利（已自动剔除 creditPending=true；1.4.0 #14b 同步汇总独立列 voucherOff 防漏算）
         List<BarOrderSettleDO> settles = settleService.listByDates(range);
         int orderCount = 0;
         long rateOff = 0L;
         long reduceOff = 0L;
+        long voucherOff = 0L;
         long promoOff = 0L;
         long wipeOff = 0L;
         long memberPriceOff = 0L;
@@ -297,12 +365,13 @@ public class BarReportService {
             orderCount += sign;
             rateOff += (long) sign * nz(s.getRateOff());
             reduceOff += (long) sign * nz(s.getReduceOff());
+            voucherOff += (long) sign * nz(s.getVoucherOff());
             promoOff += (long) sign * nz(s.getPromoOff());
             wipeOff += (long) sign * nz(s.getWipeOff());
             memberPriceOff += (long) sign * nz(s.getMemberPriceOff());
             grouponOff += (long) sign * nz(s.getGrouponOff());
         }
-        long discountAmount = rateOff + reduceOff + promoOff + wipeOff + memberPriceOff + grouponOff;
+        long discountAmount = rateOff + reduceOff + voucherOff + promoOff + wipeOff + memberPriceOff + grouponOff;
 
         // 赠送、退单、退款汇总（复用 BarStatsService.losses 口径）
         BarStatsService.Losses losses = statsService.losses(range);
@@ -380,6 +449,7 @@ public class BarReportService {
         vo.setDiscountAmount(discountAmount);
         vo.setRateOff(rateOff);
         vo.setReduceOff(reduceOff);
+        vo.setVoucherOff(voucherOff);
         vo.setPromoOff(promoOff);
         vo.setWipeOff(wipeOff);
         vo.setMemberPriceOff(memberPriceOff);
@@ -408,7 +478,7 @@ public class BarReportService {
     // =========================================================================
 
     public GoodsSalesReportVO goodsSalesReport(String fromDateStr, String toDateStr, String modeRaw, String itemTypeRaw) {
-        requireReportAccess("商品售卖状况", "rpt_goods", "rpt_sales", "rpt_output");
+        requireReportAccess("商品状况", "rpt_goods", "rpt_sales", "rpt_output");
         LocalDate today = bizDayService.today();
         DateRange range = resolveRange(fromDateStr, toDateStr, today);
 
@@ -697,10 +767,10 @@ public class BarReportService {
         long filteredGross = 0L;
         long filteredNet = 0L;
         long filteredGift = 0L;
-        int summarySoldQty = 0;
-        int summaryGiftQty = 0;
-        int summaryCouponQty = 0;
-        int summaryTotalQty = 0;
+        long summarySoldQty = 0L;
+        long summaryGiftQty = 0L;
+        long summaryCouponQty = 0L;
+        long summaryTotalQty = 0L;
 
         Map<String, GoodsAcc> rowAccMap = new LinkedHashMap<>();
         Map<Long, CatAcc> catAccMap = new LinkedHashMap<>();
@@ -845,6 +915,9 @@ public class BarReportService {
                 acc.giftAmount += giftAmt;
 
                 CatAcc ca = catAccMap.computeIfAbsent(catId, k -> new CatAcc(catId, catName));
+                ca.soldQty += soldQty;
+                ca.giftQty += giftQty;
+                ca.couponQty += couponQty;
                 ca.totalQty += netTotalQty;
                 ca.grossAmount += grossAmt;
                 ca.netAmount += netAmt;
@@ -853,11 +926,30 @@ public class BarReportService {
             }
         }
 
-        // 5b) 出品口径（output 态：复用 BarOrderItemDO.countsForOps，纯单品拆包还原无套餐，同步扣除结清后退杯/退套餐）
+        // 5b) 出品口径（output 态：复用 BarOrderItemDO.countsForOps，纯单品拆包还原无套餐，
+        //     1.4.0 #1c / Helium P1-3：单支数量 100% 复用 BarStockService.accumulateLegacySettles 换算逻辑
+        //     [读 it.getUnitRatio()，老单空值回退 skuMap.get(skuId).getUnitRatio()，先扣退杯/退套再乘 ratio，绝不乘金额]）
         if (!salesMode) {
             filteredGross = summaryGross;
             filteredNet = summaryNet;
             filteredGift = summaryGift;
+            Set<Long> fallbackSkuIds = new HashSet<>();
+            for (ItemWithReplay ir : targetItems) {
+                BarOrderItemDO it = ir.item();
+                if (BarOrderItemDO.countsForOps(it)
+                        && (it.getUnitRatio() == null || it.getUnitRatio() < 1)
+                        && it.getSkuId() != null) {
+                    fallbackSkuIds.add(it.getSkuId());
+                }
+            }
+            Map<Long, BarProductSkuDO> skuMap = new HashMap<>();
+            for (List<Long> chunk : chunks(fallbackSkuIds)) {
+                skuMapper.selectBatchIds(chunk).forEach(sk -> {
+                    if (sk != null && sk.getId() != null) {
+                        skuMap.put(sk.getId(), sk);
+                    }
+                });
+            }
             for (ItemWithReplay ir : targetItems) {
                 BarOrderItemDO it = ir.item();
                 BarShareService.Replay replay = ir.replay();
@@ -951,10 +1043,18 @@ public class BarReportService {
                     continue;
                 }
 
-                summarySoldQty += soldQty;
-                summaryGiftQty += giftQty;
-                summaryCouponQty += couponQty;
-                summaryTotalQty += netTotalQty;
+                int ratio = it.getUnitRatio() != null && it.getUnitRatio() >= 1 ? it.getUnitRatio()
+                        : (it.getSkuId() != null && skuMap.containsKey(it.getSkuId()) && skuMap.get(it.getSkuId()).getUnitRatio() != null
+                        ? Math.max(1, skuMap.get(it.getSkuId()).getUnitRatio()) : 1);
+                long outSoldQty = (long) soldQty * ratio;
+                long outGiftQty = (long) giftQty * ratio;
+                long outCouponQty = (long) couponQty * ratio;
+                long outTotalQty = outSoldQty + outGiftQty + outCouponQty;
+
+                summarySoldQty += outSoldQty;
+                summaryGiftQty += outGiftQty;
+                summaryCouponQty += outCouponQty;
+                summaryTotalQty += outTotalQty;
 
                 String name = it.getProductName() == null || it.getProductName().isBlank() ? "未命名商品" : it.getProductName().trim();
                 Long rowProdId = it.getProductId() != null ? it.getProductId() : 0L;
@@ -962,16 +1062,19 @@ public class BarReportService {
 
                 GoodsAcc acc = rowAccMap.computeIfAbsent(key,
                         k -> new GoodsAcc(rowProdId, name, catId, catName, false, null));
-                acc.soldQty += soldQty;
-                acc.giftQty += giftQty;
-                acc.couponQty += couponQty;
-                acc.totalQty += netTotalQty;
+                acc.soldQty += outSoldQty;
+                acc.giftQty += outGiftQty;
+                acc.couponQty += outCouponQty;
+                acc.totalQty += outTotalQty;
                 acc.grossAmount += grossAmt;
                 acc.netAmount += netAmt;
                 acc.giftAmount += giftAmt;
 
                 CatAcc ca = catAccMap.computeIfAbsent(catId, k -> new CatAcc(catId, catName));
-                ca.totalQty += netTotalQty;
+                ca.soldQty += outSoldQty;
+                ca.giftQty += outGiftQty;
+                ca.couponQty += outCouponQty;
+                ca.totalQty += outTotalQty;
                 ca.grossAmount += grossAmt;
                 ca.netAmount += netAmt;
                 ca.giftAmount += giftAmt;
@@ -982,9 +1085,9 @@ public class BarReportService {
         // 6) 排序输出
         Comparator<GoodsAcc> rowComp = salesMode
                 ? Comparator.comparingLong((GoodsAcc a) -> a.netAmount).reversed()
-                .thenComparing(Comparator.comparingInt((GoodsAcc a) -> a.totalQty).reversed())
+                .thenComparing(Comparator.comparingLong((GoodsAcc a) -> a.totalQty).reversed())
                 .thenComparing(a -> a.name)
-                : Comparator.comparingInt((GoodsAcc a) -> a.totalQty).reversed()
+                : Comparator.comparingLong((GoodsAcc a) -> a.totalQty).reversed()
                 .thenComparing(a -> a.name);
 
         List<GoodsItemRow> rows = rowAccMap.values().stream()
@@ -1189,8 +1292,9 @@ public class BarReportService {
             }
         }
 
-        // 3) 支付方式名称 + 已结清订单的结清后退款精确合计（区分结清前超收退款 vs 结清后退款，杜绝误把退单前退款当成全退）
+        // 3) 支付方式名称、分渠道净已付 paidBreakdown（验券标「验券已付」）+ 已结清订单的结清后退款精确合计
         Map<Long, List<String>> methodNamesByOrder = new HashMap<>();
+        Map<Long, Map<String, PaidBreakdownAcc>> paidBreakdownByOrder = new HashMap<>();
         Set<Long> settledDayOrderIds = new HashSet<>();
         for (BarOrderDO o : dayOrders.values()) {
             if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
@@ -1209,6 +1313,7 @@ public class BarReportService {
                             if (!lbl.isEmpty() && !ms.contains(lbl)) {
                                 ms.add(lbl);
                             }
+                            accumulatePaidBreakdown(paidBreakdownByOrder.computeIfAbsent(p.getOrderId(), k -> new LinkedHashMap<>()), p);
                         });
             }
         }
@@ -1416,7 +1521,7 @@ public class BarReportService {
                 .sorted(Comparator.comparingLong((PhysTableAcc a) -> a.totalConsumeAmount).reversed()
                         .thenComparing(Comparator.comparingInt((PhysTableAcc a) -> a.mainSittingCount).reversed())
                         .thenComparing(a -> a.tableNo))
-                .map(acc -> toTableStatusRow(acc, methodNamesByOrder, nameCache))
+                .map(acc -> toTableStatusRow(acc, methodNamesByOrder, paidBreakdownByOrder, batchesByOrder, nameCache))
                 .toList();
 
         vo.setSummary(topSummary);
@@ -1430,7 +1535,7 @@ public class BarReportService {
     // =========================================================================
 
     public WaiterPerfReportVO waiterPerfReport(String fromDateStr, String toDateStr) {
-        requireReportAccess("服务员业绩报表", "rpt_staff");
+        requireReportAccess("点单业绩报表", "rpt_staff");
         LocalDate today = bizDayService.today();
         DateRange range = resolveRange(fromDateStr, toDateStr, today);
 
@@ -1575,7 +1680,7 @@ public class BarReportService {
     }
 
     public WaiterPerfDetailVO waiterPerfDetail(Long staffId, String fromDateStr, String toDateStr) {
-        requireReportAccess("服务员业绩报表", "rpt_staff");
+        requireReportAccess("点单业绩报表", "rpt_staff");
         if (staffId == null || staffId <= 0) {
             throw invalidParamException("请选择要查看的服务员");
         }
@@ -1585,7 +1690,7 @@ public class BarReportService {
         BarPermService.Perms curPerms = permService.current();
         Set<Long> allowedUsers = deptService.allowedDeptUserIds(curPerms);
         if (allowedUsers != null && !allowedUsers.contains(staffId)) {
-            throw exception(PERM_DENIED, "查看该服务员业绩明细");
+            throw exception(PERM_DENIED, "查看该点单业绩明细");
         }
 
         boolean perfModuleOn = moduleService.isOn(BarModules.PERF);
@@ -1883,12 +1988,18 @@ public class BarReportService {
 
         Map<Long, Boolean> batchPrepayMap = new HashMap<>();
         Map<Long, Boolean> batchCanceledMap = new HashMap<>();
+        Map<Long, List<BarOrderBatchDO>> batchesByOrder = new HashMap<>();
         for (List<Long> chunk : chunks(allActiveOrderIds)) {
             batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
-                            .in(BarOrderBatchDO::getOrderId, chunk))
+                            .in(BarOrderBatchDO::getOrderId, chunk)
+                            .orderByAsc(BarOrderBatchDO::getId))
                     .forEach(b -> {
                         batchPrepayMap.put(b.getId(), Boolean.TRUE.equals(b.getPrepayPending()));
-                        batchCanceledMap.put(b.getId(), Boolean.TRUE.equals(b.getPrepayCanceled()));
+                        boolean canceled = Boolean.TRUE.equals(b.getPrepayCanceled());
+                        batchCanceledMap.put(b.getId(), canceled);
+                        if (!canceled && b.getOrderId() != null) {
+                            batchesByOrder.computeIfAbsent(b.getOrderId(), k -> new ArrayList<>()).add(b);
+                        }
                     });
         }
 
@@ -1905,6 +2016,7 @@ public class BarReportService {
         }
 
         Map<Long, List<String>> methodNamesByOrder = new HashMap<>();
+        Map<Long, Map<String, PaidBreakdownAcc>> paidBreakdownByOrder = new HashMap<>();
         for (List<Long> chunk : chunks(allActiveOrderIds)) {
             paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                             .in(BarPaymentDO::getOrderId, chunk)
@@ -1916,6 +2028,7 @@ public class BarReportService {
                         if (!lbl.isEmpty() && !ms.contains(lbl)) {
                             ms.add(lbl);
                         }
+                        accumulatePaidBreakdown(paidBreakdownByOrder.computeIfAbsent(p.getOrderId(), k -> new LinkedHashMap<>()), p);
                     });
         }
 
@@ -2076,7 +2189,8 @@ public class BarReportService {
                                         continue;
                                     }
                                     tableConsume += meta.consumeAmount;
-                                    orderRows.add(toTableStatusOrderRow(meta, methodNamesByOrder.get(oid), nameCache));
+                                    orderRows.add(toTableStatusOrderRow(meta, methodNamesByOrder.get(oid),
+                                            paidBreakdownByOrder.get(oid), batchesByOrder.get(oid), nameCache));
                                 }
                                 orderRows.sort(Comparator.comparing((TableStatusOrderRow r) -> r.getOpenedAt() == null ? LocalDateTime.MIN : r.getOpenedAt())
                                         .thenComparing(TableStatusOrderRow::getOrderId).reversed());
@@ -2120,7 +2234,7 @@ public class BarReportService {
         return vo;
     }
 
-    private void loadOrdersInto(Collection<Long> ids, Map<Long, BarOrderDO> target) {
+    void loadOrdersInto(Collection<Long> ids, Map<Long, BarOrderDO> target) {
         if (ids == null || ids.isEmpty()) {
             return;
         }
@@ -2172,7 +2286,7 @@ public class BarReportService {
         return row;
     }
 
-    private DeptMetaIndex buildDeptMetaIndex() {
+    DeptMetaIndex buildDeptMetaIndex() {
         List<BarDeptDO> depts = deptService.listAllReadOnly();
         Map<Long, BarDeptDO> byId = new LinkedHashMap<>();
         for (BarDeptDO d : depts) {
@@ -2231,8 +2345,86 @@ public class BarReportService {
         return cur;
     }
 
+    static void accumulatePaidBreakdown(Map<String, PaidBreakdownAcc> target, BarPaymentDO p) {
+        if (p == null) {
+            return;
+        }
+        long net = Math.max(0L, (long) nz(p.getAmount()) - nz(p.getRefundedAmount()));
+        if (net <= 0L) {
+            return;
+        }
+        int m = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
+        boolean isGroupon = m == BarPaymentDO.METHOD_GROUPON;
+        String key;
+        String label;
+        Long pmId = isGroupon ? null : p.getPayMethodId();
+        if (isGroupon) {
+            key = "groupon";
+            label = "验券已付";
+        } else if (m == BarPaymentDO.METHOD_WECHAT) {
+            key = "m:1";
+            label = "微信已付";
+        } else if (m == BarPaymentDO.METHOD_ALIPAY) {
+            key = "m:2";
+            label = "支付宝已付";
+        } else if (m == BarPaymentDO.METHOD_CASH) {
+            key = "m:3";
+            label = "现金已付";
+        } else if (m == BarPaymentDO.METHOD_MEMBER) {
+            key = "m:5";
+            label = "会员卡已付";
+        } else {
+            String base = BarPayMethodService.displayName(p.getPayMethodName(), m, p.getGrouponPlatform());
+            key = p.getPayMethodId() != null ? ("id:" + p.getPayMethodId()) : ("name:" + base);
+            label = base.endsWith("已付") ? base : (base + "已付");
+        }
+        PaidBreakdownAcc acc = target.computeIfAbsent(key, k -> new PaidBreakdownAcc(label, m, pmId, isGroupon));
+        acc.amount += net;
+    }
+
+    private static List<PaidBreakdownRow> toPaidBreakdownRows(Map<String, PaidBreakdownAcc> map) {
+        if (map == null || map.isEmpty()) {
+            return List.of();
+        }
+        List<PaidBreakdownRow> list = new ArrayList<>(map.size());
+        for (PaidBreakdownAcc a : map.values()) {
+            if (a.amount > 0L) {
+                list.add(a.toRow());
+            }
+        }
+        return list;
+    }
+
+    private List<String> resolveOrderWaiterNames(BarOrderDO o, List<BarOrderBatchDO> batches, Map<Long, String> nameCache) {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        if (batches != null) {
+            for (BarOrderBatchDO b : batches) {
+                if (Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(b.getSelfOrder())) {
+                    names.add("客人自助");
+                } else if (b.getOrderedBy() != null) {
+                    String nm = userName(b.getOrderedBy(), nameCache);
+                    if (nm != null && !nm.isBlank()) {
+                        names.add(nm);
+                    }
+                }
+            }
+        }
+        if (names.isEmpty() && o.getOpenedBy() != null) {
+            String nm = userName(o.getOpenedBy(), nameCache);
+            if (nm != null && !nm.isBlank()) {
+                names.add(nm);
+            }
+        }
+        return new ArrayList<>(names);
+    }
+
     private TableStatusRow toTableStatusRow(PhysTableAcc acc,
                                             Map<Long, List<String>> methodNamesByOrder,
+                                            Map<Long, Map<String, PaidBreakdownAcc>> paidBreakdownByOrder,
+                                            Map<Long, List<BarOrderBatchDO>> batchesByOrder,
                                             Map<Long, String> nameCache) {
         TableStatusRow r = new TableStatusRow();
         r.setTableId(acc.tableId);
@@ -2252,17 +2444,51 @@ public class BarReportService {
         r.setSubOrderCount(acc.subOrderCount);
         r.setGuests(acc.guests);
 
+        // 全量聚合本桌所有有效订单（不受 TABLE_ORDERS_MAX 截断影响）：营销、点单人、分渠道净已付、结清状态
+        LinkedHashSet<String> tableStaffNames = new LinkedHashSet<>();
+        LinkedHashSet<String> tableWaiterNames = new LinkedHashSet<>();
+        Map<String, PaidBreakdownAcc> tablePaidMap = new LinkedHashMap<>();
+        boolean hasOpenOrder = false;
+        for (OrderWithMeta m : acc.orders) {
+            BarOrderDO o = m.order;
+            if (!Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
+                hasOpenOrder = true;
+            }
+            String stName = o.getStaffId() == null ? "自来客" : userName(o.getStaffId(), nameCache);
+            tableStaffNames.add(stName == null || stName.isBlank() ? "自来客" : stName);
+            tableWaiterNames.addAll(resolveOrderWaiterNames(o, batchesByOrder.get(o.getId()), nameCache));
+            Map<String, PaidBreakdownAcc> oBreak = paidBreakdownByOrder.get(o.getId());
+            if (oBreak != null) {
+                for (Map.Entry<String, PaidBreakdownAcc> e : oBreak.entrySet()) {
+                    PaidBreakdownAcc src = e.getValue();
+                    if (src.amount <= 0L) continue;
+                    PaidBreakdownAcc dst = tablePaidMap.computeIfAbsent(e.getKey(),
+                            k -> new PaidBreakdownAcc(src.label, src.method, src.payMethodId, src.groupon));
+                    dst.amount += src.amount;
+                }
+            }
+        }
+        r.setStaffNames(new ArrayList<>(tableStaffNames));
+        r.setWaiterNames(new ArrayList<>(tableWaiterNames));
+        r.setPaidBreakdown(toPaidBreakdownRows(tablePaidMap));
+        r.setHasOpenOrder(hasOpenOrder);
+        r.setSettled(!hasOpenOrder && acc.pendingPayAmount <= 0L && acc.creditAmount <= 0L);
+
         List<TableStatusOrderRow> orderRows = acc.orders.stream()
                 .sorted(Comparator.comparing((OrderWithMeta m) -> m.order.getOpenedAt() == null ? LocalDateTime.MIN : m.order.getOpenedAt())
                         .thenComparing(m -> m.order.getId()).reversed())
                 .limit(TABLE_ORDERS_MAX)
-                .map(m -> toTableStatusOrderRow(m, methodNamesByOrder.get(m.order.getId()), nameCache))
+                .map(m -> toTableStatusOrderRow(m, methodNamesByOrder.get(m.order.getId()),
+                        paidBreakdownByOrder.get(m.order.getId()), batchesByOrder.get(m.order.getId()), nameCache))
                 .toList();
         r.setOrders(orderRows);
         return r;
     }
 
-    private TableStatusOrderRow toTableStatusOrderRow(OrderWithMeta m, List<String> methodNames, Map<Long, String> nameCache) {
+    TableStatusOrderRow toTableStatusOrderRow(OrderWithMeta m, List<String> methodNames,
+                                              Map<String, PaidBreakdownAcc> paidBreakdownMap,
+                                              List<BarOrderBatchDO> batches,
+                                              Map<Long, String> nameCache) {
         BarOrderDO o = m.order;
         TableStatusOrderRow row = new TableStatusOrderRow();
         row.setOrderId(o.getId());
@@ -2274,6 +2500,8 @@ public class BarReportService {
         boolean settled = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus());
         row.setStatus(settled ? 1 : 0);
         row.setStaffName(o.getStaffId() == null ? "自来客" : userName(o.getStaffId(), nameCache));
+        row.setWaiterNames(resolveOrderWaiterNames(o, batches, nameCache));
+        row.setPaidBreakdown(toPaidBreakdownRows(paidBreakdownMap));
         row.setConsumeAmount(m.consumeAmount);
         row.setPaidAmount(m.paidAmount);
         row.setPendingPayAmount(m.pendingAmount);
@@ -2352,28 +2580,18 @@ public class BarReportService {
     // =========================================================================
 
     /**
-     * 1.3.0 Slice 5A：报表统一细权校验（先校验看板经营数据权限，再在岗位显式配置 workbenchModules 白名单时严格校验对应报表模块）
+     * 1.3.0 Slice 5A & 1.4.0 #18 (Helium P0-5)：报表统一细权校验。
+     * 显式配置 workbenchModules 白名单时严格按命中模块放行（不强卡 canSeeSales，缺项必拦）；未设白名单时回退 requireBoardData。
      */
-    private void requireReportAccess(String label, String... moduleIds) {
-        permService.requireBoardData();
-        BarPermService.Perms p = permService.current();
-        if (p == null || p.isOwner() || p.isReadOnly()) {
-            return;
-        }
-        BarPermService.ExtPerms ext = p.getExtPerms();
-        if (ext == null || ext.getWorkbenchModules() == null) {
-            return;
-        }
-        List<String> allowed = ext.getWorkbenchModules();
-        for (String mid : moduleIds) {
-            if (allowed.contains(mid)) {
-                return;
-            }
-        }
-        throw exception(PERM_DENIED, label);
+    void requireReportAccess(String label, String... moduleIds) {
+        permService.requireReportModule(label, moduleIds);
     }
 
-    private DateRange resolveRange(String fromStr, String toStr, LocalDate today) {
+    long effectiveMaxRangeDays() {
+        return Math.max(1L, Math.min(MAX_RANGE_DAYS_HARD_CAP, maxRangeDays));
+    }
+
+    DateRange resolveRange(String fromStr, String toStr, LocalDate today) {
         LocalDate from = parseDay(fromStr);
         LocalDate to = parseDay(toStr);
         if (from == null && to == null) {
@@ -2403,7 +2621,7 @@ public class BarReportService {
         return day;
     }
 
-    private static LocalDate parseDay(String raw) {
+    static LocalDate parseDay(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -2414,14 +2632,14 @@ public class BarReportService {
         }
     }
 
-    private String userName(Long uid, Map<Long, String> cache) {
+    String userName(Long uid, Map<Long, String> cache) {
         if (uid == null) {
             return "";
         }
         return cache.computeIfAbsent(uid, staffNameService::getNickname);
     }
 
-    private static String safeTableNo(String raw) {
+    static String safeTableNo(String raw) {
         return raw == null || raw.isBlank() ? "散客" : raw.trim();
     }
 
@@ -2429,7 +2647,7 @@ public class BarReportService {
         return v == null ? 0 : v;
     }
 
-    private static <T> List<List<T>> chunks(Collection<T> source) {
+    static <T> List<List<T>> chunks(Collection<T> source) {
         if (source == null || source.isEmpty()) {
             return List.of();
         }
@@ -2557,10 +2775,10 @@ public class BarReportService {
         final String categoryName;
         final boolean combo;
         final String comboSource;
-        int soldQty;
-        int giftQty;
-        int couponQty;
-        int totalQty;
+        long soldQty;
+        long giftQty;
+        long couponQty;
+        long totalQty;
         long grossAmount;
         long netAmount;
         long giftAmount;
@@ -2596,7 +2814,10 @@ public class BarReportService {
     private static final class CatAcc {
         final Long id;
         final String name;
-        int totalQty;
+        long soldQty;
+        long giftQty;
+        long couponQty;
+        long totalQty;
         long grossAmount;
         long netAmount;
         long giftAmount;
@@ -2612,6 +2833,9 @@ public class BarReportService {
             r.setId(id);
             r.setName(name);
             r.setItemCount(itemKeys.size());
+            r.setSoldQty(soldQty);
+            r.setGiftQty(giftQty);
+            r.setCouponQty(couponQty);
             r.setTotalQty(totalQty);
             r.setGrossAmount(grossAmount);
             r.setNetAmount(netAmount);
@@ -2620,10 +2844,35 @@ public class BarReportService {
         }
     }
 
+    static final class PaidBreakdownAcc {
+        final String label;
+        final int method;
+        final Long payMethodId;
+        final boolean groupon;
+        long amount;
+
+        PaidBreakdownAcc(String label, int method, Long payMethodId, boolean groupon) {
+            this.label = label;
+            this.method = method;
+            this.payMethodId = payMethodId;
+            this.groupon = groupon;
+        }
+
+        PaidBreakdownRow toRow() {
+            PaidBreakdownRow r = new PaidBreakdownRow();
+            r.setLabel(label);
+            r.setMethod(method);
+            r.setPayMethodId(payMethodId);
+            r.setGroupon(groupon);
+            r.setAmount(amount);
+            return r;
+        }
+    }
+
     private record ItemWithReplay(BarOrderItemDO item, BarShareService.Replay replay) {
     }
 
-    private record OrderWithMeta(
+    record OrderWithMeta(
             BarOrderDO order,
             long consumeAmount,
             long paidAmount,
@@ -2718,10 +2967,10 @@ public class BarReportService {
         }
     }
 
-    private record DeptMeta(Long id, String name, String fullPath, Long parentId, int depth, int sort) {
+    record DeptMeta(Long id, String name, String fullPath, Long parentId, int depth, int sort) {
     }
 
-    private static final class DeptMetaIndex {
+    static final class DeptMetaIndex {
         final Map<Long, DeptMeta> byId;
         final DeptMeta defaultMeta;
         final Map<Long, BarStaffDO> staffByUser;
@@ -2872,6 +3121,8 @@ public class BarReportService {
         private long discountAmount;
         private long rateOff;
         private long reduceOff;
+        /** 1.4.0 #14b：门店会员代金券抵扣总额（分） */
+        private long voucherOff;
         private long promoOff;
         private long wipeOff;
         private long memberPriceOff;
@@ -2948,10 +3199,10 @@ public class BarReportService {
         private long filteredNetAmount;
         /** 当前 itemType 筛选范围内赠送金额（分） */
         private long filteredGiftAmount;
-        private int totalSoldQty;
-        private int totalGiftQty;
-        private int totalCouponQty;
-        private int totalQty;
+        private long totalSoldQty;
+        private long totalGiftQty;
+        private long totalCouponQty;
+        private long totalQty;
         private List<GoodsCategoryRow> categories = List.of();
         private List<GoodsItemRow> items = List.of();
     }
@@ -2961,7 +3212,10 @@ public class BarReportService {
         private Long id;
         private String name;
         private int itemCount;
-        private int totalQty;
+        private long soldQty;
+        private long giftQty;
+        private long couponQty;
+        private long totalQty;
         private long grossAmount;
         private long netAmount;
         private long giftAmount;
@@ -2977,14 +3231,14 @@ public class BarReportService {
         private boolean combo;
         /** shop | groupon | null */
         private String comboSource;
-        /** 销售数量（正价/折扣售卖份数） */
-        private int soldQty;
+        /** 销售数量（sales 态为售卖份数；output 态为按 unitRatio 换算后的单支数量） */
+        private long soldQty;
         /** 赠送数量（手动/活动/例送，不含系统商品券核销） */
-        private int giftQty;
+        private long giftQty;
         /** 验券数量（团购套餐已核销份数 / 系统商品券核销份数） */
-        private int couponQty;
+        private long couponQty;
         /** 总数量 = soldQty + giftQty + couponQty */
-        private int totalQty;
+        private long totalQty;
         /** 折前金额（分） */
         private long grossAmount;
         /** 折后金额（分） */
@@ -3041,6 +3295,16 @@ public class BarReportService {
     }
 
     @Data
+    public static class PaidBreakdownRow {
+        private String label;
+        private int method;
+        private Long payMethodId;
+        private boolean groupon;
+        /** 该渠道净已付金额（分，已扣除同渠道退款） */
+        private long amount;
+    }
+
+    @Data
     public static class TableStatusRow {
         private Long tableId;
         private String tableNo;
@@ -3062,6 +3326,16 @@ public class BarReportService {
         /** 当日搭台子单数 */
         private int subOrderCount;
         private int guests;
+        /** 1.4.0 #7c：本桌涉及营销名单（无营销为「自来客」） */
+        private List<String> staffNames = List.of();
+        /** 1.4.0 #7b：本桌涉及点单人名单 */
+        private List<String> waiterNames = List.of();
+        /** 1.4.0 #7a：本桌各支付方式净已付明细（加总恒等于 paidAmount；验券标「验券已付」） */
+        private List<PaidBreakdownRow> paidBreakdown = List.of();
+        /** 1.4.0 #7d：当前是否存在未结清在座订单（用于区分混合态桌台「未结」与纯「签单未回」） */
+        private boolean hasOpenOrder;
+        /** 1.4.0 #7d：当前结清状态（true=本桌全部有效订单均已实结且无未回签单与待付） */
+        private boolean settled;
         private List<TableStatusOrderRow> orders = List.of();
     }
 
@@ -3078,6 +3352,10 @@ public class BarReportService {
         private int status;
         private String statusText;
         private String staffName;
+        /** 1.4.0 #7b：该单所有非取消轮次点单人名单 */
+        private List<String> waiterNames = List.of();
+        /** 1.4.0 #7a：该单各支付方式净已付明细（加总恒等于 paidAmount；验券标「验券已付」） */
+        private List<PaidBreakdownRow> paidBreakdown = List.of();
         private long consumeAmount;
         private long paidAmount;
         private long pendingPayAmount;

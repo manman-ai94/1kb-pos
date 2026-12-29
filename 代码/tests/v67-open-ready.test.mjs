@@ -38,7 +38,7 @@ const guestPost = (path, body) => call('POST', path, { body })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const hallT = () => { const t = halls.shift(); assert.ok(t, '大厅的桌不够用了'); return t }
 const boxT = () => { const t = boxes.shift(); assert.ok(t, '包厢的桌不够用了'); return t }
-const open = async (t, who = jie, extra = {}) => ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, ...extra }), '开台 ' + t.no)
+const open = async (t, who = jie, extra = {}) => ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, staffId: who.userId, ...extra }), '开台 ' + t.no)
 const place = async (id, productId = p.gt, quantity = 1, who = jie) => ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId, quantity }], requestId: rid() }), '点单')
 const cash = (id, amount, who = jie) => post(who, '/bar/pay/pay', { orderId: id, method: CASH, amount, clearTable: true, requestId: rid() })
 const order = async (id) => ok(await get(jie, '/bar/order/get', { id }), '取单')
@@ -233,16 +233,16 @@ test('③ 常用签单人：两家店互相看不到、删不了；名单不管�
   assert.equal((await post(A, '/bar/credit-signer/delete', { id: bWang })).code, SIGNER_GONE)
   assert.deepEqual(await signers(), mine, 'A 店的名单没动')
   assert.deepEqual(await signers(B), [{ id: bWang, name: '王总' }])
-  // 签单本身不看名单：不在名单里的名字照样签；名单里的人删了，签单记录还在
+  // 签单改按员工额度模型（v1.4.0 K3）：签单与老常用签单人名单独立；删名单不影响签单记录
   const tabs = async () => ok(await get(A, '/bar/pay/credit-list'), '签单账本')
   const o1 = await open(hallT()); await place(o1)
-  const t1 = ok(await post(jie, '/bar/pay/credit-sign', { orderId: o1, signer: '不在名单里的赵老板', requestId: rid() }), '手打一个不在名单里的名字')
+  const t1 = ok(await post(jie, '/bar/pay/credit-sign', { orderId: o1, creditStaffUserId: jie.userId, requestId: rid() }), '选员工签单')
   const o2 = await open(hallT()); await place(o2)
-  const t2 = ok(await post(jie, '/bar/pay/credit-sign', { orderId: o2, signer: '李姐', requestId: rid() }), '签名单里的李姐')
+  const t2 = ok(await post(jie, '/bar/pay/credit-sign', { orderId: o2, creditStaffUserId: A.userId, requestId: rid() }), '选店主签单')
   ok(await post(A, '/bar/credit-signer/delete', { id: mine.find((s) => s.name === '李姐').id }), '把李姐从名单里删掉')
   const list = await tabs()
-  assert.deepEqual([list.find((t) => t.id === t1).signer, list.find((t) => t.id === t2).signer, list.find((t) => t.id === t2).amount, list.find((t) => t.id === t2).settled], ['不在名单里的赵老板', '李姐', 6800, false], '签单记录一条没少、没变')
-  assert.ok(ok(await get(jie, '/bar/pay/credit-signers'), '以前签过单的人').includes('李姐'), '老接口照旧')
+  assert.deepEqual([list.find((t) => t.id === t1).signer, list.find((t) => t.id === t2).amount, list.find((t) => t.id === t2).settled], ['阿杰', 6800, false], '签单记录一条没少、没变')
+  assert.ok(ok(await get(jie, '/bar/pay/credit-signers'), '以前签过单的人').includes('阿杰'), '老接口照旧')
   assert.equal((await signers()).some((s) => s.name === '李姐'), false)
   // 最多 50 个
   const have = (await signers()).length
@@ -479,6 +479,7 @@ test('④ 换桌、并台不重复送也不丢；只剩例送的单能撤台、�
   assert.notEqual((await post(jie, '/bar/order/cancel', { id: k })).code, 0, '还有 1 杯金汤力，不能撤')
   const gt = all.find((i) => i.productId === p.gt)
   ok(await post(jie, '/bar/order/void-item', { itemId: gt.id, quantity: 1, reason: '不要了', requestId: rid() }), '退掉金汤力')
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(jie, '/bar/order/cancel', { id: k }), '只剩例送：能撤')
   assert.deepEqual(sql(`select status, total_amount, open_key is null from bar_order where tenant_id = ${A.tenantId} and id = ${k}`), ['2\t0\t1'], '单子作废、桌子空出来')
   assert.deepEqual(sql(`select quantity, void_quantity, gift_quantity, amount from bar_order_item where tenant_id = ${A.tenantId} and order_id = ${k} and open_gift = 1 order by id`), ['2\t2\t0\t0', '2\t2\t0\t0'], '例送的两行都标成退掉了')

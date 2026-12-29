@@ -145,10 +145,12 @@ test('Carbon 终审回归：P0-1 二级分摊按比例退款预演存酒拦截 +
   const p30 = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '小食30', price: 3000, status: 0, sort: 3 }), '建30元')
   const p40 = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '精酿洋酒40', price: 4000, status: 0, sort: 4 }), '建40元洋酒')
 
-  const o = ok(await post(A, '/bar/order/open', { tableId: t2, guests: 2 }), '开台测二级分摊')
-  // 员工 noCashStaff（ID 较大）点 20 + 30；店主 A（ID 较小）点 10 + 40
-  ok(await post(noCashStaff, '/bar/order/place', { orderId: o, items: [{ productId: p20, quantity: 1 }, { productId: p30, quantity: 1 }], requestId: rid() }), '员工点20+30')
+  // v1.4.0 K2：通过两张不同营销归属的桌并台构造同单两档归属人（ID 较小的店主 A 与 ID 较大的员工 noCashStaff）
+  const oOther = ok(await post(noCashStaff, '/bar/order/open', { tableId: t1, guests: 2, staffId: noCashStaff.userId }), '员工带台开t1')
+  ok(await post(noCashStaff, '/bar/order/place', { orderId: oOther, items: [{ productId: p20, quantity: 1 }, { productId: p30, quantity: 1 }], requestId: rid() }), '员工点20+30')
+  const o = ok(await post(A, '/bar/order/open', { tableId: t2, guests: 2, staffId: A.userId }), '店主带台开t2')
   ok(await post(A, '/bar/order/place', { orderId: o, items: [{ productId: p10, quantity: 1 }, { productId: p40, quantity: 1 }], requestId: rid() }), '店主点10+40')
+  ok(await post(A, '/bar/order/merge', { fromId: oOther, toId: o }), '并台构造两人二级分摊')
   const payId = ok(await post(A, '/bar/pay/pay', { orderId: o, method: 3, amount: 10000, clearTable: true, requestId: rid() }), '100元现结清台')
   ok(await post(A, '/bar/wine/store', {
     orderId: o, productId: p40, customerName: '碳审客', customerPhone: '13900009999',

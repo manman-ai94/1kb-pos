@@ -82,6 +82,7 @@ test('① 进行中的单：存了一瓶，店长退这瓶被拦（预览也写�
   // 店主作废那一瓶以后能退
   ok(await post(A, '/bar/wine/void', { id: w, reason: '客人不要了' }), '店主作废')
   ok(await voidItem(lead, line.id, 1), '作废以后能退')
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(A, '/bar/order/cancel', { id: o }), '退光了能撤台')
 })
 

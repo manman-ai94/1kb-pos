@@ -107,6 +107,19 @@ public class BarMemberController {
     public CommonResult<List<TxnVO>> txns(@RequestParam("cardId") Long cardId) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("看会员卡");
+        // Helium L3 P1-3：对齐显式 workbenchModules 白名单，拦截被剥夺全部会员模块的员工绕过 /txn-query 读取快照流水
+        BarPermService.Perms cur = permService.current();
+        if (!cur.isOwner() && !cur.isReadOnly()
+                && BarPermService.hasExplicitWbModules(cur)
+                && !BarPermService.hasWbModule(cur, "member_txn", "member_card", "member_list", "member_add", "topup")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "查看会员流水");
+        }
+        // Carbon L3 P1-1：职位开启 hideTopupAmount / hideOrderAmount 时同步遮罩变动金额与余额快照防差值反推
+        BarPermService.ExtPerms ext = cur.getExtPerms();
+        boolean hideTopup = !cur.isOwner() && ext != null && Boolean.TRUE.equals(ext.getHideTopupAmount());
+        boolean hideOrder = !cur.isOwner() && ext != null && Boolean.TRUE.equals(ext.getHideOrderAmount());
+        boolean hideBalance = hideTopup || hideOrder;
         Map<Long, String> names = new HashMap<>();
         List<BarMemberTxnDO> list = memberService.txns(cardId);
         // 1.0.13 #4：对缺少 tableNo 的历史消费/退款流水按 orderId 批量反查桌台号，确保交易流水消费记录完整显示桌台号
@@ -120,9 +133,19 @@ public class BarMemberController {
             TxnVO vo = new TxnVO();
             vo.setId(t.getId());
             vo.setType(t.getType());
-            vo.setPrincipalDelta(t.getPrincipalDelta());
-            vo.setGiftDelta(t.getGiftDelta());
+            int tp = t.getType() == null ? 0 : t.getType();
+            boolean maskAmt = (hideTopup && (tp == BarMemberTxnDO.TYPE_TOPUP || tp == BarMemberTxnDO.TYPE_UNDO || tp == BarMemberTxnDO.TYPE_MIGRATION_INIT))
+                    || (hideOrder && (tp == BarMemberTxnDO.TYPE_SPEND || tp == BarMemberTxnDO.TYPE_BACK));
+            vo.setAmountMasked(maskAmt);
+            vo.setBalanceMasked(hideBalance);
+            vo.setPrincipalDelta(maskAmt ? 0 : t.getPrincipalDelta());
+            vo.setGiftDelta(maskAmt ? 0 : t.getGiftDelta());
             vo.setPointsDelta(t.getPointsDelta() == null ? 0 : t.getPointsDelta());
+            vo.setAfterPrincipal(hideBalance ? null : t.getAfterPrincipal());
+            vo.setAfterGift(hideBalance ? null : t.getAfterGift());
+            vo.setAfterBalance(!hideBalance && t.getAfterPrincipal() != null && t.getAfterGift() != null
+                    ? (long) t.getAfterPrincipal() + (long) t.getAfterGift() : null);
+            vo.setAfterPoints(t.getAfterPoints());
             vo.setPayMethod(t.getPayMethod());
             vo.setPayMethodId(t.getPayMethodId());
             vo.setPayMethodName(t.getPayMethodName());
@@ -513,7 +536,7 @@ public class BarMemberController {
 
     @PostMapping("/coupon-template-save")
     @Operation(summary = "1.0.6 #6 / 1.0.10 今日-13 新增/修改礼品券模板（商品券支持多品打包全送）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('voucher')")
     public CommonResult<Long> couponTemplateSave(@Valid @RequestBody CouponTemplateSaveVO r) {
         moduleService.require(BarModules.MEMBER);
         List<BarCouponTemplateService.TemplateItem> itemList = r.getItems() == null ? null
@@ -542,7 +565,7 @@ public class BarMemberController {
 
     @PostMapping("/coupon-issue")
     @Operation(summary = "1.0.10 今日-11 / 1.0.11 #15 管理员手工给单人或批量会员发券（锁库存 + ridKeeper 幂等 + ISSUE_MANUAL 审计源）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('member_coupon')")
     public CommonResult<Integer> couponIssue(@Valid @RequestBody CouponIssueVO r) {
         moduleService.require(BarModules.MEMBER);
         List<BarMemberPresetService.TemplateDef> defs = r.getItems() == null ? List.of()
@@ -563,7 +586,7 @@ public class BarMemberController {
 
     @PostMapping("/coupon-template-toggle")
     @Operation(summary = "1.0.6 #6 启用/停用礼品券模板")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('voucher')")
     public CommonResult<Boolean> couponTemplateToggle(@Valid @RequestBody CouponTemplateToggleVO r) {
         moduleService.require(BarModules.MEMBER);
         couponTemplateService.toggle(r.getId(), Boolean.TRUE.equals(r.getEnabled()));
@@ -660,7 +683,7 @@ public class BarMemberController {
     }
 
     @GetMapping("/txn-query")
-    @Operation(summary = "1.0.10 今日-10 会员交易记录多维筛选查询（限31天 + 非店主脱敏 + 返回orderId）")
+    @Operation(summary = "1.0.10 今日-10 & 1.4.0 #9 会员交易记录多维筛选查询（限31天 + 类型/金额区间筛选 + 非店主脱敏 + 返回交易后余额快照与 undoStatus）")
     public CommonResult<List<BarMemberService.MemberTxnQueryRow>> txnQuery(
             @RequestParam(value = "startDate", required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate startDate,
             @RequestParam(value = "endDate", required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate endDate,
@@ -669,16 +692,30 @@ public class BarMemberController {
             @RequestParam(value = "tableNo", required = false) String tableNo,
             @RequestParam(value = "staffId", required = false) Long staffId,
             @RequestParam(value = "waiterName", required = false) String waiterName,
-            @RequestParam(value = "productName", required = false) String productName) {
+            @RequestParam(value = "productName", required = false) String productName,
+            @RequestParam(value = "txnType", required = false) String txnType,
+            @RequestParam(value = "minAmountFen", required = false) Long minAmountFen,
+            @RequestParam(value = "maxAmountFen", required = false) Long maxAmountFen) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("查会员交易记录");
-        boolean isOwner = permService.current().isOwner();
-        return success(memberService.queryTxns(startDate, endDate, customerName, phone, tableNo, staffId, waiterName, productName, isOwner));
+        BarPermService.Perms cur = permService.current();
+        if (!cur.isOwner() && !cur.isReadOnly()
+                && BarPermService.hasExplicitWbModules(cur)
+                && !BarPermService.hasWbModule(cur, "member_txn")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "查会员交易记录");
+        }
+        boolean isOwner = cur.isOwner();
+        BarPermService.ExtPerms ext = cur.getExtPerms();
+        boolean hideTopup = !isOwner && ext != null && Boolean.TRUE.equals(ext.getHideTopupAmount());
+        boolean hideOrder = !isOwner && ext != null && Boolean.TRUE.equals(ext.getHideOrderAmount());
+        return success(memberService.queryTxns(startDate, endDate, customerName, phone, tableNo, staffId, waiterName,
+                productName, txnType, minAmountFen, maxAmountFen, isOwner, hideTopup, hideOrder));
     }
 
     @PostMapping("/card-update")
     @Operation(summary = "1.0.6 #9b / 1.0.11 #7 修改会员姓名 / 手机号（1A 仅管理员且同事务迁券）/ 等级 / 价格类型 / 折扣 / 停用启用")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('member_card')")
     public CommonResult<Boolean> cardUpdate(@Valid @RequestBody CardUpdateVO r) {
         moduleService.require(BarModules.MEMBER);
         cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
@@ -690,7 +727,7 @@ public class BarMemberController {
 
     @PostMapping("/points-adjust")
     @Operation(summary = "1.0.6 #9b 手工调整会员积分（加/减，仅管理员或店主，不抵现金）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('member_card')")
     public CommonResult<Integer> pointsAdjust(@Valid @RequestBody PointsAdjustVO r) {
         moduleService.require(BarModules.MEMBER);
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
@@ -708,7 +745,7 @@ public class BarMemberController {
 
     @PostMapping("/manual-consume")
     @Operation(summary = "1.0.9 #22 会员列表手工消费扣减余额（先本后赠，仅管理员/店主且可经手现金，绝不虚增收款）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('member_card')")
     public CommonResult<Long> manualConsume(@Valid @RequestBody ManualConsumeVO r) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("会员余额扣减");
@@ -817,6 +854,12 @@ public class BarMemberController {
         private Integer principalDelta;
         private Integer giftDelta;
         private Integer pointsDelta;
+        private Integer afterPrincipal;
+        private Integer afterGift;
+        private Long afterBalance;
+        private Integer afterPoints;
+        private Boolean amountMasked;
+        private Boolean balanceMasked;
         private Integer payMethod;
         private Long payMethodId;
         private String payMethodName;

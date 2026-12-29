@@ -6,13 +6,14 @@ defineOptions({ options: { virtualHost: true } })
 // - 现金按钮右侧配现金金额填写框；点现金弹确认结账框；输入部分现金后微信/支付宝实时扣减显示剩余金额
 // - 点会员卡进入手机号查余额 + 短信验证码核验扣款
 import { computed, ref, watch } from 'vue'
-import { me, markStale } from '@/utils/session'
+import { me } from '@/utils/session'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGrouponNow } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, fetchPayMethods, payCustomMethod, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, fetchPayMethods, payCustomMethod, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import * as Api from '@/api/bar'
 import type { PayMethodItem } from '@/api/bar'
 import { yuan } from '../live/shared'
 import {
@@ -266,6 +267,7 @@ function promoRowCls(p: any): string {
 const cashInput = ref<string>('')
 const cashModal = ref<boolean>(false)
 const mixModal = ref<{ label: string; key: 'wx' | 'ali'; cash: number; rem: number } | null>(null)
+const undoPaidConfirm = ref<{ p: any; title: string; content: string } | null>(null)
 
 watch(() => [m.value && m.value.t && m.value.t.id, m.value && m.value.normalDue], () => {
   cashInput.value = ''
@@ -273,6 +275,7 @@ watch(() => [m.value && m.value.t && m.value.t.id, m.value && m.value.normalDue]
   mixModal.value = null
   wipeModal.value = false
   customPayModal.value = null
+  undoPaidConfirm.value = null
 })
 
 const dueNum = computed<number>(() => (m.value ? Math.max(0, Number(m.value.normalDue) || 0) : 0))
@@ -333,27 +336,24 @@ function openCheckoutGrouponVerify() {
 }
 function onTapUndoPaid(p: any) {
   if (!p || !hasRefundPerm.value || p.isDeposit) return
-  const title = p.isGroupon ? '撤销团购验券' : `撤销${p.label}收款`
+  const title = p.isCredit ? '撤销签单挂账' : p.isGroupon ? '撤销团购验券' : `撤销${p.label}收款`
   const amtTxt = fmt(p.netYuan)
-  const content = p.isGroupon
-    ? `请务必先前往美团 / 抖音商家后台同步撤销券码${p.couponCode ? '「' + p.couponCode + '」' : ''}！\n\n确认撤销本笔 ${amtTxt} 团购核销？（抵扣已点团购将恢复待核销；扫码新挂团购将自动作废）`
-    : p.method === 3
-      ? `确认撤销现金收款 ${amtTxt}？撤销后将从本班应有现金扣回，订单恢复待付 ${amtTxt}。`
-      : p.method === 5
-        ? `确认撤销会员卡扣款 ${amtTxt}？撤销后金额将原路退回会员卡余额，订单恢复待付 ${amtTxt}。`
-        : `确认撤销${p.label}收款 ${amtTxt}？撤销后订单恢复待付 ${amtTxt}（若非系统通道自动退款，请确认已手动原路退回客人）。`
-  uni.showModal({
-    title,
-    content,
-    confirmText: '确认撤销',
-    confirmColor: '#C4253D',
-    cancelText: '取消',
-    success: (res) => {
-      if (res.confirm) {
-        undoCheckoutPayment(p)
-      }
-    },
-  })
+  const content = p.isCredit
+    ? `确认撤销签单挂账 ${amtTxt}（挂账人：${p.creditStaffName || p.signer || '未知'}）？撤销后将释放挂账员工额度、冲红签单流水、回补库存占用，订单恢复待付 ${amtTxt}。`
+    : p.isGroupon
+      ? `请务必先前往美团 / 抖音商家后台同步撤销券码${p.couponCode ? '「' + p.couponCode + '」' : ''}！确认撤销本笔 ${amtTxt} 团购核销？（抵扣已点团购将恢复待核销；扫码新挂团购将自动作废）`
+      : p.method === 3
+        ? `确认撤销现金收款 ${amtTxt}？撤销后将从本班应有现金扣回，订单恢复待付 ${amtTxt}。`
+        : p.method === 5
+          ? `确认撤销会员卡扣款 ${amtTxt}？撤销后金额将原路退回会员卡余额，订单恢复待付 ${amtTxt}。`
+          : `确认撤销${p.label}收款 ${amtTxt}？撤销后订单恢复待付 ${amtTxt}（若非系统通道自动退款，请确认已手动原路退回客人）。`
+  undoPaidConfirm.value = { p, title, content }
+}
+async function doConfirmUndoPaid() {
+  const cur = undoPaidConfirm.value
+  if (!cur || live.busy) return
+  undoPaidConfirm.value = null
+  await undoCheckoutPayment(cur.p)
 }
 // 0.8.0 #6 仅联台合并结账时禁用拆笔输入；点击单笔订单（splitMode）允许输入现金组合结账
 const disableCashSplit = computed<boolean>(() => !!(m.value && m.value.linkedT))
@@ -426,6 +426,12 @@ function onTapCash() {
     if (dueNum.value <= 0) return showToast('这张单现在没有要收的现金', true)
     if (cashNum.value > 0 && cashNum.value < dueNum.value) return showToast('先点下面微信/支付宝收扫码那部分，到账后自动呼吧台收现金', true)
   }
+  // 1.4.0 #3：待付已归零（如代金券/已付全抵扣后待闭单）收银员直结免弹现金确认框
+  if (cashier.value && dueNum.value <= 0) {
+    cashInput.value = ''
+    confirmCashCheckout(0, 0)
+    return
+  }
   cashModal.value = true
 }
 
@@ -461,19 +467,9 @@ function onTapCredit() {
   if (m.value.linkedT) return showToast('联台合并结账不可直接签单，请先取消合并逐桌签单', true)
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
   if (live.on && !me.owner) {
+    // 1.4.0 #21（K3）：操作员只需具备结账收银+签单挂账按钮权限，不再强制操作员本人开通挂账额度（额度校验改归选中挂账员工）
     if (me.perms && me.perms.extPerms && me.perms.extPerms.tableCreditSign === false) {
       return showToast('当前职位未开通签单挂账权限，请联系店主', true)
-    }
-    if (!me.perms || !me.perms.creditSignEnabled) {
-      return showToast('你尚未开通挂账签单权限，请联系店主在员工设置中开启', true)
-    }
-    if (me.perms.creditSignCap != null) {
-      const leftFen = Math.max(0, Number(me.perms.creditSignCap) - Number(me.perms.creditInFlight || 0))
-      const dueFen = Math.round(dueNum.value * 100)
-      if (dueFen > leftFen) {
-        markStale()
-        return showToast(`超出个人挂账额度，可用剩余 ¥${(leftFen / 100).toFixed(2).replace(/\.00$/, '')}`, true)
-      }
     }
   }
   openCreditSignerModal(dueNum.value)
@@ -509,6 +505,21 @@ const voucherCashList = computed<MergedCouponGroup[]>(() =>
 )
 const orderWholeDueYuan = computed<number>(() =>
   (m.value && m.value.orderNormalDue != null ? Number(m.value.orderNormalDue) : Number(dueNum.value || 0)),
+)
+const orderMinDiffYuan = computed<number>(() =>
+  Math.max(0, Number((m.value && (m.value.orderMinDiff != null ? m.value.orderMinDiff : m.value.minDiff)) || 0)),
+)
+const orderGroupDueYuan = computed<number>(() =>
+  Math.max(0, Number((m.value && (m.value.orderGroupDue != null ? m.value.orderGroupDue : m.value.groupDue)) || 0)),
+)
+const orderAutoWipeYuan = computed<number>(() =>
+  Math.max(0, Number((m.value && (m.value.orderAutoWipeOff != null ? m.value.orderAutoWipeOff : m.value.autoWipeOff)) || 0)),
+)
+const orderVoucherCapYuan = computed<number>(() =>
+  Math.max(0, Math.round((orderWholeDueYuan.value + orderAutoWipeYuan.value - orderMinDiffYuan.value) * 100) / 100),
+)
+const canVoucherAutoSettle = computed<boolean>(() =>
+  orderMinDiffYuan.value <= 0 && orderGroupDueYuan.value <= 0,
 )
 const redeemedVouchers = computed<{ couponId: number; code: string; name?: string; discount: number }[]>(() =>
   (m.value && Array.isArray(m.value.redeemedVouchers) ? m.value.redeemedVouchers : []),
@@ -583,12 +594,15 @@ async function applyCheckoutVoucherCodes(codes: string[], confirmOverflow: boole
   }
   voucherRedeeming.value = true
   try {
-    const res = codes.length > 1 || confirmOverflow
-      ? await redeemVoucherBatchNow(codes, confirmOverflow)
-      : await redeemVoucherNow(codes[0])
+    const res = await redeemVoucherBatchNow(codes, confirmOverflow)
     if (res) {
       voucherConfirmOpen.value = false
       voucherConfirmGroup.value = null
+      voucherCode.value = ''
+      if ((res as any).autoSettled) {
+        voucherModal.value = false
+        return
+      }
       if (/^1\d{10}$/.test(lastVoucherQueriedPhone.value)) await queryVoucherByPhone(lastVoucherQueriedPhone.value)
     }
   } finally {
@@ -630,11 +644,12 @@ async function redeemVoucherGroup(g: MergedCouponGroup) {
   if (!g || !g.first || !g.codes.length || live.busy || voucherRedeeming.value) return
   const snapOid = live.on ? checkoutOrderId() : 0
   if (g.couponType === 2) {
-    if (orderWholeDueYuan.value <= 0) {
-      return showToast('本单非团购待付金额为 ¥0，无需再抵扣代金券', true)
+    if (orderVoucherCapYuan.value <= 0) {
+      return showToast('本单可抵扣非低消应付为 ¥0，无需再抵扣代金券', true)
     }
-    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, orderWholeDueYuan.value)
-    if (g.count > 1 || over > 0) {
+    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, orderVoucherCapYuan.value)
+    const willAutoSettle = canVoucherAutoSettle.value && orderVoucherCapYuan.value > 0 && yuan(Number(g.first.faceValue || 0)) >= orderVoucherCapYuan.value
+    if (g.count > 1 || over > 0 || willAutoSettle) {
       voucherConfirmSnapOid.value = snapOid
       voucherConfirmGroup.value = g
       voucherConfirmOpen.value = true
@@ -665,28 +680,29 @@ async function confirmRedeemVoucher() {
   if (live.busy || voucherRedeeming.value) return
   const code = voucherCode.value.trim().toUpperCase()
   if (!code) return showToast('请输入代金券券码', true)
-  if (orderWholeDueYuan.value <= 0) return showToast('本单非团购待付金额为 ¥0，无需再抵扣代金券', true)
-  // 若该码已在当前查出的券包中且面值超额，复用统一次级确认层提醒不找零
-  const hitCash = voucherCashList.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === code))
+  if (orderVoucherCapYuan.value <= 0) return showToast('本单可抵扣非低消应付为 ¥0，无需再抵扣代金券', true)
+  const snapOid = live.on ? checkoutOrderId() : 0
+  // 1.4.0 P1-3 / P2-3：手输券码未先查手机号时，实时拉取券元数据，确保溢额或自动结账必弹暗黑确认窗，严禁静默 confirmOverflow=true
+  let hitCash = voucherCashList.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === code))
+  if (!hitCash && live.on) {
+    const fetched = await Api.getMemberCoupons({ code }).catch(() => [])
+    const okOne = (fetched || []).find((x: any) => x && Number(x.status) === 0 && Number(x.couponType || 1) === 2)
+    if (okOne) {
+      const merged = mergeCoupons([okOne], state.menu || [])
+      if (merged.length) hitCash = merged[0]
+    }
+  }
   if (hitCash) {
-    const over = voucherOverflowAmount(Number(hitCash.first.faceValue || 0), 1, orderWholeDueYuan.value)
-    if (over > 0) {
-      voucherConfirmSnapOid.value = live.on ? checkoutOrderId() : 0
+    const over = voucherOverflowAmount(Number(hitCash.first.faceValue || 0), 1, orderVoucherCapYuan.value)
+    const willAutoSettle = canVoucherAutoSettle.value && orderVoucherCapYuan.value > 0 && yuan(Number(hitCash.first.faceValue || 0)) >= orderVoucherCapYuan.value
+    if (over > 0 || willAutoSettle) {
+      voucherConfirmSnapOid.value = snapOid
       voucherConfirmGroup.value = { ...hitCash, codes: [code], count: 1 }
       voucherConfirmOpen.value = true
       return
     }
   }
-  voucherRedeeming.value = true
-  try {
-    const res = await redeemVoucherNow(code)
-    if (res) {
-      voucherCode.value = ''
-      voucherModal.value = false
-    }
-  } finally {
-    voucherRedeeming.value = false
-  }
+  await applyCheckoutVoucherCodes([code], false, snapOid)
 }
 async function undoRedeemedVoucher(couponId: number) {
   if (live.busy || voucherRedeeming.value) return
@@ -701,7 +717,8 @@ async function undoRedeemedVoucher(couponId: number) {
 </script>
 
 <template>
-  <view v-if="m" class="flex-1 flex flex-col overflow-hidden fade-in">
+  <view v-if="m" class="flex-1 flex flex-col overflow-hidden relative">
+    <view class="flex-1 flex flex-col overflow-hidden fade-in">
     <view class="px-5 pt-1 pb-2.5 flex items-center justify-between gap-2 border-b border-white/[0.07]" style="padding-right:var(--cap-right, 112px)">
       <view class="flex items-center gap-2 min-w-0 flex-1">
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="onCheckoutBack()">‹</view>
@@ -811,7 +828,7 @@ async function undoRedeemedVoucher(couponId: number) {
               <view class="flex items-center gap-1.5 min-w-0">
                 <text v-if="m.linkedT && p.tableNo" class="text-[10px] text-[#9DA4B8] shrink-0">{{ p.tableNo }}</text>
                 <text class="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#CFD6E6] shrink-0">{{ p.label }}</text>
-                <text class="text-[#F3F4F8] truncate">{{ p.isGroupon && p.grouponName ? p.grouponName : p.isDeposit ? '预订预收定金' : (p.receivedByName ? p.receivedByName + '收' : '已收款') }}</text>
+                <text class="text-[#F3F4F8] truncate">{{ p.isCredit ? ('挂账人 ' + (p.creditStaffName || p.signer || '未知')) : p.isGroupon && p.grouponName ? p.grouponName : p.isDeposit ? '预订预收定金' : (p.receivedByName ? p.receivedByName + '收' : '已收款') }}</text>
                 <text v-if="p.paidAt" class="text-[10px] text-[#6A6E80] font-mono-num shrink-0">{{ p.paidAt }}</text>
               </view>
               <view v-if="p.isGroupon && p.couponCode" class="text-[10px] text-[#8E93A4] font-mono-num mt-0.5 truncate">券码 {{ p.couponCode }}</view>
@@ -823,7 +840,7 @@ async function undoRedeemedVoucher(couponId: number) {
                 class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478] text-center"
                 :data-qa="'checkout-undo-btn-' + p.id"
                 @click="onTapUndoPaid(p)"
-              >{{ p.isGroupon ? '撤销验券' : '撤销' }}</view>
+              >{{ p.isCredit ? '撤销签单' : p.isGroupon ? '撤销验券' : '撤销' }}</view>
               <text v-else-if="p.isDeposit" class="text-[10px] text-[#6A6E80]">定金</text>
             </view>
           </view>
@@ -988,6 +1005,7 @@ async function undoRedeemedVoucher(couponId: number) {
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
         <view v-if="cashier" class="as-btn k63-pay-sub" @click="onTapCredit()">签单挂账</view>
       </view>
+    </view>
     </view>
 
     <!-- 1.0.14 #2 & v1.1.2 #3 结账页多活动叠加选择抽屉（支持主/联桌切换 + 团购恒不参加） -->
@@ -1188,10 +1206,26 @@ async function undoRedeemedVoucher(couponId: number) {
       </view>
     </view>
 
+    <!-- 1.4.0 结账页撤销已入账记录自定义暗黑确认窗（替换系统 uni.showModal） -->
+    <view v-if="undoPaidConfirm" class="k63-cfm-mask" data-qa="checkout-undo-paid-modal">
+      <view class="absolute inset-0 bg-black/80" @click="undoPaidConfirm = null"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F4F6FA]">{{ undoPaidConfirm.title }}</view>
+        <view class="text-xs text-[#CFD6E6] leading-relaxed">{{ undoPaidConfirm.content }}</view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="undoPaidConfirm = null">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="checkout-undo-paid-confirm" @click="doConfirmUndoPaid()">确认撤销</view>
+        </view>
+      </view>
+    </view>
+
     <CouponRedeemConfirmModal
       :open="voucherConfirmOpen"
       :group="voucherConfirmGroup"
       :table-unpaid="orderWholeDueYuan"
+      :min-diff="orderMinDiffYuan"
+      :group-due="orderGroupDueYuan"
+      :auto-wipe-off="orderAutoWipeYuan"
       :busy="voucherRedeeming || live.busy"
       @close="voucherConfirmOpen = false; voucherConfirmGroup = null"
       @confirm="onVoucherConfirmSubmit"

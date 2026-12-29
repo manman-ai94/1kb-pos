@@ -40,7 +40,7 @@ async function settleCase(items, { cardAmt = 0, cashAmt = 0, cardId } = {}) {
   const name = '员工' + (++n)
   const who = await addStaff(A, name, {})
   const t = table()
-  const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, staffId: who.userId }), '开台')
   ok(await post(who, '/bar/order/place', { orderId: id, items: items.map(([productId, quantity]) => ({ productId, quantity })), requestId: rid() }), '点单')
   let cardPay = null, cashPay = null
   if (cardAmt > 0) {
@@ -247,7 +247,7 @@ test('改商品"是否计提"只影响之后结清的单', async () => {
 test('#11 服务员点单业绩：计提 / 不计提金额、单品固定提成（送的、退的份数不计；结清后改开关不动）', async () => {
   const who = await addStaff(A, '点单小李', {})
   const t = table()
-  const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, staffId: who.userId }), '开台')
   ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId: p.craft, quantity: 3 }, { productId: p.beer, quantity: 1 }, { productId: p.cig, quantity: 1 }], requestId: rid() }), '点单')
   const items = ok(await get(jie, '/bar/order/get', { id }), '取单').batches.flatMap((b) => b.items)
   const craft = items.find((i) => i.productId === p.craft).id
@@ -266,7 +266,7 @@ test('#11 服务员点单业绩：计提 / 不计提金额、单品固定提成�
   ok(await put(A, '/bar/product/update', { ...cig, commissionable: false }), '改回去')
   // 全退：份数全退掉，固定提成归 0
   const t2 = table()
-  const id2 = ok(await post(who, '/bar/order/open', { tableId: t2.id, guests: 1 }), '再开一台')
+  const id2 = ok(await post(who, '/bar/order/open', { tableId: t2.id, guests: 1, staffId: who.userId }), '再开一台')
   ok(await post(who, '/bar/order/place', { orderId: id2, items: [{ productId: p.craft, quantity: 1 }], requestId: rid() }), '点一杯特调')
   const it2 = ok(await get(jie, '/bar/order/get', { id: id2 }), '取单').batches.flatMap((b) => b.items)[0].id
   w = await waiter()
@@ -283,7 +283,7 @@ test('两店隔离：A 店改的开关不影响 B 店结清；B 店看不到 A �
   const bCat = ok(await post(B, '/bar/category/create', { name: '酒水' }), 'B 建分类')
   const bBeer = ok(await post(B, '/bar/product/create', { categoryId: bCat, name: '精酿', price: 6000 }), 'B 建商品')
   const bWho = await addStaff(B, 'B 店员', {})
-  const id = ok(await post(bWho, '/bar/order/open', { tableId: bt, guests: 1 }), 'B 开台')
+  const id = ok(await post(bWho, '/bar/order/open', { tableId: bt, guests: 1, staffId: bWho.userId }), 'B 开台')
   ok(await post(bWho, '/bar/order/place', { orderId: id, items: [{ productId: bBeer, quantity: 1 }], requestId: rid() }), 'B 点单')
   ok(await post(B, '/bar/pay/pay', { orderId: id, method: CASH, amount: 6000, clearTable: true, requestId: rid() }), 'B 现金结清')
   const r = ok(await get(B, '/bar/work/team-rank', { range: 'today' }), 'B 排行').staff.find((s) => s.name === 'B 店员')
@@ -300,10 +300,11 @@ test('签单没回款不计；回款那天按回款那一刻的开关、回款�
   const name = '员工签单'
   const who = await addStaff(A, name, {})
   const t = table()
-  const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  const id = ok(await post(who, '/bar/order/open', { tableId: t.id, guests: 2, staffId: who.userId }), '开台')
   ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '点单')
-  const tab = ok(await post(jie, '/bar/pay/credit-sign', { orderId: id, signer: '王总', requestId: rid() }), '签单')
-  assert.equal(await rowOf(name), undefined, '没回款：排行里没有他（不计业绩）')
+  const tab = ok(await post(jie, '/bar/pay/credit-sign', { orderId: id, creditStaffUserId: jie.userId, requestId: rid() }), '签单')
+  const beforeRepayRow = await rowOf(name)
+  assert.deepEqual([beforeRepayRow?.amount || 0, beforeRepayRow?.salesAmount || 0, beforeRepayRow?.effectiveAmount || 0, beforeRepayRow?.orderCount || 0], [0, 0, 0, 0], '没回款：不计业绩与单数（仅可记订台数）')
   // 回款之前老板把现金改成不计提：回款按回款那一刻的开关冻结
   await saveRules({ ...DEFAULT, cash: false })
   const tabs = ok(await get(jie, '/bar/pay/credit-list'), '签单账本')

@@ -167,9 +167,14 @@ export function v63CalcStaffPerf(p) {
 export function v63ComputeTeam(d = v63Data()) {
   const rank = live.on && state.teamRank && state.teamRank.key === state.bossRange ? state.teamRank : null
   const list = rank ? rank.staff : v63Team(d)
-  // 0.9.4 #4 真数据按有效业绩排（没有有效业绩的退回实收业绩），同额按充值业绩；演示数据照旧按实收业绩
+  // 0.9.4 #4 & 1.4.0 #6b：真实员工按有效业绩排（同额按充值业绩），「自来客」(uid===0) 独立排末尾不占真实员工排名位
   const key = (x) => (rank && x.effAmt != null ? x.effAmt : x.amt) || 0
-  return (list || []).map(v63CalcStaffPerf).sort((a, b) => (key(b) - key(a)) || ((b.topupAmt || 0) - (a.topupAmt || 0)))
+  return (list || []).map(v63CalcStaffPerf).sort((a, b) => {
+    const aWalk = a && Number(a.uid) === 0 ? 1 : 0
+    const bWalk = b && Number(b.uid) === 0 ? 1 : 0
+    if (aWalk !== bWalk) return aWalk - bWalk
+    return (key(b) - key(a)) || ((b.topupAmt || 0) - (a.topupAmt || 0))
+  })
 }
 
 /** 这一段一共订了几桌、每个人订了几桌。真数据是后端排行接口给的；演示数据照母本数今晚的预订 */

@@ -670,8 +670,8 @@ public class BarComboService {
         if (comboProd == null || !Objects.equals(comboProd.getProductType(), BarProductDO.TYPE_COMBO)) {
             throw exception(PRODUCT_NOT_EXISTS);
         }
-        if (comboQty < 1 || comboQty > 99) {
-            throw invalidParamException("套餐下单份数须在 1 到 99 之间");
+        if (comboQty < 1 || comboQty > BarOrderService.MAX_ITEM_QUANTITY) {
+            throw invalidParamException("套餐下单份数须在 1 到 " + BarOrderService.MAX_ITEM_QUANTITY + " 之间");
         }
         if (!Objects.equals(comboProd.getStatus(), BarProductDO.STATUS_ON_SALE)
                 || Boolean.FALSE.equals(comboProd.getAllowSale())

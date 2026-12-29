@@ -79,6 +79,7 @@ test('#5 全退并手动全额退款后，撤台清台畅通不卡死', async ()
   const sub = ok(await post(A, '/bar/order/void-submit', { itemId: item1.id, quantity: 1, reason: '点错了', requestId: rid() }), '直接退品')
   assert.equal(sub.mode, 'voided')
   ok(await post(A, '/bar/pay/refund', { paymentId: payId, amount: 10000, reason: '原路退现金', requestId: rid() }), '退回100')
+  ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '允许全退后结单撤台')
   ok(await post(A, '/bar/order/cancel', { id: orderId }), '全退全退钱后顺利撤台')
 })
 

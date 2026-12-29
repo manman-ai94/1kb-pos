@@ -379,7 +379,6 @@ public class BarCashCallService {
     public List<Line> open() {
         List<BarLiveEventDO> events = eventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
                 .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
-                .ge(BarLiveEventDO::getCreateTime, LocalDateTime.now().minusHours(24))
                 .orderByAsc(BarLiveEventDO::getId).last("LIMIT 200"));
         List<Line> out = new ArrayList<>();
         for (BarLiveEventDO e : events) {
@@ -419,8 +418,7 @@ public class BarCashCallService {
     /** 这几张单里哪些挂着有效待收现金（桌台页给桌子打标用；1.0.1 Helium P1-#3 与 open() 口径对齐，剔除已付清或实际应呼为 0 的单） */
     public List<Long> calledOrderIds() {
         List<BarLiveEventDO> events = eventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
-                .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
-                .ge(BarLiveEventDO::getCreateTime, LocalDateTime.now().minusHours(24)));
+                .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN));
         List<Long> out = new ArrayList<>();
         for (BarLiveEventDO e : events) {
             if (e.getOrderId() == null || out.contains(e.getOrderId())) {

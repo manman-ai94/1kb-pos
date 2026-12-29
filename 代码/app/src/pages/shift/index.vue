@@ -272,6 +272,10 @@ const cells = computed<Cell[]>(() => {
       moneyCell('reduce', '减免', x.reduceAmount, `${count(x.reduceCount)} 单`),
       moneyCell('wipe', '抹零', x.wipeAmount, `${count(x.wipeCount)} 单`)
     )
+    // 1.4.0 Slice 5：门店代金券独立单列（有才多这一格，与减免不混算）
+    const vchAmt = x.voucherAmount || 0
+    const vchCnt = x.voucherCount || 0
+    if (vchAmt || vchCnt) list.push(moneyCell('voucher', '代金券', vchAmt, `${count(vchCnt)} 单`))
     // 预设优惠（整改 D）：用了几次、一共让了多少（打折满减加上按优惠送的酒；反结账冲掉的是负的）。用过才多这一格
     const promoAmt = x.promoAmount || 0
     const promoCnt = x.promoCount || 0

@@ -38,8 +38,21 @@ const saveRule = async (shop, body) => {
   await sleep(2100)
   return r
 }
-const open = async (who, tableId) => ok(await post(who, '/bar/order/open', { tableId, guests: 2 }), '开台')
-const place = async (who, orderId, items) => ok(await post(who, '/bar/order/place', { orderId, items }), '点单')
+const orderOwner = new Map()
+const tmpTableByTenant = new Map()
+const open = async (who, tableId) => {
+  const id = ok(await post(who, '/bar/order/open', { tableId, guests: 2, staffId: who.userId }), '开台')
+  orderOwner.set(id, who.userId)
+  return id
+}
+const place = async (who, orderId, items) => {
+  if (orderOwner.get(orderId) === who.userId || !tmpTableByTenant.has(who.tenantId)) {
+    return ok(await post(who, '/bar/order/place', { orderId, items }), '点单')
+  }
+  const tmpId = ok(await post(who, '/bar/order/open', { tableId: tmpTableByTenant.get(who.tenantId), guests: 2, staffId: who.userId }), '开辅助桌')
+  ok(await post(who, '/bar/order/place', { orderId: tmpId, items }), '点单')
+  return ok(await post(who, '/bar/order/merge', { fromId: tmpId, toId: orderId }), '并入主桌')
+}
 const detail = async (who, id) => ok(await get(who, '/bar/order/get', { id }), '取订单')
 const itemsOf = async (who, id) => (await detail(who, id)).batches.flatMap((b) => b.items)
 const info = async (who, orderId) => ok(await get(who, '/bar/pay/info', { orderId }), '取账')
@@ -77,7 +90,8 @@ function xlsxText(buf) {
 // 一家店建桌台、分类和酒
 const setup = async (shop, tables = 8) => {
   const areaId = ok(await post(shop, '/bar/area/create', { name: '大厅' }), '建区域')
-  const ids = ok(await post(shop, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: tables, seats: 4 }), '建桌台')
+  const ids = ok(await post(shop, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: tables + 1, seats: 4 }), '建桌台')
+  tmpTableByTenant.set(shop.tenantId, ids.pop())
   const sign = ok(await post(shop, '/bar/category/create', { name: '招牌' }), '建分类')
   const snack = ok(await post(shop, '/bar/category/create', { name: '小食' }), '建分类')
   const mk = async (categoryId, name, price) => ok(await post(shop, '/bar/product/create', { categoryId, name, price }), '建商品')

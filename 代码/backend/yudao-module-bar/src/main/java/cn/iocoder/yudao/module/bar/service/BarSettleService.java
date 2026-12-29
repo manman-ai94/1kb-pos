@@ -127,7 +127,8 @@ public class BarSettleService {
         s.setReduceAmount(reduce);
         s.setWipeZero(wipe);
         s.setRateOff(offs.rateOff());
-        s.setReduceOff(Math.addExact(offs.reduceOff(), offs.voucherOff()));
+        s.setReduceOff(offs.reduceOff());
+        s.setVoucherOff(offs.voucherOff());
         s.setPromoOff(offs.promoOff());
         s.setMemberPriceCardId(order.getMemberPriceCardId());
         s.setMemberPriceOff(memberPriceOff);
@@ -231,6 +232,7 @@ public class BarSettleService {
         v.setRefId(settle.getId());
         v.setGrouponAmount(nz(settle.getGrouponAmount()));
         v.setGrouponOff(nz(settle.getGrouponOff()));
+        v.setVoucherOff(nz(settle.getVoucherOff()));
         v.setPromoOff(nz(settle.getPromoOff()));
         v.setPromosJson(settle.getPromosJson() == null ? null : new ArrayList<>(settle.getPromosJson()));
         v.setMemberPriceOff(nz(settle.getMemberPriceOff()));

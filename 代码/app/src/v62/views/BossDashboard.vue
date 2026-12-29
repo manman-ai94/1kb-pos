@@ -362,7 +362,7 @@ function openTableReportOrModal() {
 function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
   if (live.on) {
     if (!view.boardData || !canAccessWbFeature('rpt_goods')) {
-      showToast('当前职位未授权查看商品售卖报表', true)
+      showToast('当前职位未授权查看商品状况报表', true)
       return
     }
     const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()
@@ -381,7 +381,7 @@ function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
 function openWaiterReportOrModal() {
   if (live.on) {
     if (!view.boardData || !canAccessWbFeature('rpt_staff')) {
-      showToast('当前职位未授权查看服务员业绩报表', true)
+      showToast('当前职位未授权查看点单业绩报表', true)
       return
     }
     const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()

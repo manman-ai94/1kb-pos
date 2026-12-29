@@ -9,7 +9,7 @@ import { closeShopScreen } from '../../v62/shopBridge'
 import {
   live,
   whoNow,
-  shopCan,
+  shopCanModule,
   loadShopTimeWindows,
   shopSaveTimeWindow,
   shopToggleTimeWindow,
@@ -18,7 +18,7 @@ import {
 
 const state = coreState as any
 const shop = computed(() => (state.shop && state.shop.who === whoNow() ? state.shop : { cats: [], products: [], timeWindows: [] }))
-const isAdmin = computed(() => shopCan())
+const isAdmin = computed(() => shopCanModule('time_window'))
 const cats = computed<any[]>(() => shop.value.cats || [])
 const products = computed<any[]>(() => (shop.value.products || []).filter((p: any) => p && !p.off))
 const rules = computed<any[]>(() => shop.value.timeWindows || [])

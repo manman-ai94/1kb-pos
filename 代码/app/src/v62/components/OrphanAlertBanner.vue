@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 1.0.0 Batch 1（2A）：门店老板/店长工作台孤儿单（通道已扣款但本地未入账）显著告警条 + 二次确认一键原路退回
 defineOptions({ options: { virtualHost: true } })
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { live } from '../live'
@@ -86,8 +86,18 @@ watch(
   },
 )
 
+function onOrphanReload(opts?: any) {
+  loadOrphans()
+  if (opts && opts.expand) expanded.value = true
+}
+
 onMounted(() => {
   loadOrphans()
+  uni.$on('bar-orphan-reload', onOrphanReload)
+})
+
+onUnmounted(() => {
+  uni.$off('bar-orphan-reload', onOrphanReload)
 })
 
 defineExpose({ reload: loadOrphans })

@@ -354,7 +354,7 @@ public class BarTableRuleService {
                     - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity())
                     - (it.getGiftQuantity() == null ? 0 : it.getGiftQuantity()));
             if (live > 0) {
-                alreadyByProd.merge(it.getProductId(), live, Integer::sum);
+                alreadyByProd.merge(it.getProductId(), live, BarOrderService::safeAddQty);
             }
         }
         for (Long pid : hitPids) {
@@ -362,7 +362,7 @@ public class BarTableRuleService {
             int released = releasedQtyByProduct == null ? 0 : Math.max(0, releasedQtyByProduct.getOrDefault(pid, 0));
             int already = Math.max(0, alreadyByProd.getOrDefault(pid, 0) - released);
             int adding = batchQtyByProduct.getOrDefault(pid, 0);
-            if (already + adding > maxQty) {
+            if ((long) already + adding > maxQty) {
                 int canMore = Math.max(0, maxQty - already);
                 throw exception(TABLE_PRODUCT_LIMIT_EXCEEDED, resolveProductName(pid, prodCache), maxQty, already, canMore);
             }

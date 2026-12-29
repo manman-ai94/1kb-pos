@@ -47,14 +47,14 @@ public class BarGrouponController {
 
     @PostMapping("/create")
     @Operation(summary = "新建一个团购项目（套餐或代金券）。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('voucher')")
     public CommonResult<Long> create(@Valid @RequestBody SaveVO reqVO) {
         return success(grouponService.create(toDO(reqVO)));
     }
 
     @PutMapping("/update")
     @Operation(summary = "改一个团购项目，平台、名称、价钱、内容整条覆盖；类型不能改；启用、排序不传就不变。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('voucher')")
     public CommonResult<Boolean> update(@Valid @RequestBody SaveVO reqVO) {
         grouponService.update(toDO(reqVO));
         return success(true);
@@ -62,7 +62,7 @@ public class BarGrouponController {
 
     @PutMapping("/update-enabled")
     @Operation(summary = "启用或停用一个团购项目。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('voucher')")
     public CommonResult<Boolean> updateEnabled(@Valid @RequestBody EnableVO reqVO) {
         grouponService.setEnabled(reqVO.getId(), reqVO.getEnabled());
         return success(true);
@@ -70,7 +70,7 @@ public class BarGrouponController {
 
     @DeleteMapping("/delete")
     @Operation(summary = "删一个团购项目（标记删除，旧单上照样显示名字）。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('voucher')")
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         grouponService.delete(id);
         return success(true);

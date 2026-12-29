@@ -61,7 +61,7 @@ public class BarOutputService {
                         .ge(BarOrderBatchDO::getBizDate, range.from()).le(BarOrderBatchDO::getBizDate, range.to()))
                 .stream()
                 .filter(b -> !Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled()))
-                .map(BarOrderBatchDO::getId).toList());
+                .toList());
     }
 
     /** 某一班里出了多少：按每一轮下单记下的班次 */
@@ -73,14 +73,20 @@ public class BarOutputService {
                         .eq(BarOrderBatchDO::getShiftId, shiftId))
                 .stream()
                 .filter(b -> !Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled()))
-                .map(BarOrderBatchDO::getId).toList());
+                .toList());
     }
 
     /** 这几轮下单里出了多少 */
-    private Board count(List<Long> batchIds) {
+    private Board count(List<BarOrderBatchDO> batches) {
         Board board = new Board();
-        if (batchIds.isEmpty()) {
+        if (batches.isEmpty()) {
             return board;
+        }
+        Map<Long, BarOrderBatchDO> batchMap = new HashMap<>();
+        List<Long> batchIds = new ArrayList<>(batches.size());
+        for (BarOrderBatchDO b : batches) {
+            batchMap.put(b.getId(), b);
+            batchIds.add(b.getId());
         }
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .in(BarOrderItemDO::getBatchId, batchIds).orderByAsc(BarOrderItemDO::getId));
@@ -114,8 +120,12 @@ public class BarOutputService {
             p.quantity += out;
             p.giftQuantity += gift;
             p.voidMadeQuantity += voidMade;
-            // 份数记在点单的人头上
-            row(staff, item.getOrderedBy() == null ? SELF_ORDER : item.getOrderedBy()).quantity += out;
+            // 份数记在实际点单人（batch.orderedBy）头上；1.4.0 K2 item.orderedBy 专职营销归属，不再混用；客人自助轮次固定归 SELF_ORDER
+            BarOrderBatchDO batch = item.getBatchId() == null ? null : batchMap.get(item.getBatchId());
+            Long placer = (batch != null && Boolean.TRUE.equals(batch.getSelfOrder()))
+                    ? SELF_ORDER
+                    : (batch != null ? batch.getOrderedBy() : item.getOrderedBy());
+            row(staff, (placer == null || placer <= 0) ? SELF_ORDER : placer).quantity += out;
             board.quantity += out;
             board.giftQuantity += gift;
             board.voidMadeQuantity += voidMade;

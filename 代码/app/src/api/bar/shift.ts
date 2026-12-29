@@ -96,7 +96,7 @@ export interface ShiftReport {
   refundCount: number
   refundAmount: number
   /**
-   * 优惠合计：有优惠的单有几张，一共让了多少 = 打折 + 减免 + 抹零 + 预设优惠的打折满减（promoOffAmount）。
+   * 优惠合计：有优惠的单有几张，一共让了多少 = 打折 + 减免 + 代金券 + 抹零 + 预设优惠的打折满减（promoOffAmount）+ 会员价（memberPriceAmount）。
    * 团购优惠、按优惠送的酒不在里面。整改 D 之前交的班是前三样（预设优惠让的混在打折、减免里）；整改 A 之前交的班只有这一个数
    */
   discountCount: number
@@ -107,6 +107,9 @@ export interface ShiftReport {
   /** 手动减免 */
   reduceCount: number
   reduceAmount: number
+  /** 1.4.0 Slice 5：门店代金券独立列（几单、让了多少） */
+  voucherCount?: number
+  voucherAmount?: number
   /** 抹零 */
   wipeCount: number
   wipeAmount: number
@@ -208,7 +211,7 @@ export interface ShiftReport {
  * 整改 A 到 D 之间交的班 promoOffAmount 读出来是 0，那时预设优惠混在打折、减免里，等式照样成立
  */
 export const isOldReport = (r: ShiftReport) =>
-  r.rateAmount + r.reduceAmount + r.wipeAmount + (r.promoOffAmount || 0) + (r.memberPriceAmount || 0) !== r.discountAmount
+  r.rateAmount + r.reduceAmount + (r.voucherAmount || 0) + r.wipeAmount + (r.promoOffAmount || 0) + (r.memberPriceAmount || 0) !== r.discountAmount
 /** 一笔现金支出。金额单位：分 */
 export interface CashExpense {
   id: number
@@ -306,11 +309,11 @@ export interface BlindInfo {
   pendingBizDate: string | null
 }
 export const getBlindInfo = () => request<BlindInfo>('GET', '/bar/shift/blind-info')
-/** 6.2 盲盘交班：只填实点现金（分），回现金差额（实点 − 应有，分）。交完等老板验收，验收前不能开下一班 */
+/** 6.2 盲盘交班：只填实点现金（分），回现金差额（实点 − 应有，分）。交班后不阻断营业，下一班随时可开，交班单留给老板事后验收 */
 export const blindCloseShift = (shiftId: number, cashCounted: number) => request<number>('POST', '/bar/shift/blind-close', { shiftId, cashCounted })
 /** 6.2 等验收的那一班和它的交班单。要有交班权限 */
 export const getPendingAccept = () => request<Shift | null>('GET', '/bar/shift/pending-accept')
-/** 6.2 验收一班盲盘交的交班单，验收完马上开下一班。要有交班权限 */
+/** 6.2 验收一班盲盘交的交班单：仅签字留痕消待验收，不卡下一班开班。要有交班权限 */
 export const acceptShift = (shiftId: number) => request<number>('POST', '/bar/shift/accept', { shiftId })
 export const getShiftList = (beforeId?: number) => request<Shift[]>('GET', '/bar/shift/list', beforeId ? { beforeId } : {})
 /** 一班的账。交了的班：有交班权限或者能看营业数；进行中的那一班：要有交班权限 */

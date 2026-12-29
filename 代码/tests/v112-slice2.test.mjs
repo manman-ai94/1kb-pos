@@ -198,7 +198,7 @@ test('#9/#10a-d 促销品批量配置 + 批量服务员单品提成 + 双轨提�
   assert.equal(pDetail.commissionAmount, 500)
 
   // 2) 开台点单校验：非促销品传 promoterId 拦截；非指定促销员传 promoterId 拦截
-  const oid1 = ok(await post(staffWaiter, '/bar/order/open', { tableId: tableA1, guests: 4 }), '服务员开台S01')
+  const oid1 = ok(await post(staffWaiter, '/bar/order/open', { tableId: tableA1, guests: 4, staffId: staffWaiter.userId }), '服务员开台S01')
   fail(await post(staffWaiter, '/bar/order/place', {
     orderId: oid1, items: [{ productId: prodNormalId, quantity: 1, promoterId: staffPromoter.userId }], requestId: rid(),
   }), '非促销品传促销员应拦截')
@@ -267,7 +267,7 @@ test('#9/#10a-d 促销品批量配置 + 批量服务员单品提成 + 双轨提�
   assert.equal(pAfter.commission, 1500)
 
   // 6) 反结账冲回验证：另开一单点 1 支黑桃A 结清后反结账，促销员提成与份数原样冲回
-  const oid2 = ok(await post(staffWaiter, '/bar/order/open', { tableId: tableA1, guests: 2 }), '开台测反结账')
+  const oid2 = ok(await post(staffWaiter, '/bar/order/open', { tableId: tableA1, guests: 2, staffId: staffWaiter.userId }), '开台测反结账')
   ok(await post(staffWaiter, '/bar/order/place', {
     orderId: oid2,
     items: [{ productId: prodPromoId, quantity: 1, promoterId: staffPromoter.userId }],

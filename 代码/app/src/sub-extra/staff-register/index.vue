@@ -54,6 +54,7 @@ let smsTimer: ReturnType<typeof setInterval> | null = null
 
 const submitting = ref(false)
 const submitted = ref(false)
+const submittedWithSms = ref(false)
 const deptSheetOpen = ref(false)
 const posSheetOpen = ref(false)
 
@@ -215,21 +216,24 @@ async function onSubmit() {
   if (!name || name.length > 20) return toast('请填写 1~20 字姓名')
   const mob = form.mobile.trim()
   if (!/^1\d{10}$/.test(mob)) return toast('请填写 11 位有效手机号')
-  if (!/^\d{6}$/.test(form.smsCode.trim())) return toast('请填写 6 位短信验证码')
+  const sms = form.smsCode.trim()
+  if (sms && !/^\d{6}$/.test(sms)) return toast('短信验证码须为 6 位数字，或留空直接提交')
   if (positions.value.length > 0 && !form.positionId) return toast('请选择申请职位')
 
   submitting.value = true
   try {
-    const wxCode = await getWxLoginCode()
+    // 1.4.0 #15 (K7 + Helium P0-4)：仅在填写短信验证码时才取 wxCode 绑定微信；免短信跳过 wx.login 绝不绑微信
+    const wxCode = sms ? await getWxLoginCode() : ''
     await submitStaffRegister({
       shopCode: code,
       nickname: name,
       mobile: mob,
-      smsCode: form.smsCode.trim(),
+      smsCode: sms || undefined,
       deptId: form.deptId || null,
       positionId: form.positionId || null,
-      wxCode: wxCode || undefined,
+      wxCode: sms && wxCode ? wxCode : undefined,
     })
+    submittedWithSms.value = !!sms
     submitted.value = true
   } catch (e) {
     const err = e as ApiError
@@ -257,8 +261,8 @@ async function onSubmit() {
         <text class="sr-done-title">入职申请已提交</text>
         <text class="sr-done-shop">{{ shopName }}（企业号 {{ verifiedCode }}）</text>
         <view class="sr-done-tips">
-          <text class="sr-done-tip">1. 请通知店长或老板在「员工管理 → 员工审批」中审核通过。</text>
-          <text class="sr-done-tip">2. 审批通过后，请联系老板/店长获取随机初始密码（或使用手机验证码登录）。</text>
+          <text class="sr-done-tip">1. 请通知店长或老板在「工作台 → 员工审批」中审核通过。</text>
+          <text class="sr-done-tip">{{ submittedWithSms ? '2. 已完成短信验证，审批通过后可向老板获取随机初始密码或用手机验证码登录。' : '2. 本次为免短信提交（未绑定微信），审批通过后请向老板/店长获取随机初始密码登录。' }}</text>
           <text class="sr-done-tip">3. 首次登录系统将强制引导您修改为个人密码。</text>
         </view>
         <view class="sr-primary-btn" data-qa="reg-done-back" @click="goBack">返回登录页</view>
@@ -323,14 +327,14 @@ async function onSubmit() {
           </view>
 
           <view class="sr-field">
-            <text class="sr-label">短信验证码 *</text>
+            <text class="sr-label">短信验证码（选填，验证后可绑微信）</text>
             <view class="sr-row">
               <input
                 v-model="form.smsCode"
                 class="sr-input sr-mono sr-flex1"
                 type="number"
                 :maxlength="6"
-                placeholder="输入 6 位验证码"
+                placeholder="选填 6 位验证码，留空可直接提交"
                 placeholder-style="color:#5B6172"
                 data-qa="reg-sms-code"
               />

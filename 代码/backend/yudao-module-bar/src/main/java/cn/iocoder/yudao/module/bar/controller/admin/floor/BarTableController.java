@@ -49,21 +49,21 @@ public class BarTableController {
 
     @PostMapping("/create")
     @Operation(summary = "新增桌台")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Long> create(@Valid @RequestBody BarTableSaveReqVO reqVO) {
         return success(floorService.createTable(reqVO));
     }
 
     @PostMapping("/batch-create")
     @Operation(summary = "批量新增桌台")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<List<Long>> batchCreate(@Valid @RequestBody BarTableBatchReqVO reqVO) {
         return success(floorService.createTableBatch(reqVO));
     }
 
     @PutMapping("/update")
     @Operation(summary = "修改桌台")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Boolean> update(@Valid @RequestBody BarTableSaveReqVO reqVO) {
         floorService.updateTable(reqVO);
         return success(true);
@@ -71,7 +71,7 @@ public class BarTableController {
 
     @PutMapping("/update-status")
     @Operation(summary = "启用或停用桌台")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Boolean> updateStatus(@Valid @RequestBody BarStatusReqVO reqVO) {
         floorService.updateTableStatus(reqVO.getId(), reqVO.getStatus() == 0 ? 0 : 1);
         return success(true);
@@ -79,22 +79,22 @@ public class BarTableController {
 
     @DeleteMapping("/delete")
     @Operation(summary = "删除桌台")
-    @PreAuthorize(BarRoles.ADMIN)
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         floorService.deleteTable(id);
         return success(true);
     }
 
     @GetMapping("/qr-image")
-    @Operation(summary = "0.6.8 这张桌的微信小程序码（桌贴用）：回 { mode: wxacode | none, base64, reason }。没配置、微信没给都是 none（接口照样成功，前端退回本地体验码）。要后台管理")
-    @PreAuthorize(BarRoles.ADMIN)
+    @Operation(summary = "0.6.8 这张桌的微信小程序码（桌贴用）：回 { mode: wxacode | none, base64, reason }。没配置、微信没给都是 none（接口照样成功，前端退回本地体验码）。要后台管理或扫码点单白名单")
+    @PreAuthorize("@barPermService.canModule('qr_order', 'table_mgr')")
     public CommonResult<BarWxCodeService.QrImage> qrImage(@RequestParam("id") Long id) {
         return success(wxCodeService.tableQr(id));
     }
 
     @GetMapping("/qr-zip")
-    @Operation(summary = "1.1.2 #2c 批量打包桌台码海报为 ZIP 文件（最多 100 桌，按当前门店隔离，要后台管理）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @Operation(summary = "1.1.2 #2c 批量打包桌台码海报为 ZIP 文件（最多 100 桌，按当前门店隔离，要后台管理或扫码点单白名单）")
+    @PreAuthorize("@barPermService.canModule('qr_order', 'table_mgr')")
     public ResponseEntity<byte[]> qrZip(@RequestParam("ids") List<Long> ids) {
         byte[] zipBytes = tableQrZipService.buildTablesQrZip(ids);
         HttpHeaders headers = new HttpHeaders();
@@ -123,8 +123,8 @@ public class BarTableController {
     }
 
     @PostMapping("/rules/batch-save")
-    @Operation(summary = "1.0.12 Part B2（新增#5b）：单桌/批量保存桌台商品规则（支持局部覆写，要后台管理）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @Operation(summary = "1.0.12 Part B2（新增#5b）：单桌/批量保存桌台商品规则（支持局部覆写，要后台管理或桌台管理白名单）")
+    @PreAuthorize("@barPermService.canModule('table_mgr')")
     public CommonResult<Integer> batchSaveRules(@RequestBody BarTableRuleService.BatchSaveReq req) {
         return success(tableRuleService.batchSaveRules(req));
     }

@@ -565,7 +565,7 @@ test('6) L3 双红队深度回归：签单全退作废归零 + 合台(STATUS_MER
   }), 'V7点单')
   const v7GiftLine = ok(await get(A, '/bar/order/get', { id: oV7 }), '读V7').batches.flatMap((b) => b.items).find((it) => it.productId === pGiftWine)
   ok(await post(wA1, '/bar/order/gift-item', { itemId: v7GiftLine.id, quantity: 2, reason: '签单全退回归', requestId: rid() }), 'V7手动赠2份')
-  ok(await post(A, '/bar/pay/credit-sign', { orderId: oV7, signer: '测试签单客', requestId: rid() }), 'V7全额签单结清')
+  ok(await post(A, '/bar/pay/credit-sign', { orderId: oV7, creditStaffUserId: A.userId, requestId: rid() }), 'V7全额签单结清')
   ok(await post(A, '/bar/pay/refund-all', { orderId: oV7, reason: '签单原位作废', requestId: rid() }), 'V7原位全退作废')
 
   const grAfterVoidCredit = ok(await get(A, '/bar/report/gifts'), '签单全退后查#8')

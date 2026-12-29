@@ -6,7 +6,7 @@ import { state as coreState, fmt, showToast, openOverlay } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
 import {
   live,
-  shopCan,
+  shopCanModule,
   shopIsOwner,
   loadShopMembers,
   shopSaveMemberLevels,
@@ -22,7 +22,8 @@ import { yuan } from '../../v62/live/shared'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
-const isAdmin = computed(() => shopCan())
+const isAdmin = computed(() => shopCanModule('member_card'))
+const canIssueCoupon = computed(() => shopCanModule('member_coupon'))
 const isOwner = computed(() => shopIsOwner())
 
 // 1.0.9 #22：会员列表去掉等级管理页签；仅从工作台「会员等级设置」入口进入时展示等级规则
@@ -139,7 +140,7 @@ function openCreateModal() {
 }
 
 function openIssueCoupon(c: any) {
-  if (!isAdmin.value) return
+  if (!canIssueCoupon.value) return
   if (c && c.status === 1) return showToast('该会员卡已停用，请先启用再发券', true)
   openOverlay('MemberIssueCouponModal', { card: c })
 }
@@ -244,6 +245,7 @@ function txnDeltaText(tx: any): string {
     const pd = Number(tx.pointsDelta || 0)
     return (pd >= 0 ? '+' : '') + pd + ' 积分'
   }
+  if (tx.amountMasked) return '--'
   const totalFen = Number(tx.principalDelta || 0) + Number(tx.giftDelta || 0)
   const sign = totalFen > 0 ? '+' : (totalFen < 0 ? '-' : '')
   const base = sign + fmt(yuan(Math.abs(totalFen)))
@@ -492,7 +494,7 @@ function upgradeModeText(m: number) {
                 <text v-if="c.status === 1" class="px-2 py-0.5 rounded-full text-[9.5px] bg-[#C4253D]/20 text-[#E5687D]">已停用</text>
                 <template v-else>
                   <text class="text-[10px] text-[#CFD6E6]">{{ c.priceType === 1 ? '会员价' : '零售价' }}{{ c.discountRate && c.discountRate < 100 ? ' · ' + (c.discountRate / 10) + '折' : '' }}</text>
-                  <view v-if="isAdmin" class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10px] font-medium shrink-0" :data-qa="'member-issue-btn-' + c.id" @click.stop="openIssueCoupon(c)">发券</view>
+                  <view v-if="canIssueCoupon" class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10px] font-medium shrink-0" :data-qa="'member-issue-btn-' + c.id" @click.stop="openIssueCoupon(c)">发券</view>
                 </template>
               </view>
             </view>

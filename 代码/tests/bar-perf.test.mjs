@@ -23,11 +23,18 @@ const saveRule = async (rateBp, products) => {
 const mine = async (who) => ok(await get(who, '/bar/perf/mine'), '取我的业绩提成')
 const board = async (who, range = 'today') => ok(await get(who, '/bar/perf/board', { range }), '取业绩排行')
 const line = (l) => [l.amount, l.orderCount, l.rateCommission, l.fixedCommission, l.fixedQuantity, l.clawback, l.commission]
-// 开一张桌，按 [谁, 酒, 几份] 一轮一轮点，返回订单编号
+// 开一张桌，按 [谁, 酒, 几份] 一轮一轮点，返回订单编号（v1.4.0 K2：多人同桌自动用辅助桌并台保留各人营销归属）
 const orderOn = async (tableId, rounds) => {
-  const id = ok(await post(jie, '/bar/order/open', { tableId, guests: 2 }), '开台')
+  const firstWho = rounds[0][0]
+  const id = ok(await post(firstWho, '/bar/order/open', { tableId, guests: 2, staffId: firstWho.userId }), '开台')
   for (const [who, productId, quantity] of rounds) {
-    ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId, quantity }] }), '点单')
+    if (who.userId === firstWho.userId) {
+      ok(await post(who, '/bar/order/place', { orderId: id, items: [{ productId, quantity }] }), '点单')
+    } else {
+      const tmpId = ok(await post(who, '/bar/order/open', { tableId: t.tmp, guests: 2, staffId: who.userId }), '开辅助桌')
+      ok(await post(who, '/bar/order/place', { orderId: tmpId, items: [{ productId, quantity }] }), '点单')
+      ok(await post(A, '/bar/order/merge', { fromId: tmpId, toId: id }), '并入主桌')
+    }
   }
   return id
 }
@@ -38,8 +45,9 @@ before(async () => {
   ctx = await createShops(['A', 'B'], '提成测试')
   ;({ A, B } = ctx.shops)
   const areaId = ok(await post(A, '/bar/area/create', { name: '大厅' }), '建区域')
-  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: 6, seats: 4 }), '建桌台')
+  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'A', start: 1, count: 8, seats: 4 }), '建桌台')
   ids.forEach((id, i) => (t['a' + (i + 1)] = id))
+  t.tmp = ids[7]
   const cat = ok(await post(A, '/bar/category/create', { name: '酒水' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
   p.macallan = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '麦卡伦 12 年', price: 128000 }), '建商品')

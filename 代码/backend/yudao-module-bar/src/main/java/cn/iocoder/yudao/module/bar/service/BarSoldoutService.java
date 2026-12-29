@@ -663,7 +663,7 @@ public class BarSoldoutService {
             throw invalidParamException("请指定估清方式或可售时段");
         }
         if (windowMode != null) {
-            permService.requireAdmin();
+            permService.requireModule("配置时段品", "time_window");
         }
         BarProductSkuDO sku = skuMapper.selectById(skuId);
         if (sku == null) {

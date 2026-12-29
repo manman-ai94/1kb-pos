@@ -109,8 +109,61 @@ public class BarOrderService {
 
     /** 今日订单最多往前翻几天 */
     public static final int DAY_LOG_MAX_DAYS = 7;
+    /** v1.4.0 Slice 1 (#8)：单行商品最大下单数量（支持团建/包场大批量点单） */
+    public static final int MAX_ITEM_QUANTITY = 99_999;
+    /** v1.4.0 Slice 1 (#8 Helium P2-1)：单行与整单金额上限（分；1000 万元 = 10 亿分，远低于 Integer.MAX_VALUE 防 32 位整型溢出） */
+    public static final long MAX_LINE_AMOUNT_FEN = 1_000_000_000L;
+    public static final long MAX_ORDER_AMOUNT_FEN = 1_000_000_000L;
     /** 订单明细的规格那一栏最长几个字（数据库 varchar(200)） */
     private static final int SPEC_TEXT_MAX = 200;
+
+    /** v1.4.0 Slice 1 (#8 Helium P2-1)：使用 long 计算单行金额并校验上限，防大数量乘法 int 溢出返回 500 */
+    public static int safeLineAmount(int unitPrice, int quantity) {
+        if (unitPrice < 0 || quantity < 0) {
+            throw exception(ORDER_AMOUNT_OVERFLOW);
+        }
+        long amt = (long) unitPrice * (long) quantity;
+        if (amt > MAX_LINE_AMOUNT_FEN) {
+            throw exception(ORDER_AMOUNT_OVERFLOW);
+        }
+        return (int) amt;
+    }
+
+    /** v1.4.0 Slice 1 (#8 Helium P2-1)：使用 long 校验批次/整单累计金额上限 */
+    public static int safeAddAmount(long base, long add) {
+        if (base < 0 || add < 0) {
+            throw exception(ORDER_AMOUNT_OVERFLOW);
+        }
+        long sum = base + add;
+        if (sum < 0 || sum > MAX_ORDER_AMOUNT_FEN) {
+            throw exception(ORDER_AMOUNT_OVERFLOW);
+        }
+        return (int) sum;
+    }
+
+    /** v1.4.0 Slice 1 (#8)：套餐子杯展开等数量乘法 long 守卫 */
+    public static int safeMulQty(int a, int b) {
+        if (a < 0 || b < 0) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .invalidParamException("商品数量不对");
+        }
+        long prod = (long) a * (long) b;
+        if (prod > Integer.MAX_VALUE) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .invalidParamException("商品数量超过系统上限，请核对数量");
+        }
+        return (int) prod;
+    }
+
+    /** v1.4.0 Slice 1 (#8)：批次/明细累计数量加法 long 守卫 */
+    public static int safeAddQty(int a, int b) {
+        long sum = (long) a + (long) b;
+        if (sum < 0 || sum > Integer.MAX_VALUE) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .invalidParamException("商品数量超过系统上限，请核对数量");
+        }
+        return (int) sum;
+    }
 
     @Resource
     private BarTotalChangeNotifier totalNotifier;
@@ -677,11 +730,14 @@ public class BarOrderService {
         return out;
     }
 
-    /** 认领本桌：把这张进行中的单的负责员工改成我（仅限客人自己扫码开的桌或还没分负责人的空台单；已有同事负责的桌只能店主或后台管理改） */
+    /** 认领本桌（1.4.0 #6b K2 + Helium P1-2）：收紧为仅客人扫码自助开台（selfOpened == true）允许认领，防止普通自来客单被误抢归；修改营销统一走 updateOpenInfo */
     public void claim(Long id) {
         transactionTemplate.executeWithoutResult(tx -> {
             BarOrderDO order = lockOpenOrder(id);
             Long me = SecurityFrameworkUtils.getLoginUserId();
+            if (!Boolean.TRUE.equals(order.getSelfOpened())) {
+                throw exception(ORDER_ALREADY_CLAIMED);
+            }
             if (order.getStaffId() != null && !order.getStaffId().equals(me)) {
                 BarPermService.Perms perms = permService.current();
                 if (!perms.isOwner() && !perms.isCanAdmin()) {
@@ -693,9 +749,12 @@ public class BarOrderService {
             upd.setStaffId(me);
             upd.setSelfOpened(false);
             orderMapper.updateById(upd);
-            // 客人扫码点的、还没人名下的酒，归认领的人（"认领即绑定业绩归属"）
+            // 客人扫码点的、还没人名下的酒，归认领的人（"认领即绑定业绩归属"，排除邻桌赠酒与开台例送）
             itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
-                    .eq(BarOrderItemDO::getOrderId, order.getId()).isNull(BarOrderItemDO::getOrderedBy)
+                    .eq(BarOrderItemDO::getOrderId, order.getId())
+                    .isNull(BarOrderItemDO::getOrderedBy)
+                    .isNull(BarOrderItemDO::getCrossFrom)
+                    .and(w -> w.isNull(BarOrderItemDO::getOpenGift).or().eq(BarOrderItemDO::getOpenGift, false))
                     .set(BarOrderItemDO::getOrderedBy, me));
         });
     }
@@ -735,7 +794,9 @@ public class BarOrderService {
                 boolean changed = (staffId == null && order.getStaffId() != null)
                         || (staffId != null && !staffId.equals(order.getStaffId()));
                 if (changed) {
-                    if (order.getStaffId() != null && !order.getStaffId().equals(me)) {
+                    // 1.4.0 K2（Helium P1-3）：防绕过 claim() 收紧防线——修改同事桌或普通无营销自来客桌（!selfOpened）均需店主/后台管理权
+                    if ((order.getStaffId() != null && !order.getStaffId().equals(me))
+                            || (order.getStaffId() == null && !Boolean.TRUE.equals(order.getSelfOpened()))) {
                         BarPermService.Perms perms = permService.current();
                         if (!perms.isOwner() && !perms.isCanAdmin()) {
                             throw exception(ORDER_ALREADY_CLAIMED);
@@ -746,6 +807,13 @@ public class BarOrderService {
                     }
                     upd.set(BarOrderDO::getStaffId, staffId).set(BarOrderDO::getSelfOpened, false);
                     dirty = true;
+                    // 1.4.0 #5（K2 + Helium P1-2）：改营销时在订单锁内同步刷新本单 bar_order_item.ordered_by = staffId
+                    // 严格排除邻桌赠酒（crossFrom != null）与开台例送（openGift == true），且绝不碰 batch.orderedBy（保护点单业绩）
+                    itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                            .eq(BarOrderItemDO::getOrderId, order.getId())
+                            .isNull(BarOrderItemDO::getCrossFrom)
+                            .and(w -> w.isNull(BarOrderItemDO::getOpenGift).or().eq(BarOrderItemDO::getOpenGift, false))
+                            .set(BarOrderItemDO::getOrderedBy, staffId));
                 }
             }
 
@@ -1141,9 +1209,6 @@ public class BarOrderService {
     }
 
     public void cancelOrder(Long id, boolean internalBypass) {
-        if (!internalBypass && !shopSettingService.postpayAllowCancel()) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭「后结允许取消订单」");
-        }
         BarOrderDO prev = id == null ? null : orderMapper.selectFirstOne(BarOrderDO::getNextOrderId, id);
         Long prevId = prev != null && prev.getId() < id ? prev.getId() : null;
         transactionTemplate.executeWithoutResult(tx -> {
@@ -1160,7 +1225,12 @@ public class BarOrderService {
             List<BarOrderBatchDO> batches = batchMapper.selectList(BarOrderBatchDO::getOrderId, id);
             // 0.6.7 开台例送的那几份不拦撤台（客人没点别的就走了）：撤的时候随单清掉
             List<BarOrderItemDO> openGifts = openGiftService.rowsOf(id);
+            Set<Long> giftBatches = openGifts.stream().map(BarOrderItemDO::getBatchId).collect(Collectors.toSet());
             int live = batches.stream().mapToInt(BarOrderBatchDO::getItemCount).sum() - BarOpenGiftService.liveQuantity(openGifts);
+            // 1.4.0 #4（K1）：「有后结账订单允许清台/撤台」默认关闭（false）；有后结账批次记录的订单禁止直接撤台（纯空开台仍允许正常撤台）
+            if (!internalBypass && !shopSettingService.postpayAllowCancel() && hasNonGiftPostpayBatch(batches, giftBatches)) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭「有后结账订单允许清台/撤台」");
+            }
             if (live > 0 || order.getPaidAmount() - order.getRefundAmount() > 0) {
                 throw exception(ORDER_HAS_ITEMS);
             }
@@ -1169,7 +1239,6 @@ public class BarOrderService {
             memberCouponService.releaseVouchersOfOrder(id);
             // 点过酒、全退掉又撤台的，交班单上算"整单作废"：有班就记在这一班；没班不开班（撤台不动钱）。
             // 只有例送那一轮的不算点过酒
-            Set<Long> giftBatches = openGifts.stream().map(BarOrderItemDO::getBatchId).collect(Collectors.toSet());
             Long shiftId = null;
             if (batches.stream().anyMatch(b -> !giftBatches.contains(b.getId()))) {
                 BarShiftLock.Held held = shiftLock.holdIfOpen();
@@ -1219,6 +1288,10 @@ public class BarOrderService {
                 .stream().anyMatch(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()) > 0)) {
             throw exception(SWAP_DIFF_PENDING_LOCKED);
         }
+        // 1.4.0 #4（K1）：参数「有后结账订单允许清台/撤台」关闭时，同物理桌存在未结后结账订单一律拦截清台
+        if (!shopSettingService.postpayAllowCancel() && hasSiblingUnpaidPostpayOnTable(order.getTableId(), id)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("当前桌台存在未结后结账订单，门店参数不允许清台");
+        }
         clearTable(id, SecurityFrameworkUtils.getLoginUserId());
     }
 
@@ -1265,6 +1338,9 @@ public class BarOrderService {
                                 .eq(BarOrderItemDO::getOrderId, id)
                                 .eq(BarOrderItemDO::getSwapDiffPending, true))
                         .stream().anyMatch(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()) > 0)) {
+                    continue;
+                }
+                if (!shopSettingService.postpayAllowCancel() && hasSiblingUnpaidPostpayOnTable(order.getTableId(), id)) {
                     continue;
                 }
                 clearTable(id, userId);
@@ -1332,12 +1408,16 @@ public class BarOrderService {
                 .stream()
                 .filter(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()) > 0)
                 .map(BarOrderItemDO::getOrderId).collect(Collectors.toSet());
-        // 1.1.3 #13（4A）：批量识别「开台未点单空台」（0 有效非例送商品 + 0 支付记录 + 0 定金 + 非反结账 + 未联台），划入可清台区按撤台清空
+        // 1.1.3 #13（4A）& 1.4.0 #4（K1）：识别「开台未点单空台」并区分「有后结账批次记录但已退空的单」
         Map<Long, Integer> nonGiftLiveByOrder = new HashMap<>();
+        Map<Long, Set<Long>> giftBatchIdsByOrder = new HashMap<>();
         for (BarOrderItemDO it : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getQuantity, BarOrderItemDO::getVoidQuantity, BarOrderItemDO::getOpenGift)
+                .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getBatchId, BarOrderItemDO::getQuantity, BarOrderItemDO::getVoidQuantity, BarOrderItemDO::getOpenGift)
                 .in(BarOrderItemDO::getOrderId, orderIds))) {
             if (Boolean.TRUE.equals(it.getOpenGift())) {
+                if (it.getBatchId() != null) {
+                    giftBatchIdsByOrder.computeIfAbsent(it.getOrderId(), k -> new HashSet<>()).add(it.getBatchId());
+                }
                 continue;
             }
             int liveQty = (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity());
@@ -1345,6 +1425,16 @@ public class BarOrderService {
                 nonGiftLiveByOrder.merge(it.getOrderId(), liveQty, Integer::sum);
             }
         }
+        Set<Long> ordersWithPostpayHistory = new HashSet<>();
+        for (BarOrderBatchDO b : batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .select(BarOrderBatchDO::getId, BarOrderBatchDO::getOrderId, BarOrderBatchDO::getPrepayPending, BarOrderBatchDO::getPrepayCanceled)
+                .in(BarOrderBatchDO::getOrderId, orderIds))) {
+            Set<Long> gSet = giftBatchIdsByOrder.getOrDefault(b.getOrderId(), Set.of());
+            if (!gSet.contains(b.getId()) && !Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                ordersWithPostpayHistory.add(b.getOrderId());
+            }
+        }
+        boolean allowPostpayCancel = shopSettingService.postpayAllowCancel();
         Set<Long> anyPaymentOrders = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                         .select(BarPaymentDO::getOrderId)
                         .in(BarPaymentDO::getOrderId, orderIds)
@@ -1432,7 +1522,8 @@ public class BarOrderService {
                             && !(o.getSitId() != null && openSitCounts.getOrDefault(o.getSitId(), 0L) > 1
                                     && !Boolean.TRUE.equals(o.getMinWaived()) && nz(o.getMinSpend()) > 0)
                             && nonGiftLiveByOrder.getOrDefault(o.getId(), 0) == 0
-                            && !anyPaymentOrders.contains(o.getId())) {
+                            && !anyPaymentOrders.contains(o.getId())
+                            && (allowPostpayCancel || !ordersWithPostpayHistory.contains(o.getId()))) {
                         // 1.1.3 #13（4A）：开台未点单（含仅有开台例送、无实收/定金/联台/反结账）划入可清台，清台时走撤台不计客单价
                         emptyOpenCnt++;
                         LocalDateTime tMark = o.getOpenedAt();
@@ -1505,9 +1596,12 @@ public class BarOrderService {
                 } else if (paidCnt > 0 && openCnt > 0) {
                     blockType = "order";
                     blockReason = "拼台还有 " + openCnt + " 单未结算";
+                } else if (!allowPostpayCancel && firstOpen != null && ordersWithPostpayHistory.contains(firstOpen.getId()) && unpaidAmt == 0) {
+                    blockType = "order";
+                    blockReason = "有后结账订单记录，门店参数不允许清台/撤台";
                 } else {
                     blockType = "order";
-                    blockReason = "有订单未结算";
+                    blockReason = !allowPostpayCancel ? "有未结后结账订单，不允许清台" : "有订单未结算";
                 }
                 blocked.add(new BlockedTableItem(
                         tid, tableNo, areaName, focus.getId(), focusCardId,
@@ -1631,7 +1725,12 @@ public class BarOrderService {
                             // 1.1.3 #13（4A）：开台未点单（含仅有开台例送、无实收/定金/联台/反结账）按撤台清空，不结清不入营收
                             needCancelEmpty.add(o);
                         } else {
-                            return new Object[] { "skip", tbl.getNo(), "有未结算订单" };
+                            boolean allowPc = shopSettingService.postpayAllowCancel();
+                            List<BarOrderBatchDO> oBatches = batchMapper.selectList(BarOrderBatchDO::getOrderId, o.getId());
+                            Set<Long> oGiftBatches = openGiftService.rowsOf(o.getId()).stream()
+                                    .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
+                            boolean blockedByPostpayParam = !allowPc && hasNonGiftPostpayBatch(oBatches, oGiftBatches);
+                            return new Object[] { "skip", tbl.getNo(), blockedByPostpayParam ? "有后结账订单，门店参数不允许清台/撤台" : "有未结算订单" };
                         }
                     }
                     // 无论同桌拼台还是跨桌复台共享 sitId，只要整组低消未补齐一律跳过防漏低消
@@ -1720,8 +1819,57 @@ public class BarOrderService {
         }
         List<BarOrderBatchDO> batches = batchMapper.selectList(BarOrderBatchDO::getOrderId, o.getId());
         List<BarOrderItemDO> openGifts = openGiftService.rowsOf(o.getId());
+        Set<Long> giftBatches = openGifts.stream().map(BarOrderItemDO::getBatchId).collect(Collectors.toSet());
+        // 1.4.0 #4（K1）：「有后结账订单允许清台/撤台」关闭时，点过后结账商品的单即使全部退空亦不可被批量清台自动撤台
+        if (!shopSettingService.postpayAllowCancel() && hasNonGiftPostpayBatch(batches, giftBatches)) {
+            return false;
+        }
         int live = batches.stream().mapToInt(BarOrderBatchDO::getItemCount).sum() - BarOpenGiftService.liveQuantity(openGifts);
         return live <= 0;
+    }
+
+    /** 1.4.0 #4（K1）：该单是否包含非开台例送的后结账批次记录 */
+    private static boolean hasNonGiftPostpayBatch(List<BarOrderBatchDO> batches, Set<Long> giftBatches) {
+        if (batches == null || batches.isEmpty()) {
+            return false;
+        }
+        for (BarOrderBatchDO b : batches) {
+            if (b == null) {
+                continue;
+            }
+            if (giftBatches != null && giftBatches.contains(b.getId())) {
+                continue;
+            }
+            if (Boolean.TRUE.equals(b.getPrepayPending()) || Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** 1.4.0 #4（K1 + Helium P2-5）：同物理桌是否存在其他在座未结且含真实后结账批次的订单 */
+    private boolean hasSiblingUnpaidPostpayOnTable(Long tableId, Long excludeOrderId) {
+        if (tableId == null) {
+            return false;
+        }
+        List<BarOrderDO> siblings = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, tableId)
+                .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .isNotNull(BarOrderDO::getOpenKey)
+                .ne(excludeOrderId != null, BarOrderDO::getId, excludeOrderId));
+        for (BarOrderDO s : siblings) {
+            BarPayService.Quote q = payService.quote(s);
+            if (q.getRemaining() > 0) {
+                List<BarOrderBatchDO> sBatches = batchMapper.selectList(BarOrderBatchDO::getOrderId, s.getId());
+                Set<Long> sGiftBatches = openGiftService.rowsOf(s.getId()).stream()
+                        .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
+                if (hasNonGiftPostpayBatch(sBatches, sGiftBatches)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** 1.1.3 #13（4A）：在已锁单事务内将空开台按撤台清空（清开台例送、释放代金券、解绑遗留在饮酒、置 STATUS_CANCELED 并释放 openKey） */
@@ -1891,8 +2039,9 @@ public class BarOrderService {
             throw exception(BACKFILL_NOT_IN_REOPEN);
         }
         Long target = order.getId();
-        // 6.2：这张桌有负责员工，点的酒都记在他名下；没有就记在点单的人名下
-        Long owner = order.getStaffId() != null ? order.getStaffId() : selfOrder ? null : userId;
+        // 1.4.0 #5/#6b（K2 + Helium P1-2）：营销业绩严格归属开台指定营销（order.getStaffId()），无营销为 null（自来客），严禁归下单人；
+        // 点单业绩仍由下方 batch.setOrderedBy(userId) 独立承载，互不污染
+        Long owner = order.getStaffId();
         // 每一样先在内存里拼好：一款酒是一行；一份套餐是套餐那一行加下面几杯（规矩见类开头）
         List<Entry> entries = new ArrayList<>();
         Map<Long, BarProductDO> products = new HashMap<>();
@@ -1901,8 +2050,11 @@ public class BarOrderService {
         int count = 0;
         Map<Long, Integer> batchQtyByProduct = new HashMap<>();
         for (PlaceItem item : items) {
+            if (item == null || item.getQuantity() == null || item.getQuantity() < 1 || item.getQuantity() > MAX_ITEM_QUANTITY) {
+                throw exception(ADJUST_QUANTITY_INVALID, MAX_ITEM_QUANTITY);
+            }
             if (item.getProductId() != null && item.getGrouponId() == null) {
-                batchQtyByProduct.merge(item.getProductId(), Math.max(0, item.getQuantity() == null ? 0 : item.getQuantity()), Integer::sum);
+                batchQtyByProduct.merge(item.getProductId(), item.getQuantity(), BarOrderService::safeAddQty);
             }
         }
         // 1.0.12 Part B2（新增#5b）：锁单内原子校验桌台商品可见限制与桌台限点（补单/赠送/开台必点自动落单跳过）
@@ -1921,19 +2073,22 @@ public class BarOrderService {
                 }
             }
             entries.add(entry);
-            amount = Math.addExact(amount, entry.row().getAmount());
+            amount = safeAddAmount(amount, entry.row().getAmount());
             if (entry.isSet()) {
-                setAmount = Math.addExact(setAmount, entry.row().getAmount());
+                setAmount = safeAddAmount(setAmount, entry.row().getAmount());
             }
             if (entry.hasCups()) {
                 // 这一轮"几份"说的是要出品的份数：团购/店内套餐父行不算，算下面的子杯
                 for (BarOrderItemDO cup : entry.cups()) {
-                    count = Math.addExact(count, cup.getQuantity());
+                    count = safeAddQty(count, cup.getQuantity());
                 }
             } else {
-                count = Math.addExact(count, item.getQuantity());
+                count = safeAddQty(count, item.getQuantity());
             }
         }
+        // v1.4.0 Slice 1 (#8 Helium P2-1)：落批次前前置校验整单累计金额上限，避免溢出产生无效班次/批次写操作
+        int nextOrderTotal = safeAddAmount(nz(order.getTotalAmount()), amount);
+        int nextGrouponTotal = setAmount > 0 ? safeAddAmount(nz(order.getGrouponAmount()), setAmount) : nz(order.getGrouponAmount());
         // 1.0.1 PM-Bug#4 + Helium P1-#3：在加上本轮新点金额前，清理该单实际应呼现金已归零的僵尸呼叫（含「旧轮已微信付清 + 在途未呼先付批次」场景），彻底防借尸还魂
         cashCallService.closeZeroDueCalls(order, userId);
         // 点单真做成了才按住班次；没班时自动开一班。这一轮记下属于哪一班、哪个营业日（出品的"本班"按这个数）
@@ -2018,9 +2173,9 @@ public class BarOrderService {
         // 这张单已经锁住了，直接在原来的总额上加；有套餐的，套餐部分一起加
         BarOrderDO update = new BarOrderDO();
         update.setId(target);
-        update.setTotalAmount(Math.addExact(order.getTotalAmount(), amount));
+        update.setTotalAmount(nextOrderTotal);
         if (setAmount > 0) {
-            update.setGrouponAmount(Math.addExact(nz(order.getGrouponAmount()), setAmount));
+            update.setGrouponAmount(nextGrouponTotal);
         }
         orderMapper.updateById(update);
         // 内存里的 order 先同步好（合计、套餐部分），再喊"合计变了"：按分类打的折、满减这类预设优惠要跟着重算
@@ -2214,7 +2369,7 @@ public class BarOrderService {
         row.setQuantity(item.getQuantity());
         row.setVoidQuantity(0);
         row.setGiftQuantity(0);
-        row.setAmount(Math.multiplyExact(unitPrice, item.getQuantity()));
+        row.setAmount(safeLineAmount(unitPrice, item.getQuantity()));
         row.setMemberPriceOff(0);
         row.setOrderedBy(userId);
         row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
@@ -2269,7 +2424,7 @@ public class BarOrderService {
             cup.setUnitPrice(0);
             cup.setOrigUnitPrice(0);
             cup.setRecipeExtraUnit(0);
-            cup.setQuantity(Math.multiplyExact(rc.getSetQty(), item.getQuantity()));
+            cup.setQuantity(safeMulQty(rc.getSetQty(), item.getQuantity()));
             cup.setSetQty(rc.getSetQty());
             cup.setVoidQuantity(0);
             cup.setVoidMadeQuantity(0);
@@ -2372,12 +2527,12 @@ public class BarOrderService {
         row.setQuantity(sets);
         row.setVoidQuantity(0);
         row.setGiftQuantity(0);
-        row.setAmount(Math.multiplyExact(groupon.getPrice(), sets));
+        row.setAmount(safeLineAmount(groupon.getPrice(), sets));
         row.setOrderedBy(userId);
         List<BarOrderItemDO> cupRows = new ArrayList<>(cups.values());
         for (BarOrderItemDO cup : cupRows) {
             cup.setOrderId(orderId);
-            cup.setQuantity(Math.multiplyExact(cup.getSetQty(), sets));
+            cup.setQuantity(safeMulQty(cup.getSetQty(), sets));
             cup.setOrderedBy(userId);
         }
         return new Entry(row, cupRows);
@@ -3510,8 +3665,8 @@ public class BarOrderService {
                 .eq(BarOrderItemDO::getOrderId, fromId).set(BarOrderItemDO::getOrderId, toId));
         BarOrderDO update = new BarOrderDO();
         update.setId(toId);
-        update.setTotalAmount(Math.addExact(to.getTotalAmount(), from.getTotalAmount()));
-        update.setGrouponAmount(Math.addExact(nz(to.getGrouponAmount()), nz(from.getGrouponAmount())));
+        update.setTotalAmount(safeAddAmount(nz(to.getTotalAmount()), nz(from.getTotalAmount())));
+        update.setGrouponAmount(safeAddAmount(nz(to.getGrouponAmount()), nz(from.getGrouponAmount())));
         update.setGuests(Math.min(99, to.getGuests() + from.getGuests()));
         List<BarOrderDO.AppliedPromo> toActive = BarPromoService.effectiveAppliedPromos(to);
         if (Boolean.TRUE.equals(from.getAutoPromoRevoked()) && toActive.isEmpty()) {
@@ -4027,10 +4182,10 @@ public class BarOrderService {
             from.setPaidAmount(newFromPaid);
             from.setGrouponPaid(newFromGrouponPaid);
 
-            int newToTotal = Math.addExact(nz(to.getTotalAmount()), batchTotal);
-            int newToGroupon = Math.addExact(nz(to.getGrouponAmount()), batchGroupon);
-            int newToPaid = Math.addExact(nz(to.getPaidAmount()), totalMovedPaid);
-            int newToGrouponPaid = Math.addExact(nz(to.getGrouponPaid()), movedSetPaid);
+            int newToTotal = safeAddAmount(nz(to.getTotalAmount()), batchTotal);
+            int newToGroupon = safeAddAmount(nz(to.getGrouponAmount()), batchGroupon);
+            int newToPaid = safeAddAmount(nz(to.getPaidAmount()), totalMovedPaid);
+            int newToGrouponPaid = safeAddAmount(nz(to.getGrouponPaid()), movedSetPaid);
             BarOrderDO toUpd = new BarOrderDO();
             toUpd.setId(to.getId());
             toUpd.setTotalAmount(newToTotal);
@@ -4180,8 +4335,16 @@ public class BarOrderService {
                 .orderByDesc(BarOrderDO::getClosedAt)
                 .last("LIMIT 30"));
         List<BarOrderDO> out = new ArrayList<>();
+        Set<Long> voidedCreditIds = paid.isEmpty() ? Set.of() : creditMapper.selectList(
+                        new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
+                                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId,
+                                        paid.stream().map(BarOrderDO::getId).toList())
+                                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus,
+                                        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID))
+                .stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId).collect(Collectors.toSet());
         for (BarOrderDO o : paid) {
-            if (o.getCreditAmount() != null && o.getCreditAmount() > 0) {
+            // 1.4.0 #20（K3）：未回款签单允许进入复台候选（复台将原子撤销签单并恢复额度）；仅拦 STATUS_VOID（原位全退作废），绝不拦 STATUS_REVOKED
+            if (voidedCreditIds.contains(o.getId())) {
                 continue;
             }
             if (hasRefundAfterSettle(o.getId())) {
@@ -4279,16 +4442,20 @@ public class BarOrderService {
      */
     @Transactional(rollbackFor = Exception.class)
     public ReopenTableResult reopenToTable(Long orderId, Long tableId) {
-        BarOrderDO beforeOrder = orderId == null ? null : orderMapper.selectById(orderId);
+        if (orderId == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        // 1.4.0 P0：事务首句先 FOR UPDATE 锁单，杜绝 REPEATABLE READ 提前冻结旧 MVCC 快照（并发 repayCredit/clearTable 后错冲 S_credit 或漏补 open_key）
+        BarOrderDO beforeOrder = lockOrder(orderId);
         // 1.0.2 P2-#6：没收定金记成的离桌单（reserveKind == 2）严禁接口级复台；1.0.14 吧台直点单不可复台到物理桌
-        if (beforeOrder != null && beforeOrder.isQuickOrder()) {
+        if (beforeOrder.isQuickOrder()) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("吧台直点单不支持复台操作");
         }
-        if (beforeOrder != null && Integer.valueOf(2).equals(reserveKinds(List.of(orderId)).get(orderId))) {
+        if (Integer.valueOf(2).equals(reserveKinds(List.of(orderId)).get(orderId))) {
             throw exception(REOPEN_FORFEIT_FORBIDDEN);
         }
         // P1-13：若订单本身仍在桌上未清台（已结清待清台），直接走标准反结账留在原桌，绝不误挪临时桌
-        if (beforeOrder != null && beforeOrder.getOpenKey() != null) {
+        if (beforeOrder.getOpenKey() != null) {
             reopenOrder(orderId);
             return new ReopenTableResult(orderId, beforeOrder.getTableId(), beforeOrder.getTableNo(), false);
         }
@@ -4392,30 +4559,49 @@ public class BarOrderService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void reopenOrder(Long id) {
-        // 1. 锁单是第一件事
+        // 1. 锁单是第一件事（全仓锁序：bar_order -> bar_credit_tab -> bar_shift -> bar_staff -> bar_stock_balance）
         BarOrderDO order = lockOrder(id);
-        // 2. 核对：已结账；结清后没退过款
+        // 2. 核对：已结账；结清后没退过款；未因原位全退作废签单（STATUS_VOID=2 拦，STATUS_REVOKED=3 放行）
         if (order.getStatus() != BarOrderDO.STATUS_PAID) {
             throw exception(ORDER_NOT_SETTLED);
         }
         if (hasRefundAfterSettle(id)) {
             throw exception(REOPEN_HAS_REFUND);
         }
-        // 6.2：有签单还没回款的不能反结账
-        if (order.getCreditAmount() != null && order.getCreditAmount() > 0) {
-            throw exception(CREDIT_BLOCKS_REOPEN);
+        if (creditMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId, id)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus,
+                        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID)) > 0) {
+            throw exception(REOPEN_HAS_REFUND);
+        }
+        // 1.4.0 #20（K3 + Helium P0-2 & P0-3 硬锁）：含未回款签单时，在 shiftLock.hold 之前先锁 bar_credit_tab(FOR UPDATE)，
+        // 同事务原子串接撤销签单、释放挂账人额度、清 credit_amount、冲红 S_credit 及回补库存 XS，彻底杜绝 STATUS_OPEN && credit_amount > 0 脏态
+        boolean hasUnpaidCredit = order.getCreditAmount() != null && order.getCreditAmount() > 0;
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> unpaidCredits = hasUnpaidCredit
+                ? payService.lockUnpaidCreditsInTx(id)
+                : List.of();
+        if (hasUnpaidCredit && unpaidCredits.isEmpty()) {
+            throw exception(CREDIT_NOT_UNPAID);
         }
         // 3. 最近那次还没被冲掉的结清（补老数据之前结清的单可能没有记录，当没结清处理）
         BarOrderSettleDO settle = settleService.latestSettle(id);
         if (settle == null) {
             throw exception(ORDER_NOT_SETTLED);
         }
+        // 1.4.0 #20（Helium P2-7 + 并发对称锁）：order.creditAmount>0 与最新结清 creditPending=true 必须严格一致
+        if (hasUnpaidCredit != Boolean.TRUE.equals(settle.getCreditPending())) {
+            throw exception(CREDIT_NOT_UNPAID);
+        }
         // 4. 按住班次（没班自动开一班，差额要落在某一班里）
-        BarShiftLock.Held held = shiftLock.hold("反结账");
+        BarShiftLock.Held held = shiftLock.hold(hasUnpaidCredit ? "复台撤销签单" : "反结账");
         // 5. 查权限：那次结清的那一班就是现在按住的这一班，说明它还开着（交班要等这次做完）；不是就只放行店主。
         //    不够就报错，整个事务回滚，第 4 步顺手开的班也一起撤掉
         permService.requireReopen(settle.getShiftId() != null && settle.getShiftId().equals(held.id()));
-        // 6. 写反结账记录：把那次结清原样抄一份冲掉，班次、营业日、谁、几点是这一次的
+        // 5.5 若含未回款签单：按锁序锁 bar_staff(ASC) 释放额度、置 STATUS_REVOKED=3、清 credit_amount 并复位批次 settled_mark=0
+        if (hasUnpaidCredit) {
+            payService.revokeCreditTabsAndReleaseInTx(order, unpaidCredits, "复台自动撤销签单");
+        }
+        // 6. 写反结账记录：把那次结清原样抄一份冲掉（含 S_credit 冲红与库存 XS -> TL 回补），班次、营业日、谁、几点是这一次的
         settleService.reverse(settle, held);
         // 7. 单子改回进行中。桌子不动（open_key 不改）；同步清理结清前遗留的僵尸待收现金呼叫，防止反结账/复台后无故跳回待收现金
         int reopenCount = (order.getReopenCount() == null ? 0 : order.getReopenCount()) + 1;
@@ -4428,7 +4614,7 @@ public class BarOrderService {
                 .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
                 .set(BarLiveEventDO::getHandledBy, me)
                 .set(BarLiveEventDO::getHandledAt, now));
-        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+        LambdaUpdateWrapper<BarOrderDO> orderUpd = new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, id)
                 .set(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
                 .set(BarOrderDO::getPayAmount, null)
@@ -4436,26 +4622,35 @@ public class BarOrderService {
                 .set(BarOrderDO::getClosedShiftId, null)
                 .set(BarOrderDO::getReopenCount, reopenCount)
                 .set(BarOrderDO::getReopenedAt, now)
-                .set(BarOrderDO::getReopenedBy, me));
+                .set(BarOrderDO::getReopenedBy, me);
+        if (hasUnpaidCredit) {
+            orderUpd.set(BarOrderDO::getCreditAmount, 0);
+        }
+        orderMapper.update(null, orderUpd);
         // 8. 代金券按改回进行中的样子重算一遍抵多少（防御：结清后退过款的单不能反结账，正常算出来跟结清时一样，什么都不改）。
         //    内存里的 order 先改成进行中，不然 BarVoucherFit 当它是结清的单，不算
         order.setStatus(BarOrderDO.STATUS_OPEN);
         order.setPayAmount(null);
         order.setClosedAt(null);
         order.setClosedShiftId(null);
+        if (hasUnpaidCredit) {
+            order.setCreditAmount(0);
+        }
         order.setReopenCount(reopenCount);
         order.setReopenedAt(now);
         order.setReopenedBy(me);
         voucherFit.fit(order);
+        payService.syncAutoWipeInTx(order);
     }
 
     /**
      * 这几张单里，现在登录的人能反结账哪几张（给界面藏按钮用；真做的时候以 reopenOrder 事务里的判断为准）。
      * 只看已结清的：结清后退过款的不行；最近那次结清所在的那一班还开着，店主和能退款的能做；交了的只有店主。
+     * 1.4.0 #20（K3）：未回款签单允许复台（将原子撤销签单）；仅拦 STATUS_VOID=2，绝不拦 STATUS_REVOKED=3。
      */
     public Set<Long> getReopenableIds(Collection<BarOrderDO> orders) {
         List<Long> paidIds = orders.stream()
-                .filter(o -> o.getStatus() == BarOrderDO.STATUS_PAID && (o.getCreditAmount() == null || o.getCreditAmount() <= 0))
+                .filter(o -> o.getStatus() == BarOrderDO.STATUS_PAID)
                 .map(BarOrderDO::getId).toList();
         if (paidIds.isEmpty()) {
             return new HashSet<>();

@@ -21,7 +21,7 @@ const table = () => { const t = tables.shift(); assert.ok(t, '桌台不够用了
 const info = async (who, orderId) => ok(await get(who, '/bar/pay/info', { orderId }), '取账')
 const row = async (id) => ok(await get(jie, '/bar/order/open-list'), '桌台上的单').find((o) => o.id === id)
 const open = async (minSpend, quantity = 1) => {
-  const id = ok(await post(jie, '/bar/order/open', { tableId: table().id, guests: 2, minSpend }), '开台')
+  const id = ok(await post(jie, '/bar/order/open', { tableId: table().id, guests: 2, minSpend, staffId: jie.userId }), '开台')
   if (quantity) ok(await post(jie, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity }], requestId: rid() }), '点单')
   return id
 }

@@ -50,7 +50,7 @@ const closeShift = async (s) => ok(await post(s.owner, '/bar/shift/close', { shi
 // 阿杰在一张空桌上点几份酒，店主收现金收齐（每次用一张新桌，结清了不用清台）。返回订单编号
 async function sale(s, productId, quantity, price) {
   const tableId = s.tables.shift()
-  const id = ok(await post(s.jie, '/bar/order/open', { tableId, guests: 2 }), '开台')
+  const id = ok(await post(s.jie, '/bar/order/open', { tableId, guests: 2, staffId: s.jie.userId }), '开台')
   ok(await post(s.jie, '/bar/order/place', { orderId: id, items: [{ productId, quantity }] }), '点单')
   ok(await post(s.owner, '/bar/pay/pay', { orderId: id, method: CASH, amount: price * quantity }), '收现金')
   return id
@@ -168,7 +168,7 @@ test('只在某个星期几能用的优惠，按营业日的星期几算', async
   const yes = ok(await post(s.owner, '/bar/promo/create', { name: '前一天的', type: 1, rate: 90, days: [weekday(Y)] }), '建优惠')
   const no = ok(await post(s.owner, '/bar/promo/create', { name: '今天的', type: 1, rate: 80, days: [weekday(T)] }), '建优惠')
   await openShiftOn(s, Y)
-  const id = ok(await post(s.jie, '/bar/order/open', { tableId: s.tables.shift(), guests: 2 }), '开台')
+  const id = ok(await post(s.jie, '/bar/order/open', { tableId: s.tables.shift(), guests: 2, staffId: s.jie.userId }), '开台')
   ok(await post(s.jie, '/bar/order/place', { orderId: id, items: [{ productId: s.p.gt, quantity: 1 }] }), '点单')
   // 整改 D：星期几看这张单每一轮的营业日（这一班的营业日是前一天），usable 带上单号才有状态
   let usable = ok(await get(s.jie, '/bar/promo/usable', { orderId: id }), '能用的优惠')
@@ -177,7 +177,7 @@ test('只在某个星期几能用的优惠，按营业日的星期几算', async
   ok(await post(s.jie, '/bar/promo/apply', { orderId: id, promoId: yes }), '营业日是这个星期几，能用')
   await closeShift(s)
   // 交了班再开台点单：新的一班营业日是今天，这一轮按今天的星期几算
-  const id2 = ok(await post(s.jie, '/bar/order/open', { tableId: s.tables.shift(), guests: 2 }), '开台')
+  const id2 = ok(await post(s.jie, '/bar/order/open', { tableId: s.tables.shift(), guests: 2, staffId: s.jie.userId }), '开台')
   ok(await post(s.jie, '/bar/order/place', { orderId: id2, items: [{ productId: s.p.gt, quantity: 1 }] }), '点单')
   usable = ok(await get(s.jie, '/bar/promo/usable', { orderId: id2 }), '能用的优惠')
   assert.deepEqual(usable.map((x) => [x.name, x.state]), [['前一天的', 'no'], ['今天的', 'ok']], '交了班，新的一轮按今天的营业日')

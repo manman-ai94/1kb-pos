@@ -50,7 +50,7 @@ test('① F1：未分岗位员工 Perms.none() 默认 canCash=false，严禁收�
   ok(await post(nopos, '/bar/order/place', { orderId: oid, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '点单允许')
 
   assert.equal((await post(nopos, '/bar/pay/pay', { orderId: oid, method: CASH, amount: 6800, requestId: rid() })).code, DENIED, '禁收现金')
-  assert.equal((await post(nopos, '/bar/pay/credit-sign', { orderId: oid, signer: '老张', requestId: rid() })).code, DENIED, '禁签单')
+  assert.equal((await post(nopos, '/bar/pay/credit-sign', { orderId: oid, creditStaffUserId: cashier.userId, requestId: rid() })).code, DENIED, '禁签单')
   assert.equal((await post(nopos, '/bar/member/topup', { phone: '13800138610', principal: 10000, payMethod: WX, requestId: rid() })).code, DENIED, '禁充卡')
   assert.equal((await post(nopos, '/bar/shift/expense-add', { amount: 1000, category: 2, note: '冰块', requestId: rid() })).code, DENIED, '禁记现金支出')
 })
@@ -169,10 +169,16 @@ test('⑥ F7 & F8：禁 claim 强抢在座同事归属；固定备用金禁非�
   const oAssigned = ok(await post(cashier, '/bar/order/open', { tableId: tAssigned.id, guests: 2, staffId: cashier.id }), '阿周负责的桌')
   assert.equal((await post(marketer, '/bar/order/claim', { id: oAssigned })).code, ALREADY_CLAIMED, '营销员禁强抢同事在座桌')
   assert.equal(ok(await get(A, '/bar/order/open-list'), '在座列表').find((x) => x.id === oAssigned).staffId, cashier.id, '归属未变')
-  ok(await post(manager, '/bar/order/claim', { id: oAssigned }), '店长有后台管理权限可改归属')
+  // v1.4.0 K2：改归属走 update-open-info，claim 仅限客人自助扫码开台（selfOpened=true）
+  ok(await post(manager, '/bar/order/update-open-info', { orderId: oAssigned, updateStaff: true, staffId: manager.id }), '店长有后台管理权限可改归属')
 
   const oUnassigned = ok(await post(marketer, '/bar/order/open', { tableId: tEmpty.id, guests: 2 }), '未指定负责人空台')
-  ok(await post(marketer, '/bar/order/claim', { id: oUnassigned }), '无主桌人人可认领')
+  assert.equal((await post(marketer, '/bar/order/claim', { id: oUnassigned })).code, ALREADY_CLAIMED, '普通无营销开台不可被 claim 抢归')
+  const tQr = nextTable()
+  const qrTok = ok(await get(A, '/bar/table/list'), '查桌码').find((x) => x.id === tQr.id).qrToken
+  ok(await call('POST', '/bar/guest/order', { body: { t: qrTok, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() } }), '客人扫码自开台')
+  const oQr = ok(await get(A, '/bar/order/open-list'), '查扫码单').find((x) => x.tableId === tQr.id).id
+  ok(await post(marketer, '/bar/order/claim', { id: oQr }), '客人扫码自开台允许认领')
 
   // 2) AI 问数盲盘保护：当前班开着时，非店主（含收银、店长）问"钱箱应有现金"一律拒答，店主可看
   const curShift = ok(await get(A, '/bar/shift/current'), '当前班')
@@ -207,7 +213,7 @@ test('⑦ C1：签单回款 repayCredit FOR UPDATE 防并发双倍入账与双�
   const t = nextTable()
   const oid = ok(await post(cashier, '/bar/order/open', { tableId: t.id, guests: 2, staffId: cashier.id }), '开台')
   ok(await post(cashier, '/bar/order/place', { orderId: oid, items: [{ productId: p.gt, quantity: 2 }], requestId: rid() }), '点 2 杯 136')
-  const tabId = ok(await post(cashier, '/bar/pay/credit-sign', { orderId: oid, signer: '刘哥', clearTable: true, requestId: rid() }), '签单 136')
+  const tabId = ok(await post(cashier, '/bar/pay/credit-sign', { orderId: oid, creditStaffUserId: cashier.userId, clearTable: true, requestId: rid() }), '签单 136')
 
   // 6 个并发回款请求（不同 requestId）同时撞进来：只能成功 1 笔！
   const rs = await Promise.all([1, 2, 3, 4, 5, 6].map(() =>

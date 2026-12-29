@@ -77,8 +77,31 @@ export async function memberApplyPriceNow(cardId: number | null): Promise<boolea
   }
 }
 
-/** 1.0.6 结账页核销门店代金券（纯优惠抵扣，严禁计入实收） */
-export async function redeemVoucherNow(code: string): Promise<{ couponId: number; discount: number } | null> {
+function handleVoucherAutoSettled(offYuan: number, count: number) {
+  const autoClear = !!(state as any).autoClearAfterPay
+  const tid = state.activeTableId as any
+  const still = P.isQuick ? null : state.tables.find((x: any) => x.id === tid)
+  const label = count > 1 ? `已核销 ${count} 张代金券抵扣 ${fmt(offYuan)}` : `已核销代金券抵扣 ${fmt(offYuan)}`
+  if (P.isQuick) {
+    finishQuickCheckout(`${label} · 本单已自动结账`)
+    return
+  }
+  closeOverlay()
+  state.subScreen = null
+  state.tab = 'tables'
+  if (!autoClear && still && still.status === 'pending_clear') {
+    ;(state as any).activeTableId = tid
+    state.activeSubBillIdx = 0
+    state.selectedItemUid = null
+    openOverlay('TableDetailSheet', {})
+    showToast(`${label} · 本单已自动结账（未清台，客人离开后请手动清台）`)
+  } else {
+    showToast(`${label} · 本单已自动结账`)
+  }
+}
+
+/** 1.0.6 → 1.4.0 #4 结账页核销门店代金券（纯优惠抵扣，严禁计入实收；抵清归零自动结账） */
+export async function redeemVoucherNow(code: string): Promise<{ couponId: number; discount: number; autoSettled: boolean } | null> {
   if (!P.orderId || live.busy) return null
   const c = (code || '').trim().toUpperCase()
   if (!c) { showToast('请输入代金券券码', true); return null }
@@ -88,8 +111,13 @@ export async function redeemVoucherNow(code: string): Promise<{ couponId: number
     await loadPay()
     await refreshTables().catch(() => {})
     const offYuan = yuan((res && res.actualDiscount) || 0)
-    showToast(`已核销代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
-    return { couponId: res.couponId, discount: offYuan }
+    const autoSettled = !!(res && res.autoSettled) || !!(P.info && P.info.status === 1)
+    if (autoSettled) {
+      handleVoucherAutoSettled(offYuan, 1)
+    } else {
+      showToast(`已核销代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
+    }
+    return { couponId: res.couponId, discount: offYuan, autoSettled }
   } catch (e) {
     fail(e)
     return null
@@ -98,8 +126,8 @@ export async function redeemVoucherNow(code: string): Promise<{ couponId: number
   }
 }
 
-/** 1.0.13 #10：单事务批量核销多张门店代金券（防弱网半截断与 0 元烧券，严禁计入实收） */
-export async function redeemVoucherBatchNow(codes: string[], confirmOverflow = false): Promise<{ count: number; discount: number } | null> {
+/** 1.0.13 #10 → 1.4.0 #4：单事务批量核销多张门店代金券（抵清归零自动结账，严禁计入实收） */
+export async function redeemVoucherBatchNow(codes: string[], confirmOverflow = false): Promise<{ count: number; discount: number; autoSettled: boolean } | null> {
   if (!P.orderId || live.busy) return null
   const clean = (codes || []).map((x) => String(x || '').trim().toUpperCase()).filter(Boolean)
   if (!clean.length) { showToast('请选择要抵扣的代金券', true); return null }
@@ -110,8 +138,13 @@ export async function redeemVoucherBatchNow(codes: string[], confirmOverflow = f
     await refreshTables().catch(() => {})
     const offYuan = yuan((res && res.totalActualDiscount) || 0)
     const cnt = Number((res && res.count) || clean.length)
-    showToast(`已核销 ${cnt} 张代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
-    return { count: cnt, discount: offYuan }
+    const autoSettled = !!(res && res.autoSettled) || !!(P.info && P.info.status === 1)
+    if (autoSettled) {
+      handleVoucherAutoSettled(offYuan, cnt)
+    } else {
+      showToast(`已核销 ${cnt} 张代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
+    }
+    return { count: cnt, discount: offYuan, autoSettled }
   } catch (e) {
     fail(e)
     return null
@@ -224,12 +257,12 @@ export async function memberCouponsByPhone(phone: string, cardId?: number) {
 
 /** 0.8.0 #14 判断是否按“不默认清台留桌（按品标已付，变消费红卡可续单）”路径付款 */
 function unpaidNormalItemIds(tid: string, splitOnly: boolean): number[] {
-  const t: any = state.tables.find((x: any) => x.id === tid)
-  const sb = activeSubBill(t)
+  const t: any = P.isQuick ? P.quickOrder : state.tables.find((x: any) => x.id === tid)
+  const sb = P.isQuick ? (t && t.subBills ? t.subBills[0] : null) : activeSubBill(t)
   if (!sb) return []
   return (sb.items || [])
     .filter((i: any) => {
-      if (!i._id || i.gifted || i.paidOnline || i.isGroupPkg || i.voided) return false
+      if (!i._id || i.gifted || i.paidOnline || i.isGroupPkg || i.voided || i._batchSettled) return false
       if (splitOnly) return (state.checkout.splitSelected as any[]).includes(i.uid)
       return true
     })
@@ -237,10 +270,14 @@ function unpaidNormalItemIds(tid: string, splitOnly: boolean): number[] {
 }
 
 function shouldKeepOpenMarkPaid(tid: string): boolean {
+  // 离桌单（吧台直点 / 离桌反结账单）不在任何物理桌上，严禁按桌号走留桌按品标已付路径，防止同名物理桌新客跨单污染
+  if (P.isQuick) return false
   if ((state as any).autoClearAfterPay) return false
   if (P.link && state.checkout.includeLinked) return false
   if (!P.info) return false
   if ((P.info.minDiff || 0) > 0 || (P.info.deposit || 0) > 0 || (P.info.setDue || 0) > 0) return false
+  // 1.4.0 #3：验券/整单优惠后走整单收款结清（clearTable=false），由 afterMoney 回桌台详情维持已付未清红卡态，防按品分账金额不等或误清台
+  if ((P.info.voucherOff || 0) > 0 || (P.info.grouponOff || 0) > 0 || (P.info.discount || 0) > 0 || ((P.info as any).autoWipeOff || 0) > 0) return false
   const t: any = state.tables.find((x: any) => x.id === tid)
   const sb = activeSubBill(t)
   if (sb && (sb.partialPaid || 0) > 0) return false
@@ -248,10 +285,10 @@ function shouldKeepOpenMarkPaid(tid: string): boolean {
 }
 
 function hasForbiddenUnpaidItem(tid: string): boolean {
-  const t: any = state.tables.find((x: any) => x.id === tid)
-  const sb = activeSubBill(t)
+  const t: any = P.isQuick ? P.quickOrder : state.tables.find((x: any) => x.id === tid)
+  const sb = P.isQuick ? (t && t.subBills ? t.subBills[0] : null) : activeSubBill(t)
   if (!sb) return false
-  return (sb.items || []).some((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && Number(i._memberPayPolicy || 0) === 3)
+  return (sb.items || []).some((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i._batchSettled && Number(i._memberPayPolicy || 0) === 3)
 }
 
 export const memberRid = ridKeeper()
@@ -570,7 +607,7 @@ export async function paySplit(label: string, ch: string, payMethodId?: number) 
     }
     return
   }
-  const picked = sb ? sb.items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg) : []
+  const picked = sb ? sb.items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i._batchSettled) : []
   if (!picked.length) return showToast('请先勾选要分账结算的酒水', true)
   live.busy = true
   try {
@@ -673,6 +710,11 @@ export async function payNormal(label: string, ch: string, due: number, payMetho
     } else if (P.info.deposit > 0 && P.info.remaining < 0) {
       // 定金比消费多：结清，多的那一截退回去
       const back = yuan(await Api.settleDeposit(P.orderId, autoClear))
+      if (P.isQuick) {
+        live.busy = false
+        finishQuickCheckout(`${tid || '离桌单'} 结清成功 · 定金多出的 ${fmt(back)} 退还客人`)
+        return
+      }
       await loadPay(); await refreshTables()
       closeOverlay(); state.subScreen = null; state.tab = 'tables'
       live.busy = false

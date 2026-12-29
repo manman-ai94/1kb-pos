@@ -90,7 +90,7 @@ test('1) 5A 单品提成版本化：空表拦截 + 非店主拦 + 固定/比例/
   await new Promise((r) => setTimeout(r, 2200))
 
   // 服务员下单各 1 份（共 ¥400）并现金结清
-  const o1 = ok(await post(waiterA, '/bar/order/open', { tableId: T.F1, guests: 2 }), '开F1')
+  const o1 = ok(await post(waiterA, '/bar/order/open', { tableId: T.F1, guests: 2, staffId: waiterA.userId }), '开F1')
   ok(await post(waiterA, '/bar/order/place', {
     orderId: o1,
     items: [

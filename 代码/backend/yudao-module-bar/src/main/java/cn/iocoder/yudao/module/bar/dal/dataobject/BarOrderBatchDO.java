@@ -55,5 +55,7 @@ public class BarOrderBatchDO extends BaseDO {
     private LocalDateTime prepayExpireAt;
     /** 1.0.1 PM-Bug#4：是否已被外场显式「呼叫吧台收现金」覆盖（false=未呼现金的先付未结批次，不计入待收现金） */
     private Boolean cashCalled;
+    /** 1.4.0 #4（Helium P0-1 硬锁）：后结/整单结清标记（与 item.paid_mark 按品分账标记彻底隔离；复台保留已结态） */
+    private Boolean settledMark;
 
 }
