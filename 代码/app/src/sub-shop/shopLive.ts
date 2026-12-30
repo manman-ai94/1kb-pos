@@ -732,6 +732,9 @@ export async function shopSaveTableMin(tableId: number, minYuan: any, seatsVal?:
       seats: nextSeats != null ? nextSeats : r.seats,
       status: r.status,
       minSpend: fen(v),
+      perfThresholdFen: r.perfThresholdFen != null ? r.perfThresholdFen : 0,
+      perfThresholdMkt: r.perfThresholdMkt !== false,
+      perfThresholdWaiter: r.perfThresholdWaiter !== false,
     })
     showToast(`${t.no} 已更新（${nextSeats != null ? nextSeats : r.seats}人 · ${v > 0 ? '低消 ' + fmt(v) : '无低消'}）`)
     await loadShopTables()
@@ -760,13 +763,16 @@ export async function shopCreateArea(rawName: string): Promise<number | null> {
   } catch (e) { fail(e); return null } finally { live.busy = false }
 }
 
-/** 1.1.2 #2b：修改桌台（改号/改区域由后端强制校验空台，非空返回明确错误文案供弹窗展示） */
+/** 1.1.2 #2b & 1.5.0 #13：修改桌台（含满额起算营业计提业绩门槛与营销/点单双开关；改号/改区域由后端强制校验空台） */
 export async function shopUpdateTable(f: {
   id: number
   areaId: number
   no: string
   seats: any
   min: any
+  perfThreshold?: any
+  perfThresholdMkt?: boolean
+  perfThresholdWaiter?: boolean
 }): Promise<{ ok: boolean; msg?: string }> {
   if (!shopCanModule('table_mgr')) {
     const msg = '当前职位暂无修改桌台权限'
@@ -784,6 +790,22 @@ export async function shopUpdateTable(f: {
     return { ok: false, msg }
   }
   const v = rawMin ? Math.max(0, Number(rawMin)) : 0
+  let perfThresholdFenVal: number | undefined
+  if (f.perfThreshold !== undefined) {
+    const rawThr = String(f.perfThreshold == null ? '' : f.perfThreshold).trim()
+    if (rawThr && (!/^\d+(\.\d{1,2})?$/.test(rawThr) || !Number.isFinite(Number(rawThr)))) {
+      const msg = '业绩起算金额格式不正确（请输入最多 2 位小数的非负数字）'
+      showToast(msg, true)
+      return { ok: false, msg }
+    }
+    const tv = rawThr ? Math.max(0, Number(rawThr)) : 0
+    if (tv > 1000000) {
+      const msg = '业绩起算金额最多 1000000 元'
+      showToast(msg, true)
+      return { ok: false, msg }
+    }
+    perfThresholdFenVal = fen(tv)
+  }
   if (!f.areaId) { const msg = '请选择所属区域'; showToast(msg, true); return { ok: false, msg } }
   if (!rawNo) { const msg = '请填写桌台号'; showToast(msg, true); return { ok: false, msg } }
   if (rawNo.length > 16) { const msg = '桌台号最多 16 个字符'; showToast(msg, true); return { ok: false, msg } }
@@ -801,6 +823,9 @@ export async function shopUpdateTable(f: {
       seats,
       status: latest && latest.status != null ? latest.status : 0,
       minSpend: fen(v),
+      perfThresholdFen: perfThresholdFenVal !== undefined ? perfThresholdFenVal : (latest && latest.perfThresholdFen != null ? latest.perfThresholdFen : 0),
+      perfThresholdMkt: f.perfThresholdMkt !== undefined ? !!f.perfThresholdMkt : (latest ? latest.perfThresholdMkt !== false : true),
+      perfThresholdWaiter: f.perfThresholdWaiter !== undefined ? !!f.perfThresholdWaiter : (latest ? latest.perfThresholdWaiter !== false : true),
     })
     showToast(`已保存 ${finalNo} 设置`)
     await loadShopTables()
@@ -857,16 +882,38 @@ export async function shopDeleteTable(id: number, no: string): Promise<{ ok: boo
   } finally { live.busy = false }
 }
 
-/** 新增桌台：选区域、填桌号、座位数（默认 2 人）、低消（元）。桌码后端自己生成。成了回真 */
-export async function shopAddTable(f: { areaId: number; no: string; seats: any; min: any }) {
+/** 新增桌台：选区域、填桌号、座位数（默认 2 人）、低消（元）、满额起算业绩门槛。桌码后端自己生成。成了回真 */
+export async function shopAddTable(f: {
+  areaId: number
+  no: string
+  seats: any
+  min: any
+  perfThreshold?: any
+  perfThresholdMkt?: boolean
+  perfThresholdWaiter?: boolean
+}) {
   if (live.busy) return false
   const no = (f.no || '').trim().toUpperCase(), seats = Math.round(Number(f.seats || 2) || 2), v = Math.max(0, Number(f.min) || 0)
+  const rawThr = String(f.perfThreshold == null ? '' : f.perfThreshold).trim()
+  if (rawThr && (!/^\d+(\.\d{1,2})?$/.test(rawThr) || !Number.isFinite(Number(rawThr)))) {
+    showToast('业绩起算金额格式不正确（请输入最多 2 位小数的非负数字）', true); return false
+  }
+  const tv = rawThr ? Math.max(0, Number(rawThr)) : 0
+  if (tv > 1000000) { showToast('业绩起算金额最多 1000000 元', true); return false }
   if (!f.areaId) { showToast('请选区域', true); return false }
   if (!no) { showToast('请填桌号', true); return false }
   if (!(seats >= 1 && seats <= 99)) { showToast('桌台人数填 1 到 99', true); return false }
   live.busy = true
   try {
-    await Api.createShopTable({ areaId: f.areaId, no, seats, minSpend: fen(v) })
+    await Api.createShopTable({
+      areaId: f.areaId,
+      no,
+      seats,
+      minSpend: fen(v),
+      perfThresholdFen: fen(tv),
+      perfThresholdMkt: f.perfThresholdMkt !== false,
+      perfThresholdWaiter: f.perfThresholdWaiter !== false,
+    })
     const a = box().areas.find((x: any) => x.id === f.areaId)
     showToast(`已新增 ${a ? a.name + ' ' : ''}${no}（${seats}人 · 低消 ${fmt(v)}）· 桌码已就绪`)
     await loadShopTables()
@@ -874,7 +921,7 @@ export async function shopAddTable(f: { areaId: number; no: string; seats: any; 
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
-/** 1.0.12 新增#5c：批量新增桌台（支持区域/人数/低消/前缀/起止号/排除数字/后缀） */
+/** 1.0.12 新增#5c & 1.5.0 #13：批量新增桌台（支持区域/人数/低消/满额起算业绩/前缀/起止号/排除数字/后缀） */
 export async function shopBatchAddTables(f: {
   areaId: number
   prefix: string
@@ -885,6 +932,9 @@ export async function shopBatchAddTables(f: {
   excludeDigits: string
   seats: any
   min: any
+  perfThreshold?: any
+  perfThresholdMkt?: boolean
+  perfThresholdWaiter?: boolean
 }) {
   if (!shopCanModule('table_mgr') || live.busy) return false
   if (!f.areaId) { showToast('请选择区域', true); return false }
@@ -901,6 +951,13 @@ export async function shopBatchAddTables(f: {
   const seats = Math.round(Number(f.seats || 2) || 2)
   if (!(seats >= 1 && seats <= 99)) { showToast('桌台人数填 1 到 99', true); return false }
   const v = Math.max(0, Number(f.min) || 0)
+  const rawThr = String(f.perfThreshold == null ? '' : f.perfThreshold).trim()
+  if (rawThr && (!/^\d+(\.\d{1,2})?$/.test(rawThr) || !Number.isFinite(Number(rawThr)))) {
+    showToast('业绩起算金额格式不正确（请输入最多 2 位小数的非负数字）', true)
+    return false
+  }
+  const tv = rawThr ? Math.max(0, Number(rawThr)) : 0
+  if (tv > 1000000) { showToast('业绩起算金额最多 1000000 元', true); return false }
   live.busy = true
   try {
     const ids = await Api.batchCreateShopTables({
@@ -913,6 +970,9 @@ export async function shopBatchAddTables(f: {
       excludeDigits: (f.excludeDigits || '').trim(),
       seats,
       minSpend: fen(v),
+      perfThresholdFen: fen(tv),
+      perfThresholdMkt: f.perfThresholdMkt !== false,
+      perfThresholdWaiter: f.perfThresholdWaiter !== false,
     })
     showToast(`已批量新增 ${(ids && ids.length) || 0} 张桌台并生成桌码`)
     await loadShopTables()

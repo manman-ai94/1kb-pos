@@ -214,7 +214,14 @@ public class BarShareService {
         BarEffectivePerf.Frozen frozen = BarEffectivePerf.Frozen.of(s, pay);
         int memberPaid = frozen.memberPaid();
         BarEffectivePerf.Result result = BarEffectivePerf.perfShares(shares, frozen);
-        Map<Long, Integer> perf = result.perf();
+        Map<Long, Integer> basePerf = result.perf();
+        // 1.5.0 #13（K7 / P0-12）：商品折后净消费 G_net = max(0, payAmount - minDiff)（排除低消补差），营销门槛开启且 T > 0 时套用唯一闭式纯函数
+        int minDiff = Math.max(0, nz(s.getMinDiff()));
+        long gNet = Math.max(0L, (long) pay - minDiff);
+        int mktThreshold = Boolean.FALSE.equals(s.getPerfThresholdMkt()) ? 0 : Math.max(0, nz(s.getPerfThresholdFen()));
+        Map<Long, Integer> perf = mktThreshold > 0
+                ? BarEffectivePerf.applyThreshold(basePerf, gNet, mktThreshold)
+                : basePerf;
         Map<Long, Integer> perfByUser = new HashMap<>();
         byUser.keySet().forEach(user -> perfByUser.put(user, 0));
         int commAmount = 0, noncommAmount = 0;
@@ -226,11 +233,14 @@ public class BarShareService {
                 noncommAmount += x.share();
             }
         }
-        boolean plain = frozen.nocomm() <= 0 && noncommAmount <= 0;
+        boolean plain = frozen.nocomm() <= 0 && noncommAmount <= 0 && mktThreshold <= 0;
+        Map<Long, Integer> unmodBasePerf = Collections.unmodifiableMap(basePerf);
+        Map<Long, Integer> unmodPerf = perf == basePerf ? unmodBasePerf : Collections.unmodifiableMap(perf);
         return new Split(Collections.unmodifiableList(shares), Collections.unmodifiableMap(byKey),
                 Collections.unmodifiableMap(byUser), Collections.unmodifiableMap(BarSettleService.weights(s)), setPart,
-                memberPaid, Collections.unmodifiableMap(perf), Collections.unmodifiableMap(perfByUser),
-                frozen, result.deduct(), commAmount, noncommAmount, plain);
+                memberPaid, unmodPerf, Collections.unmodifiableMap(perfByUser),
+                frozen, result.deduct(), commAmount, noncommAmount, plain,
+                unmodBasePerf, mktThreshold, gNet);
     }
 
     /** 选中的那几行，每个人的权重加起来 */
@@ -286,12 +296,21 @@ public class BarShareService {
         Map<Long, Map<Long, Integer>> taken = new LinkedHashMap<>();
         Map<Long, Map<Long, Integer>> cumulative = new LinkedHashMap<>();
         // 0.6.4 业绩账（见类开头第四部分）：perfTaken 是每笔退款从每一行的业绩里扣了多少，perfDeducted 是累计
-        // 0.9.3：普通单（没有不计提的商品、也没有不计提的方式收的钱）业绩账就是真金白银那本；别的按退款后重算有效业绩（BarEffectivePerf）
+        // 0.9.3 → 1.5.0 #13：普通单（无不计提商品、无不计提支付且无营销门槛）业绩账就是真金白银那本；
+        // 有桌台门槛时（hasThreshold=true），先维护门槛前 K1 业绩账 basePerfDeducted，再用唯一闭式纯函数 applyThreshold(remBase, gNetAfter, T)
+        // 计算行级目标业绩差值，彻底消除按杯/退套餐券（direct）提前打零未退商品有效业绩及固定提成的问题，与 BarWaiterPerfService 0 分恒等。
         boolean plain = split.plain();
-        BarEffectivePerf.Ledger ledger = plain ? null : new BarEffectivePerf.Ledger(split);
+        boolean hasThreshold = split.mktThreshold() > 0;
+        boolean basePlain = split.frozen().nocomm() <= 0 && split.noncommAmount() <= 0;
+        BarEffectivePerf.Ledger ledger = (!plain && !hasThreshold) ? new BarEffectivePerf.Ledger(split, 0) : null;
+        BarEffectivePerf.Ledger baseLedger = (hasThreshold && !basePlain) ? new BarEffectivePerf.Ledger(split, 0) : null;
         Map<Long, Map<Long, Integer>> perfTaken = new LinkedHashMap<>();
         Map<Long, Integer> perfDeducted = new HashMap<>();
         Map<Long, Map<Long, Integer>> perfCumulative = new LinkedHashMap<>();
+        Map<Long, Map<Long, Integer>> basePerfTaken = hasThreshold ? new LinkedHashMap<>() : perfTaken;
+        Map<Long, Integer> basePerfDeducted = hasThreshold ? new HashMap<>() : null;
+        Map<Long, Map<Long, Integer>> basePerfCumulative = hasThreshold ? new LinkedHashMap<>() : perfCumulative;
+        long refundedTotal = 0L;
         List<BarRefundDO> sorted = new ArrayList<>(refunds == null ? List.of() : refunds);
         sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));
         // Carbon P1-6 & 1.5.0 Carbon P0-2：为每笔结清后会员卡退款精准匹配对应 BarMemberTxnDO(TYPE_BACK) 真实退回的 {本金, 赠金}；
@@ -397,21 +416,152 @@ public class BarShareService {
             if (plain) {
                 // 普通单：业绩账就是真金白银那本账，一分不差（0.6.4 没扣过卡的单也是这样）
                 perfTake = take;
-            } else {
-                // 0.9.3 → 1.3.0 Slice 3：按逐笔快照/冻结开关重算有效业绩，消除非 0/100% 多次部分退款 1 分尾差，全退归 0 分
+            } else if (!hasThreshold) {
+                // 0.9.3 → 1.3.0 Slice 3：无桌台门槛时按逐笔快照/冻结开关重算有效业绩，历史单 0 漂移
                 int delta = ledger.delta(deductedBefore, deducted, r.getPaymentId(), r.getMethod(), nz(r.getAmount()),
                         r.getPerfRatio(), r.getId() == null ? null : exactBackByRefundId.get(r.getId()));
-                perfTake = perfTake(delta, direct, split, perfDeducted);
+                perfTake = perfTake(delta, direct, split.perf(), split, perfDeducted);
+            } else {
+                // 1.5.0 #13（Carbon P1-2 / Helium P1-2）：有桌台门槛时先推进门槛前 basePerf 账本，再以闭式 applyThreshold(remBase, gNetAfter, T)
+                // 求各行单调回落扣减额，确保按杯部分退/退套餐券时剩余未退商品仍按闭式比例保留有效业绩与固定提成（与 BarWaiterPerfService 0 分恒等）
+                Map<Long, Integer> bTake;
+                if (basePlain) {
+                    bTake = take;
+                } else {
+                    int bDelta = baseLedger.delta(deductedBefore, deducted, r.getPaymentId(), r.getMethod(), nz(r.getAmount()),
+                            r.getPerfRatio(), r.getId() == null ? null : exactBackByRefundId.get(r.getId()));
+                    bTake = perfTake(bDelta, direct, split.basePerf(), split, basePerfDeducted);
+                }
+                bTake.forEach((key, v) -> basePerfDeducted.merge(key, v, Integer::sum));
+                basePerfTaken.put(r.getId(), Collections.unmodifiableMap(new LinkedHashMap<>(bTake)));
+                basePerfCumulative.put(r.getId(), Map.copyOf(basePerfDeducted));
+
+                refundedTotal += Math.max(0, nz(r.getAmount()));
+                Map<Long, Integer> remBase = new LinkedHashMap<>();
+                for (ItemShare x : split.items()) {
+                    int rem = Math.max(0, split.basePerfOf(x.key()) - basePerfDeducted.getOrDefault(x.key(), 0));
+                    if (rem > 0) {
+                        remBase.put(x.key(), rem);
+                    }
+                }
+                long gNetAfter = Math.max(0L, split.gNet() - refundedTotal);
+                Map<Long, Integer> targetAfter = BarEffectivePerf.applyThreshold(remBase, gNetAfter, split.mktThreshold());
+                perfTake = thresholdPerfDrop(split, perfDeducted, targetAfter);
             }
             perfTake.forEach((key, v) -> perfDeducted.merge(key, v, Integer::sum));
             perfTaken.put(r.getId(), Collections.unmodifiableMap(new LinkedHashMap<>(perfTake)));
             perfCumulative.put(r.getId(), Map.copyOf(perfDeducted));
         }
+        Map<Long, Map<Long, Integer>> unmodPerfTaken = Collections.unmodifiableMap(perfTaken);
+        Map<Long, Map<Long, Integer>> unmodPerfCum = Collections.unmodifiableMap(perfCumulative);
+        Map<Long, Map<Long, Integer>> unmodBaseTaken = hasThreshold ? Collections.unmodifiableMap(basePerfTaken) : unmodPerfTaken;
+        Map<Long, Map<Long, Integer>> unmodBaseCum = hasThreshold ? Collections.unmodifiableMap(basePerfCumulative) : unmodPerfCum;
+        int nocommLeft = hasThreshold
+                ? (baseLedger == null ? 0 : baseLedger.nocommLeft())
+                : (ledger == null ? 0 : ledger.nocommLeft());
         return new Replay(split, Collections.unmodifiableMap(taken), Collections.unmodifiableMap(cumulative),
                 Collections.unmodifiableMap(deducted), Collections.unmodifiableMap(cupQty), Collections.unmodifiableMap(cupMoney),
                 Collections.unmodifiableMap(owners), Collections.unmodifiableMap(couponSets),
-                Collections.unmodifiableMap(perfTaken), Collections.unmodifiableMap(perfCumulative),
-                ledger == null ? 0 : ledger.nocommLeft());
+                unmodPerfTaken, unmodPerfCum,
+                nocommLeft,
+                unmodBaseTaken, unmodBaseCum);
+    }
+
+    /**
+     * 1.5.0 #13（Carbon P1-2 / Helium P1-2）：有桌台满额起算门槛时，按退款后的闭式目标分布 targetAfter 计算本笔退款从每行扣减的业绩额。
+     * 保证每行 0 <= drop <= curLeft，且总额 Σ drop == curTotalLeft - targetTotalAfter（0 分尾差，全退/跌破门槛一次性清零）。
+     */
+    private static Map<Long, Integer> thresholdPerfDrop(Split split, Map<Long, Integer> perfDeducted,
+                                                        Map<Long, Integer> targetAfter) {
+        Map<Long, Integer> curLeftMap = new LinkedHashMap<>();
+        int curTotalLeft = 0;
+        int targetTotalAfter = 0;
+        for (ItemShare x : split.items()) {
+            int curLeft = Math.max(0, split.perfOf(x.key()) - perfDeducted.getOrDefault(x.key(), 0));
+            curLeftMap.put(x.key(), curLeft);
+            curTotalLeft += curLeft;
+            targetTotalAfter += Math.max(0, targetAfter.getOrDefault(x.key(), 0));
+        }
+        int delta = Math.max(0, curTotalLeft - targetTotalAfter);
+        Map<Long, Integer> out = new LinkedHashMap<>();
+        if (delta <= 0) {
+            return out;
+        }
+        if (targetTotalAfter <= 0) {
+            for (Map.Entry<Long, Integer> e : curLeftMap.entrySet()) {
+                if (e.getValue() > 0) {
+                    out.put(e.getKey(), e.getValue());
+                }
+            }
+            return out;
+        }
+        int sumDrop = 0;
+        for (Map.Entry<Long, Integer> e : curLeftMap.entrySet()) {
+            long k = e.getKey();
+            int curLeft = e.getValue();
+            int tAfter = Math.max(0, targetAfter.getOrDefault(k, 0));
+            int drop = Math.max(0, curLeft - tAfter);
+            if (drop > 0) {
+                out.put(k, drop);
+                sumDrop += drop;
+            }
+        }
+        if (sumDrop > delta) {
+            int excess = sumDrop - delta;
+            List<Long> keys = new ArrayList<>(out.keySet());
+            keys.sort((a, b) -> {
+                int cmp = Integer.compare(targetAfter.getOrDefault(b, 0), targetAfter.getOrDefault(a, 0));
+                return cmp != 0 ? cmp : Long.compare(a, b);
+            });
+            while (excess > 0) {
+                boolean moved = false;
+                for (Long k : keys) {
+                    int d = out.getOrDefault(k, 0);
+                    if (d > 0) {
+                        if (d == 1) {
+                            out.remove(k);
+                        } else {
+                            out.put(k, d - 1);
+                        }
+                        excess--;
+                        moved = true;
+                        if (excess == 0) {
+                            break;
+                        }
+                    }
+                }
+                if (!moved) {
+                    break;
+                }
+            }
+        } else if (sumDrop < delta) {
+            int deficit = delta - sumDrop;
+            List<Long> keys = new ArrayList<>(curLeftMap.keySet());
+            keys.sort((a, b) -> {
+                int la = curLeftMap.getOrDefault(a, 0) - out.getOrDefault(a, 0);
+                int lb = curLeftMap.getOrDefault(b, 0) - out.getOrDefault(b, 0);
+                int cmp = Integer.compare(lb, la);
+                return cmp != 0 ? cmp : Long.compare(a, b);
+            });
+            while (deficit > 0) {
+                boolean moved = false;
+                for (Long k : keys) {
+                    int avail = curLeftMap.getOrDefault(k, 0) - out.getOrDefault(k, 0);
+                    if (avail > 0) {
+                        out.merge(k, 1, Integer::sum);
+                        deficit--;
+                        moved = true;
+                        if (deficit == 0) {
+                            break;
+                        }
+                    }
+                }
+                if (!moved) {
+                    break;
+                }
+            }
+        }
+        return out;
     }
 
     /**
@@ -419,12 +569,13 @@ public class BarShareService {
      * direct 是指明了扣在哪一行的（按杯退勾的、退套餐券付的那一行），perfDeducted 是之前几笔在业绩账上累计扣的。
      * 回这一笔从每一行的业绩里扣多少：每一行不超过它还剩的业绩（算数的那一份 − 之前扣的），加起来不超过 amount
      */
-    private static Map<Long, Integer> perfTake(int amount, Map<Long, Integer> direct, Split split, Map<Long, Integer> perfDeducted) {
+    private static Map<Long, Integer> perfTake(int amount, Map<Long, Integer> direct, Map<Long, Integer> capByKey,
+                                               Split split, Map<Long, Integer> perfDeducted) {
         Map<Long, Integer> out = new LinkedHashMap<>();
         int rest = Math.max(amount, 0);
         // 一、指明了行的：先在这一行上扣，最多扣到它剩的业绩
         for (Map.Entry<Long, Integer> e : direct.entrySet()) {
-            int left = split.perfOf(e.getKey()) - perfDeducted.getOrDefault(e.getKey(), 0) - out.getOrDefault(e.getKey(), 0);
+            int left = capByKey.getOrDefault(e.getKey(), 0) - perfDeducted.getOrDefault(e.getKey(), 0) - out.getOrDefault(e.getKey(), 0);
             int v = Math.min(Math.min(e.getValue(), rest), Math.max(0, left));
             if (v > 0) {
                 out.merge(e.getKey(), v, Integer::sum);
@@ -432,14 +583,14 @@ public class BarShareService {
             }
         }
         // 二、扣不下的和按比例退的：按各行剩的业绩摊，先单点、再套餐那几行
-        rest = perfProrate(rest, split, perfDeducted, out, ItemShare::isNormal);
-        perfProrate(rest, split, perfDeducted, out, ItemShare::isSet);
+        rest = perfProrate(rest, capByKey, split, perfDeducted, out, ItemShare::isNormal);
+        perfProrate(rest, capByKey, split, perfDeducted, out, ItemShare::isSet);
         return out;
     }
 
     /** 业绩账上按比例扣（跟 {@link #prorate} 一个摊法，只是"还剩的"是还剩的业绩）：先摊到人、再摊到这个人的每一行。回没扣完的 */
-    private static int perfProrate(int amount, Split split, Map<Long, Integer> perfDeducted, Map<Long, Integer> out,
-                                   Predicate<ItemShare> pick) {
+    private static int perfProrate(int amount, Map<Long, Integer> capByKey, Split split, Map<Long, Integer> perfDeducted,
+                                   Map<Long, Integer> out, Predicate<ItemShare> pick) {
         if (amount <= 0) {
             return amount;
         }
@@ -449,7 +600,7 @@ public class BarShareService {
             if (!pick.test(x)) {
                 continue;
             }
-            int left = split.perfOf(x.key()) - perfDeducted.getOrDefault(x.key(), 0) - out.getOrDefault(x.key(), 0);
+            int left = capByKey.getOrDefault(x.key(), 0) - perfDeducted.getOrDefault(x.key(), 0) - out.getOrDefault(x.key(), 0);
             if (left <= 0) {
                 continue;
             }
@@ -782,28 +933,45 @@ public class BarShareService {
     public record Split(List<ItemShare> items, Map<Long, ItemShare> byKey, Map<Long, Integer> byUser,
                         Map<Long, Integer> weights, int setPart, int memberPaid, Map<Long, Integer> perf,
                         Map<Long, Integer> perfByUser, BarEffectivePerf.Frozen frozen, int deduct, int commAmount,
-                        int noncommAmount, boolean plain) {
+                        int noncommAmount, boolean plain, Map<Long, Integer> basePerf, int mktThreshold, long gNet) {
 
-        /** 这一行算数的那一份（业绩、提成都按它）；没有这一行是 0 */
+        public Split(List<ItemShare> items, Map<Long, ItemShare> byKey, Map<Long, Integer> byUser,
+                     Map<Long, Integer> weights, int setPart, int memberPaid, Map<Long, Integer> perf,
+                     Map<Long, Integer> perfByUser, BarEffectivePerf.Frozen frozen, int deduct, int commAmount,
+                     int noncommAmount, boolean plain) {
+            this(items, byKey, byUser, weights, setPart, memberPaid, perf, perfByUser, frozen, deduct, commAmount,
+                    noncommAmount, plain, perf, 0, 0L);
+        }
+
+        /** 这一行算数的那一份（含商品/支付扣减及桌台满额起算门槛扣减）；没有这一行是 0 */
         public int perfOf(long key) {
             return perf.getOrDefault(key, 0);
         }
 
-        /**
-         * 这一行被扣减掉的那一截 = 分到的 − 算数的（0.6.4 时就是会员卡扣的那一截，默认开关下仍是）。
-         * 0.9.3：不计提商品那一行不算"扣减"（它本来就不计提），是 0
-         */
-        public int cardOf(long key) {
-            ItemShare x = byKey.get(key);
-            return x == null || !x.commissionable() ? 0 : Math.max(0, x.share() - perfOf(key));
+        /** 1.5.0 #13（P1-10）：这一行扣除门槛前的 K1 有效业绩（已剔除商品不计提与支付不计提，供双轨促销员提成与真实扣卡拆分使用） */
+        public int basePerfOf(long key) {
+            return basePerf.getOrDefault(key, 0);
         }
 
         /**
-         * 这条记录算不算这个人的一单：有他收钱的酒；他的酒全是会员卡扣的（分到了钱、算数的是 0）不算。
+         * 这一行被支付方式不计提（如会员卡）扣减掉的那一截 = 分到的 − 门槛前有效业绩 basePerf。
+         * 0.9.3：不计提商品那一行不算"扣减"，是 0；1.5.0 #13：桌台满额门槛扣减不混入会员卡扣款，杜绝纯微信单伪造 member_spend 账单
+         */
+        public int cardOf(long key) {
+            ItemShare x = byKey.get(key);
+            return x == null || !x.commissionable() ? 0 : Math.max(0, x.share() - basePerfOf(key));
+        }
+
+        /**
+         * 这条记录算不算这个人的一单：有他收钱的酒；他的酒全是会员卡扣的或整单未达桌台起算门槛（G_net <= T）不算。
          * 工作台和提成表的单数都按它数
          */
         public boolean counts(long userId) {
             if (weights.getOrDefault(userId, 0) <= 0) {
+                return false;
+            }
+            // 1.5.0 #13（P1-10）：G_net <= T 时整单不计单数
+            if (mktThreshold > 0 && gNet <= mktThreshold) {
                 return false;
             }
             // 0.9.3：0.6.4 的"扣过卡"推广成"不是普通单"（默认开关 + 全部商品计提时，两个说法是一回事）
@@ -840,13 +1008,40 @@ public class BarShareService {
     public record Replay(Split split, Map<Long, Map<Long, Integer>> taken, Map<Long, Map<Long, Integer>> cumulative,
                          Map<Long, Integer> deducted, Map<Long, Integer> cupQty, Map<Long, Integer> cupMoney,
                          Map<Long, Long> owners, Map<Long, Integer> couponSets, Map<Long, Map<Long, Integer>> perfTaken,
-                         Map<Long, Map<Long, Integer>> perfCumulative, int nocommLeft) {
+                         Map<Long, Map<Long, Integer>> perfCumulative, int nocommLeft,
+                         Map<Long, Map<Long, Integer>> basePerfTaken, Map<Long, Map<Long, Integer>> basePerfCumulative) {
+
+        public Replay(Split split, Map<Long, Map<Long, Integer>> taken, Map<Long, Map<Long, Integer>> cumulative,
+                      Map<Long, Integer> deducted, Map<Long, Integer> cupQty, Map<Long, Integer> cupMoney,
+                      Map<Long, Long> owners, Map<Long, Integer> couponSets, Map<Long, Map<Long, Integer>> perfTaken,
+                      Map<Long, Map<Long, Integer>> perfCumulative, int nocommLeft) {
+            this(split, taken, cumulative, deducted, cupQty, cupMoney, owners, couponSets, perfTaken, perfCumulative,
+                    nocommLeft, perfTaken, perfCumulative);
+        }
 
         public Replay(Split split, Map<Long, Map<Long, Integer>> taken, Map<Long, Map<Long, Integer>> cumulative,
                       Map<Long, Integer> deducted, Map<Long, Integer> cupQty, Map<Long, Integer> cupMoney,
                       Map<Long, Long> owners, Map<Long, Integer> couponSets, Map<Long, Map<Long, Integer>> perfTaken,
                       Map<Long, Map<Long, Integer>> perfCumulative) {
-            this(split, taken, cumulative, deducted, cupQty, cupMoney, owners, couponSets, perfTaken, perfCumulative, 0);
+            this(split, taken, cumulative, deducted, cupQty, cupMoney, owners, couponSets, perfTaken, perfCumulative,
+                    0, perfTaken, perfCumulative);
+        }
+
+        /** 1.5.0 #13（P1-10）：扣完这一笔以后，每一行在门槛前 K1 业绩账上累计被扣了多少（供双轨促销员提成扣回） */
+        public Map<Long, Integer> basePerfCumulativeAfter(Long refundId) {
+            return basePerfCumulative.getOrDefault(refundId, Map.of());
+        }
+
+        /** 1.5.0 #13（P1-10）：扣这一笔之前，每一行在门槛前 K1 业绩账上累计被扣了多少 */
+        public Map<Long, Integer> basePerfCumulativeBefore(Long refundId) {
+            Map<Long, Integer> before = Map.of();
+            for (Map.Entry<Long, Map<Long, Integer>> e : basePerfCumulative.entrySet()) {
+                if (Objects.equals(e.getKey(), refundId)) {
+                    return before;
+                }
+                before = e.getValue();
+            }
+            return before;
         }
 
         /** 这一笔退款从每一行的业绩里扣了多少（业绩账）：退回会员卡里的不扣（空 map）；没扣过卡的单就是 {@link #take} */

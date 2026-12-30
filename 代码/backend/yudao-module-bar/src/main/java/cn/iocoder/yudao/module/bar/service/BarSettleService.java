@@ -123,6 +123,10 @@ public class BarSettleService {
         s.setOpenedBy(order.getOpenedBy());
         s.setTotalAmount(total);
         s.setMinDiff(minDiff);
+        // 1.5.0 #13（K7）：结清快照显式冻结桌台业绩起算门槛与双维度开关（绝不倒算历史旧单）
+        s.setPerfThresholdFen(Math.max(0, nz(order.getPerfThresholdFen())));
+        s.setPerfThresholdMkt(!Boolean.FALSE.equals(order.getPerfThresholdMkt()));
+        s.setPerfThresholdWaiter(!Boolean.FALSE.equals(order.getPerfThresholdWaiter()));
         // 6.2：这张单上有签了没回款的钱，这一条先不算数（单数、业绩、提成），回款那天另记一条
         s.setCreditPending(order.getCreditAmount() != null && order.getCreditAmount() > 0);
         s.setDiscountRate(rate);
@@ -238,6 +242,9 @@ public class BarSettleService {
         v.setPromoOff(nz(settle.getPromoOff()));
         v.setPromosJson(settle.getPromosJson() == null ? null : new ArrayList<>(settle.getPromosJson()));
         v.setMemberPriceOff(nz(settle.getMemberPriceOff()));
+        v.setPerfThresholdFen(Math.max(0, nz(settle.getPerfThresholdFen())));
+        v.setPerfThresholdMkt(!Boolean.FALSE.equals(settle.getPerfThresholdMkt()));
+        v.setPerfThresholdWaiter(!Boolean.FALSE.equals(settle.getPerfThresholdWaiter()));
         v.setItems(settle.getItems() == null ? new ArrayList<>() : new ArrayList<>(settle.getItems()));
         v.setShiftId(held == null ? null : held.id());
         v.setBizDate(held == null ? bizDayService.today() : held.bizDate());

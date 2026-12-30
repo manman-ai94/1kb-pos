@@ -45,6 +45,65 @@ public final class BarEffectivePerf {
     }
 
     /**
+     * 1.5.0 #13（K7 / P0-12）：桌台满额起算营业计提业绩唯一闭式纯函数（营销 + 点单双引擎 100% 统一）。
+     * 当对应维度开启且 T > 0 时：
+     *   E_target = (G_net <= T || G_net <= 0) ? 0 : roundDiv((long) sum(E_row_0) * (G_net - T), G_net)
+     * 保证多点单员等比摊扣 0 分尾差、与商品/支付不计提自然叠加、退款跌破 T 单调归零。
+     */
+    public static int thresholdTarget(long sumE0, long gNet, int thresholdFen) {
+        if (sumE0 <= 0L) {
+            return 0;
+        }
+        if (thresholdFen <= 0) {
+            return (int) Math.min(Integer.MAX_VALUE, sumE0);
+        }
+        if (gNet <= thresholdFen || gNet <= 0L) {
+            return 0;
+        }
+        long excess = gNet - thresholdFen;
+        long target;
+        if (excess <= Long.MAX_VALUE / sumE0) {
+            target = BarPerfService.roundDiv(sumE0 * excess, gNet);
+        } else {
+            java.math.BigInteger num = java.math.BigInteger.valueOf(sumE0)
+                    .multiply(java.math.BigInteger.valueOf(excess));
+            java.math.BigInteger den = java.math.BigInteger.valueOf(gNet);
+            java.math.BigInteger[] qr = num.divideAndRemainder(den);
+            target = qr[0].longValueExact() + (qr[1].shiftLeft(1).compareTo(den) >= 0 ? 1L : 0L);
+        }
+        return (int) Math.max(0L, Math.min(sumE0, Math.min(Integer.MAX_VALUE, target)));
+    }
+
+    /**
+     * 1.5.0 #13（K7 / P0-12）：按行级门槛前有效业绩 E_row_0 权重等比摊回扣减门槛后的目标业绩 E_target（0 分尾差）。
+     */
+    public static Map<Long, Integer> applyThreshold(Map<Long, Integer> eRow0, long gNet, int thresholdFen) {
+        if (eRow0 == null || eRow0.isEmpty()) {
+            return new HashMap<>();
+        }
+        if (thresholdFen <= 0) {
+            return new HashMap<>(eRow0);
+        }
+        long sumE0 = 0L;
+        for (Integer v : eRow0.values()) {
+            if (v != null && v > 0) {
+                sumE0 += v;
+            }
+        }
+        int target = thresholdTarget(sumE0, gNet, thresholdFen);
+        Map<Long, Integer> out = new HashMap<>();
+        if (target <= 0) {
+            eRow0.keySet().forEach(k -> out.put(k, 0));
+            return out;
+        }
+        Map<Long, Integer> allocated = BarShareService.allocate(target, eRow0);
+        for (Long k : eRow0.keySet()) {
+            out.put(k, allocated.getOrDefault(k, 0));
+        }
+        return out;
+    }
+
+    /**
      * 1.3.0 Slice 3（Helium P0-2）：结清那一刻逐笔冻结的收款快照。
      * 严禁按 legacyMethod 合并压缩，保证同 legacyMethod=90 的多笔自定义方式与不同占比独立冻结、精准冲回。
      */
@@ -279,14 +338,26 @@ public final class BarEffectivePerf {
         private final boolean useSnaps;
         private final List<SnapState> snapStates;
         private final Map<Long, SnapState> snapByPaymentId;
+        /** 1.5.0 #13（K7）：结清时商品折后净消费基准（payAmount - minDiff），退款逐笔扣减计算 G_net */
+        private final long payMinusMinDiff;
+        /** 1.5.0 #13（K7）：本账本生效的桌台业绩起算门槛（分；0 表示不套用门槛，供促销员 pre-threshold 账本复用） */
+        private final int thresholdFen;
+        private long refundedTotal;
         private int nocommLeft;
         private int giftLeft;
         private int principalLeft;
 
         Ledger(BarShareService.Split split) {
+            this(split, split.mktThreshold());
+        }
+
+        Ledger(BarShareService.Split split, int thresholdFen) {
             this.split = split;
             Frozen f = split.frozen();
             this.rules = f.rules();
+            this.payMinusMinDiff = split.gNet();
+            this.thresholdFen = Math.max(0, thresholdFen);
+            this.refundedTotal = 0L;
             this.nocommLeft = f.nocomm();
             this.giftLeft = f.gift();
             this.principalLeft = f.principal();
@@ -325,7 +396,8 @@ public final class BarEffectivePerf {
          */
         int delta(Map<Long, Integer> deductedBefore, Map<Long, Integer> deductedAfter, Long paymentId, Integer method,
                   int amount, Integer refundPerfRatio, int[] actualMemberBack) {
-            int before = effective(deductedBefore, nocommLeft);
+            long gNetBefore = Math.max(0L, payMinusMinDiff - refundedTotal);
+            int before = thresholdTarget(effective(deductedBefore, nocommLeft), gNetBefore, thresholdFen);
             int x = Math.max(0, amount);
             if (useSnaps) {
                 SnapState hit = paymentId != null ? snapByPaymentId.get(paymentId) : null;
@@ -368,7 +440,9 @@ public final class BarEffectivePerf {
                 }
                 nocommLeft = Math.max(0, nocommLeft - nocommX);
             }
-            int after = effective(deductedAfter, nocommLeft);
+            refundedTotal += x;
+            long gNetAfter = Math.max(0L, payMinusMinDiff - refundedTotal);
+            int after = thresholdTarget(effective(deductedAfter, nocommLeft), gNetAfter, thresholdFen);
             return Math.max(0, before - after);
         }
 

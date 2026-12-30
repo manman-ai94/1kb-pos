@@ -368,6 +368,9 @@ export interface ShopTableBody {
   seats: number
   status?: number
   minSpend?: number
+  perfThresholdFen?: number
+  perfThresholdMkt?: boolean
+  perfThresholdWaiter?: boolean
 }
 export interface ShopTableBatchBody {
   areaId: number
@@ -380,6 +383,9 @@ export interface ShopTableBatchBody {
   excludeDigits?: string
   seats: number
   minSpend?: number
+  perfThresholdFen?: number
+  perfThresholdMkt?: boolean
+  perfThresholdWaiter?: boolean
 }
 export const createShopArea = (body: { name: string; sort?: number }) => request<number>('POST', '/bar/area/create', body)
 export const deleteShopArea = (id: number) => request<boolean>('DELETE', '/bar/area/delete', { id })

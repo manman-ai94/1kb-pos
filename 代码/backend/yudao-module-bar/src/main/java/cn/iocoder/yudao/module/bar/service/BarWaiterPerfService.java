@@ -340,6 +340,16 @@ public class BarWaiterPerfService {
                                     : e.getValue());
                         }
                     }
+                    // 1.5.0 #13（K7 / P0-12）：点单维度门槛开启且 T > 0 时，按商品折后净消费 G_net（去 minDiff 与全口径结清后退款）套用唯一闭式纯函数
+                    int waiterThreshold = Boolean.FALSE.equals(s.getPerfThresholdWaiter()) ? 0 : Math.max(0, nz(s.getPerfThresholdFen()));
+                    if (waiterThreshold > 0 && !effPerfByKey.isEmpty()) {
+                        long afterRefundSum = 0L;
+                        for (BarRefundDO r : matchedRefunds) {
+                            afterRefundSum += Math.max(0, nz(r.getAmount()));
+                        }
+                        long gNet = Math.max(0L, (long) nz(s.getPayAmount()) - Math.max(0, nz(s.getMinDiff())) - afterRefundSum);
+                        effPerfByKey = BarEffectivePerf.applyThreshold(effPerfByKey, gNet, waiterThreshold);
+                    }
                 }
 
                 // 3b) 按实际点单人 batch.orderedBy 累计有效计提业绩、不计提业绩与单品固定提成
@@ -483,6 +493,44 @@ public class BarWaiterPerfService {
                 // Helium P0-1 / Carbon P1-2：若存在被过滤的 prepayPending / prepayCanceled 批次，严禁把未付批次金额错摊给有效服务员
                 boolean hasFilteredBatch = activeOrderItems.size() < orderItems.size();
                 Map<Long, Integer> shares = allocateOpenOrderShares(o, activeOrderItems, hasFilteredBatch);
+                // 1.5.0 #13（K7 / P1-10）：Set B 在桌未结按排除 prepayPending/prepayCanceled 后的有效净应付（allocateOpenOrderShares 已不含 minDiff）实时套用同一闭式纯函数
+                long openGNet = 0L;
+                for (Integer sv : shares.values()) {
+                    if (sv != null && sv > 0) {
+                        openGNet += sv;
+                    }
+                }
+                Map<Long, Boolean> openWaiterCommById = new HashMap<>();
+                Map<Long, Integer> openCommPool = new LinkedHashMap<>();
+                for (BarOrderItemDO it : activeOrderItems) {
+                    int kind = BarOrderItemDO.kindOf(it.getKind());
+                    if (kind != BarOrderItemDO.KIND_NORMAL && kind != BarOrderItemDO.KIND_SET) {
+                        continue;
+                    }
+                    int soldQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+                    int netShare = shares.getOrDefault(it.getId(), 0);
+                    if (soldQty <= 0 || netShare <= 0) {
+                        continue;
+                    }
+                    // Carbon P1-3：服务员点单可计提独立读取 countOrderPerf，不被营销开关 countMktPerf 误杀
+                    boolean wc;
+                    if (kind == BarOrderItemDO.KIND_SET) {
+                        wc = !Boolean.FALSE.equals(it.getCountOrderPerf());
+                    } else {
+                        BarProductDO p = it.getProductId() == null ? null : prodById.get(it.getProductId());
+                        wc = p != null
+                                ? !Boolean.FALSE.equals(p.getCountOrderPerf())
+                                : !Boolean.FALSE.equals(it.getCountOrderPerf());
+                    }
+                    openWaiterCommById.put(it.getId(), wc);
+                    if (wc) {
+                        openCommPool.put(it.getId(), netShare);
+                    }
+                }
+                int openWaiterThreshold = Boolean.FALSE.equals(o.getPerfThresholdWaiter()) ? 0 : Math.max(0, nz(o.getPerfThresholdFen()));
+                Map<Long, Integer> openEffPerfById = (openWaiterThreshold > 0 && !openCommPool.isEmpty())
+                        ? BarEffectivePerf.applyThreshold(openCommPool, openGNet, openWaiterThreshold)
+                        : openCommPool;
 
                 for (BarOrderItemDO it : activeOrderItems) {
                     BarOrderBatchDO b = it.getBatchId() == null ? null : validRangeBatchById.get(it.getBatchId());
@@ -502,31 +550,23 @@ public class BarWaiterPerfService {
                     if (soldQty <= 0 || netShare <= 0) {
                         continue;
                     }
-                    // Carbon P1-3：服务员点单可计提独立读取 countOrderPerf，不被营销开关 countMktPerf 误杀
-                    boolean waiterComm;
-                    if (kind == BarOrderItemDO.KIND_SET) {
-                        waiterComm = !Boolean.FALSE.equals(it.getCountOrderPerf());
-                    } else {
-                        BarProductDO p = it.getProductId() == null ? null : prodById.get(it.getProductId());
-                        waiterComm = p != null
-                                ? !Boolean.FALSE.equals(p.getCountOrderPerf())
-                                : !Boolean.FALSE.equals(it.getCountOrderPerf());
-                    }
+                    boolean waiterComm = Boolean.TRUE.equals(openWaiterCommById.get(it.getId()));
+                    int effPerf = waiterComm ? Math.min(netShare, openEffPerfById.getOrDefault(it.getId(), 0)) : 0;
+                    int nonCommPart = Math.max(0, netShare - effPerf);
                     int perUnit = kind == BarOrderItemDO.KIND_SET
                             ? (it.getGrouponId() == null ? 0 : currentFixed.sets().getOrDefault(it.getGrouponId(), 0))
                             : (it.getProductId() == null ? 0 : currentFixed.products().getOrDefault(it.getProductId(), 0));
                     boolean isOwner = ownerCache.computeIfAbsent(waiterId, permService::isOwner);
-                    // Helium P1-3：不计点单业绩商品同样不发单品固定提成
-                    long itemFixedComm = (!isOwner && waiterComm && perUnit > 0)
+                    // Helium P1-3 & 1.5.0 #13：不计点单业绩或未满门槛不发单品固定提成，超额按有效业绩占比折算
+                    long baseFixedComm = (!isOwner && waiterComm && perUnit > 0)
                             ? Math.multiplyExact((long) perUnit, soldQty) : 0L;
+                    long itemFixedComm = (effPerf > 0 && baseFixedComm > 0L && netShare > 0)
+                            ? (effPerf >= netShare ? baseFixedComm : scaleRatio(baseFixedComm, effPerf, netShare)) : 0L;
 
                     WaiterAcc wa = waiterMap.computeIfAbsent(waiterId, k -> new WaiterAcc(k, userName(k, nameCache)));
                     wa.amount += netShare;
-                    if (waiterComm) {
-                        wa.commissionableAmount += netShare;
-                    } else {
-                        wa.nonCommissionableAmount += netShare;
-                    }
+                    wa.commissionableAmount += effPerf;
+                    wa.nonCommissionableAmount += nonCommPart;
                     wa.fixedCommission += itemFixedComm;
                     wa.itemCount += Math.max(1, soldQty);
                     wa.orderIds.add(o.getId());
@@ -546,10 +586,10 @@ public class BarWaiterPerfService {
                         di.setCombo(kind == BarOrderItemDO.KIND_SET || BarOrderItemDO.isBundleParent(it));
                         di.setSoldQty(Math.max(1, soldQty));
                         di.setNetAmount(netShare);
-                        di.setCommissionableAmount(waiterComm ? netShare : 0);
-                        di.setNonCommissionableAmount(waiterComm ? 0 : netShare);
+                        di.setCommissionableAmount(effPerf);
+                        di.setNonCommissionableAmount(nonCommPart);
                         di.setItemCommissionable(waiterComm);
-                        di.setK1Deducted(false);
+                        di.setK1Deducted(waiterComm && effPerf < netShare);
                         di.setUnitFixedCommission((waiterComm && !isOwner && perfOn) ? (long) perUnit : 0L);
                         di.setFixedCommission(perfOn ? itemFixedComm : 0L);
                         detailItems.add(di);

@@ -102,6 +102,9 @@ const batchOpen = ref(false)
 const bAreaId = ref<number>(0)
 const bSeats = ref('2')
 const bMin = ref('')
+const bPerfThreshold = ref('')
+const bPerfMkt = ref(true)
+const bPerfWaiter = ref(true)
 const bPrefix = ref('')
 const bStart = ref('1')
 const bEnd = ref('10')
@@ -112,6 +115,9 @@ function openBatchModal() {
   bAreaId.value = activeAreaId.value || (areas.value.length ? Number(areas.value[0].id) : 0)
   bSeats.value = '2'
   bMin.value = ''
+  bPerfThreshold.value = ''
+  bPerfMkt.value = true
+  bPerfWaiter.value = true
   bPrefix.value = ''
   bStart.value = '1'
   bEnd.value = '10'
@@ -162,6 +168,9 @@ async function commitBatchCreate() {
     excludeDigits: bExclude.value,
     seats: bSeats.value,
     min: bMin.value,
+    perfThreshold: bPerfThreshold.value,
+    perfThresholdMkt: bPerfMkt.value,
+    perfThresholdWaiter: bPerfWaiter.value,
   })
   if (ok) batchOpen.value = false
 }
@@ -1023,6 +1032,7 @@ async function onRulePrimaryClick() {
                     <text class="text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9DA4B8] shrink-0">{{ t.seats || 2 }}人</text>
                   </view>
                   <view class="text-[10.5px] mt-0.5 font-mono-num truncate" :class="t.minSpend > 0 ? 'k63-c-amber' : 'k63-c-muted'">{{ t.minSpend > 0 ? '低消 ' + fmt(t.minSpend) : '无低消' }}</view>
+                  <view v-if="t.perfThreshold > 0 && (t.perfThresholdMkt || t.perfThresholdWaiter)" class="text-[10px] mt-0.5 font-mono-num truncate text-[#CFD6E6]" :data-qa="'shop-table-perf-' + t.no">满 {{ fmt(t.perfThreshold) }} 起算{{ t.perfThresholdMkt && t.perfThresholdWaiter ? '' : (t.perfThresholdMkt ? '(仅营销)' : '(仅点单)') }}</view>
                 </view>
                 <view class="as-btn px-2 py-0.5 rounded-full btn-dark text-[9.5px] text-[#CFD6E6] shrink-0" :data-qa="'shop-table-rule-' + t.no" @click.stop="openRuleModal(Number(t.id))">规则</view>
               </view>
@@ -1079,6 +1089,18 @@ async function onRulePrimaryClick() {
               <view class="space-y-1">
                 <view class="text-[10.5px] text-[#8E95A8]">最低消费（元，选填）</view>
                 <input type="digit" :value="bMin" placeholder="0（无低消）" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="bMin = val($event)" />
+              </view>
+            </view>
+
+            <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[10.5px] text-[#E5E8F0]">满额起算营业计提业绩（选填）</text>
+                <text class="text-[9.5px] text-[#7D8498]">0 为不限</text>
+              </view>
+              <input type="digit" :value="bPerfThreshold" placeholder="满多少元起算业绩（元）" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="batch-tbl-perf-threshold" @input="bPerfThreshold = val($event)" />
+              <view class="grid grid-cols-2 gap-1.5">
+                <view class="as-btn py-1.5 rounded-full text-[10.5px] text-center" :class="bPerfMkt ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'" data-qa="batch-tbl-perf-mkt" @click="bPerfMkt = !bPerfMkt">{{ bPerfMkt ? '☑ 营销业绩' : '☐ 营销业绩' }}</view>
+                <view class="as-btn py-1.5 rounded-full text-[10.5px] text-center" :class="bPerfWaiter ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'" data-qa="batch-tbl-perf-waiter" @click="bPerfWaiter = !bPerfWaiter">{{ bPerfWaiter ? '☑ 点单业绩' : '☐ 点单业绩' }}</view>
               </view>
             </view>
 

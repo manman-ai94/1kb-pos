@@ -88,6 +88,12 @@ public class BarOrderSettleDO extends BaseDO {
     private String payMethodSnapshotJson;
     /** 6.2 低消补差：结清时合计不到低消、补上的那一截。已经含在应收里 */
     private Integer minDiff;
+    /** 1.5.0 #13 结清时冻结的桌台业绩起算门槛（分，0=不限；反结账原样照抄） */
+    private Integer perfThresholdFen;
+    /** 1.5.0 #13 结清时冻结的是否作用于营销业绩 */
+    private Boolean perfThresholdMkt;
+    /** 1.5.0 #13 结清时冻结的是否作用于点单业绩 */
+    private Boolean perfThresholdWaiter;
     /** 6.2 签单那一刻记的、钱还没回来：不算单数、业绩、提成。回款时另记一条不带这个标记的（见 BarSettleService） */
     private Boolean creditPending;
     /** 不再写（整改 D 起拆成下面四个人）。整改 D 之前是"谁给的优惠"（最后改的人） */

@@ -225,7 +225,21 @@ export function setTables(areas: any[], tables: any[]) {
   const areaName: Record<number, string> = {}
   areas.forEach((a) => { areaName[a.id] = a.name })
   s.areas = areas.map((a) => ({ id: a.id, name: a.name }))
-  s.tables = tables.map((t) => ({ id: t.id, no: t.no, areaId: t.areaId, area: areaName[t.areaId] || '', seats: t.seats, minSpend: yuan(t.minSpend), off: t.status === 1, qrToken: t.qrToken || '', _raw: t }))
+  s.tables = tables.map((t) => ({
+    id: t.id,
+    no: t.no,
+    areaId: t.areaId,
+    area: areaName[t.areaId] || '',
+    seats: t.seats,
+    minSpend: yuan(t.minSpend),
+    perfThreshold: yuan(t.perfThresholdFen),
+    perfThresholdFen: Number(t.perfThresholdFen || 0),
+    perfThresholdMkt: t.perfThresholdMkt !== false,
+    perfThresholdWaiter: t.perfThresholdWaiter !== false,
+    off: t.status === 1,
+    qrToken: t.qrToken || '',
+    _raw: t,
+  }))
   s.tablesReady = true
 }
 

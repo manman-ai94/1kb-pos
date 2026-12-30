@@ -29,6 +29,12 @@ public class BarTableDO extends BaseDO {
     private Integer seats;
     /** 6.2 默认低消，单位：分。0 是没有。开台时默认带上，开台的人可以改 */
     private Integer minSpend;
+    /** 1.5.0 #13 桌台满额起算营业计提业绩门槛（分，0=不限） */
+    private Integer perfThresholdFen;
+    /** 1.5.0 #13 满额起算门槛是否作用于营销业绩（默认 true） */
+    private Boolean perfThresholdMkt;
+    /** 1.5.0 #13 满额起算门槛是否作用于点单业绩（默认 true） */
+    private Boolean perfThresholdWaiter;
     /** 状态：0 启用 1 停用 */
     private Integer status;
     /** 桌码里带的随机串，客人扫码时靠它认出是哪张桌 */

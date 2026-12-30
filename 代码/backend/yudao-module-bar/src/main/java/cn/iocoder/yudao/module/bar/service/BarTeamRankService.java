@@ -328,12 +328,14 @@ public class BarTeamRankService {
             before = first.replay().perfCumulativeBefore(first.refund().getId());
             after = last.replay().perfCumulativeAfter(last.refund().getId());
         }
-        int card = 0, perfSum = 0, refunded = 0, sold = 0, commission = 0;
+        int card = 0, perfSum = 0, basePerfSum = 0, thresholdDeduct = 0, refunded = 0, sold = 0, commission = 0;
         List<Item> orderItems = new ArrayList<>();
         List<Item> cardItems = new ArrayList<>();
         for (BarShareService.ItemShare x : rows) {
             int rowPerf = split.perfOf(x.key());
+            int rowBasePerf = split.basePerfOf(x.key());
             int rowCard = split.cardOf(x.key());
+            int rowThrDed = Math.max(0, rowBasePerf - rowPerf);
             int cutBefore = before.getOrDefault(x.key(), 0), cutAfter = after.getOrDefault(x.key(), 0);
             int back = cutAfter - cutBefore;
             if (rowCard > 0) {
@@ -343,11 +345,11 @@ public class BarTeamRankService {
                 cardItems.add(it);
                 card += rowCard;
             }
-            if (rowCard > 0 && rowPerf <= 0) {
+            if (rowCard > 0 && rowBasePerf <= 0) {
                 // 这一行全是会员卡扣的：只在扣卡那一条里
                 continue;
             }
-            int rowSales = part(x.amount(), rowPerf, x.share());
+            int rowSales = part(x.amount(), rowBasePerf, x.share());
             Integer rowPay = null;
             if (showCommission) {
                 rowPay = pay == null ? 0 : pay.commission(x.key()) - (pay.claw(x.key(), cutAfter) - pay.claw(x.key(), cutBefore));
@@ -357,6 +359,8 @@ public class BarTeamRankService {
             row.setCommissionable(x.commissionable());
             orderItems.add(row);
             perfSum += rowPerf;
+            basePerfSum += rowBasePerf;
+            thresholdDeduct += rowThrDed;
             refunded += back;
             sold += rowSales;
         }
@@ -370,7 +374,7 @@ public class BarTeamRankService {
             orderItems.add(gi);
         }
         List<Bill> out = new ArrayList<>();
-        boolean allCard = card > 0 && perfSum <= 0;
+        boolean allCard = card > 0 && basePerfSum <= 0;
         if (!allCard && !(rows.isEmpty() && gifts.isEmpty())) {
             Bill b = bill(KIND_ORDER, s);
             b.setPayText(orders.payText(s.getOrderId()));
@@ -380,13 +384,16 @@ public class BarTeamRankService {
             b.setCommission(showCommission ? commission : null);
             b.setItems(orderItems);
             b.setPayMethods(payMethodsOf(s, orders, false));
-            // 说明：送了多少、优惠了多少、退了多少、另有多少是扣卡的（充卡那一段在并充值时加在最前面）
+            // 说明：送了多少、优惠了多少、满额门槛扣了多少、退了多少、另有多少是扣卡的（充卡那一段在并充值时加在最前面）
             List<String> notes = new ArrayList<>();
             if (giftValue > 0) {
                 notes.add("赠酒 " + yuan(-giftValue));
             }
-            if (sold - perfSum > 0) {
-                notes.add("优惠 " + yuan(-(sold - perfSum)));
+            if (sold - basePerfSum > 0) {
+                notes.add("优惠 " + yuan(-(sold - basePerfSum)));
+            }
+            if (thresholdDeduct > 0 && split.mktThreshold() > 0) {
+                notes.add("满 " + yuan(split.mktThreshold()) + " 起算扣减 " + yuan(-thresholdDeduct));
             }
             if (refunded != 0) {
                 notes.add("退款 " + yuan(-refunded));
@@ -415,7 +422,7 @@ public class BarTeamRankService {
     private static int salesOf(BarOrderSettleDO s, BarShareService.Split split, long userId, List<BarOrderItemDO> gifts) {
         int sum = 0;
         for (BarShareService.ItemShare x : split.linesOf(userId)) {
-            sum += part(x.amount(), split.perfOf(x.key()), x.share());
+            sum += part(x.amount(), split.basePerfOf(x.key()), x.share());
         }
         for (BarOrderItemDO g : gifts) {
             if (ownerOf(g) == userId) {

@@ -96,6 +96,18 @@ public class BarFloorService {
         BarTableDO table = BeanUtils.toBean(reqVO, BarTableDO.class);
         table.setId(null);
         table.setQrToken(IdUtil.fastSimpleUUID());
+        if (table.getMinSpend() == null) {
+            table.setMinSpend(0);
+        }
+        if (table.getPerfThresholdFen() == null) {
+            table.setPerfThresholdFen(0);
+        }
+        if (table.getPerfThresholdMkt() == null) {
+            table.setPerfThresholdMkt(true);
+        }
+        if (table.getPerfThresholdWaiter() == null) {
+            table.setPerfThresholdWaiter(true);
+        }
         if (table.getSort() == null) {
             // 没给排序：排在这个区域最后（以前当成 0，后台单独新增的 C5 排到了 C1 前面）
             table.setSort(nextSort(reqVO.getAreaId()));
@@ -119,6 +131,9 @@ public class BarFloorService {
         int start = reqVO.getStart();
         int padWidth = reqVO.getPadWidth() == null ? 0 : Math.max(0, Math.min(6, reqVO.getPadWidth()));
         int minSpend = reqVO.getMinSpend() == null ? 0 : Math.max(0, reqVO.getMinSpend());
+        int perfThresholdFen = reqVO.getPerfThresholdFen() == null ? 0 : Math.max(0, reqVO.getPerfThresholdFen());
+        boolean perfThresholdMkt = !Boolean.FALSE.equals(reqVO.getPerfThresholdMkt());
+        boolean perfThresholdWaiter = !Boolean.FALSE.equals(reqVO.getPerfThresholdWaiter());
         List<String> excludes = new ArrayList<>();
         if (reqVO.getExcludeDigits() != null && !reqVO.getExcludeDigits().isBlank()) {
             for (String part : reqVO.getExcludeDigits().split("[,，\\s]+")) {
@@ -190,6 +205,9 @@ public class BarFloorService {
             table.setNo(no);
             table.setSeats(reqVO.getSeats());
             table.setMinSpend(minSpend);
+            table.setPerfThresholdFen(perfThresholdFen);
+            table.setPerfThresholdMkt(perfThresholdMkt);
+            table.setPerfThresholdWaiter(perfThresholdWaiter);
             table.setStatus(BarTableDO.STATUS_ENABLED);
             table.setQrToken(IdUtil.fastSimpleUUID());
             table.setSort(number);
@@ -241,8 +259,13 @@ public class BarFloorService {
         tableMapper.updateById(BeanUtils.toBean(reqVO, BarTableDO.class));
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void updateTableStatus(Long id, Integer status) {
-        validateTableExists(id);
+        BarTableDO existing = id == null ? null : tableMapper.selectOne(
+                new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, id).last("FOR UPDATE"));
+        if (existing == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
         BarTableDO update = new BarTableDO();
         update.setId(id);
         update.setStatus(status);

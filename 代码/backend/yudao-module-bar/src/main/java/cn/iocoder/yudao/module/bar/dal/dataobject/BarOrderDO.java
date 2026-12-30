@@ -149,6 +149,12 @@ public class BarOrderDO extends BaseDO {
     private Boolean precheck;
     /** 6.2 低消，单位：分。0 是没有。结账时合计不到的补差（见 BarPayService.minDiff） */
     private Integer minSpend;
+    /** 1.5.0 #13 冻结的桌台业绩起算门槛（分，0=不限；主单开台复制，搭台子单置 0，续点扣减，转并台取 max） */
+    private Integer perfThresholdFen;
+    /** 1.5.0 #13 冻结的满额起算门槛是否作用于营销业绩 */
+    private Boolean perfThresholdMkt;
+    /** 1.5.0 #13 冻结的满额起算门槛是否作用于点单业绩 */
+    private Boolean perfThresholdWaiter;
     /** 6.2 免低消、谁免的 */
     private Boolean minWaived;
     private Long minWaivedBy;

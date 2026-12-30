@@ -491,6 +491,9 @@ public class BarOrderService {
                 order.setPaidAmount(0);
                 order.setRefundAmount(0);
                 order.setMinSpend(0);
+                order.setPerfThresholdFen(0);
+                order.setPerfThresholdMkt(true);
+                order.setPerfThresholdWaiter(true);
                 order.setStatus(BarOrderDO.STATUS_OPEN);
                 order.setOpenKey(null);
                 order.setOpenedBy(me);
@@ -663,6 +666,9 @@ public class BarOrderService {
             order.setStaffId(staffId);
         }
         order.setMinSpend(minSpend);
+        order.setPerfThresholdFen(0);
+        order.setPerfThresholdMkt(true);
+        order.setPerfThresholdWaiter(true);
         String name = customerName == null || customerName.isBlank() ? null : customerName.trim();
         order.setCustomerName(name == null ? null : name.substring(0, Math.min(32, name.length())));
         orderMapper.insert(order);
@@ -1064,6 +1070,10 @@ public class BarOrderService {
             BarOrderDO sub = newOrder(table, g);
             sub.setSubNo(n);
             sub.setOpenKey(table.getId() + n * SUB_KEY_BASE);
+            // 1.5.0 #13（K7）：搭台子单（subNo > 0）门槛固定置 0（既不并入主单凑门槛，自身亦不受主桌门槛约束）
+            sub.setPerfThresholdFen(0);
+            sub.setPerfThresholdMkt(true);
+            sub.setPerfThresholdWaiter(true);
             sub.setStaffId(updateStaff ? staffId : main.getStaffId());
             sub.setCustomerName(finalName);
             sub.setCustomerTail(finalTail);
@@ -1358,7 +1368,7 @@ public class BarOrderService {
             boolean restoredOld = false;
             if (old != null && id.equals(old.getNextOrderId()) && old.getStatus() == BarOrderDO.STATUS_PAID
                     && old.getOpenKey() == null && order.getOpenKey() != null) {
-                backOnTable(old.getId(), order);
+                backOnTable(old, order);
                 restoredOld = true;
             }
             if (wasMainSlot && !restoredOld) {
@@ -1370,6 +1380,10 @@ public class BarOrderService {
                             .set(BarOrderDO::getMinSpend, order.getMinSpend())
                             .set(BarOrderDO::getMinWaived, false)
                             .set(BarOrderDO::getMinWaivedBy, null));
+                }
+                // 1.5.0 #13（P0-13 / Helium P0-2 / Carbon P1-1）：主单无消费撤台时，留守接手锁桌的子单（无论 OPEN 或 PAID）同步继承原主单门槛（不动已结快照）
+                if (keeper != null) {
+                    inheritThresholdInTx(order, keeper);
                 }
             }
         });
@@ -2315,6 +2329,10 @@ public class BarOrderService {
                         .set(BarOrderDO::getMinWaived, false)
                         .set(BarOrderDO::getMinWaivedBy, null));
             }
+            // 1.5.0 #13（Carbon P1-1 / Helium P0-2）：清台撤空主单（/bar/order/clear）同步让留守子单继承原主单门槛（不动已结快照）
+            if (keeper != null) {
+                inheritThresholdInTx(order, keeper);
+            }
         }
         if (order.getTableId() != null) {
             BarTableDO tbl = tableMapper.selectById(order.getTableId());
@@ -3148,6 +3166,39 @@ public class BarOrderService {
             order.setSubNo(prevSubNo);
             order.setOpenKey(prevOpenKey != null ? prevOpenKey : (table.getId() + prevSubNo * SUB_KEY_BASE));
         }
+        // 1.5.0 #13（K7 / P0-13 / Helium P0-2 & P1-4 / Carbon P1-1）：
+        // 1) 普通搭台子单（prevSubNo > 0 且 old.perfThresholdFen <= 0）续点仍置 0；
+        // 2) 主单或已继承主位门槛的留守子单（oldThreshold > 0）续点时，仅扣除已实结（非签单未回款）且结清快照受门槛约束的前单净消费，
+        //    确保已豁免子单晋升后不把原已计提消费重复抵扣主桌门槛、未回款签单不提前透支门槛抵扣。
+        int oldThreshold = Math.max(0, nz(old.getPerfThresholdFen()));
+        if (prevSubNo > 0 && oldThreshold <= 0) {
+            order.setPerfThresholdFen(0);
+            order.setPerfThresholdMkt(true);
+            order.setPerfThresholdWaiter(true);
+        } else {
+            int oldNet = 0;
+            if (oldThreshold > 0) {
+                BarOrderSettleDO oldSettle = settleService.latestSettle(old.getId());
+                if (oldSettle != null
+                        && !Boolean.TRUE.equals(oldSettle.getCreditPending())
+                        && nz(oldSettle.getPerfThresholdFen()) > 0) {
+                    List<BarRefundDO> afterRefs = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                            .eq(BarRefundDO::getOrderId, old.getId())
+                            .eq(BarRefundDO::getAfterSettle, true));
+                    long refSum = 0L;
+                    for (BarRefundDO r : afterRefs) {
+                        if (r.getSettleId() == null || Objects.equals(r.getSettleId(), oldSettle.getId())) {
+                            refSum += Math.max(0, nz(r.getAmount()));
+                        }
+                    }
+                    long net = (long) nz(oldSettle.getPayAmount()) - Math.max(0, nz(oldSettle.getMinDiff())) - refSum;
+                    oldNet = (int) Math.max(0L, Math.min(Integer.MAX_VALUE, net));
+                }
+            }
+            order.setPerfThresholdFen(Math.max(0, oldThreshold - oldNet));
+            order.setPerfThresholdMkt(!Boolean.FALSE.equals(old.getPerfThresholdMkt()));
+            order.setPerfThresholdWaiter(!Boolean.FALSE.equals(old.getPerfThresholdWaiter()));
+        }
         // 低消是这一桌客人的：旧单结的时候已经按它算过了，接出来的新单不再带
         try {
             orderMapper.insert(order);
@@ -3906,6 +3957,13 @@ public class BarOrderService {
         if (nz(table.getMinSpend()) > nz(order.getMinSpend())) {
             uw.set(BarOrderDO::getMinSpend, table.getMinSpend());
         }
+        // 1.5.0 #13（P0-13）：换桌取 Math.max(原单门槛, 目标桌门槛)，防高门槛包厢转散台逃门槛或低桌转高门槛漏门槛
+        ThresholdCfg movedT = ThresholdCfg.max(
+                ThresholdCfg.of(order.getPerfThresholdFen(), order.getPerfThresholdMkt(), order.getPerfThresholdWaiter()),
+                ThresholdCfg.of(table.getPerfThresholdFen(), table.getPerfThresholdMkt(), table.getPerfThresholdWaiter()));
+        uw.set(BarOrderDO::getPerfThresholdFen, movedT.fen())
+                .set(BarOrderDO::getPerfThresholdMkt, movedT.mkt())
+                .set(BarOrderDO::getPerfThresholdWaiter, movedT.waiter());
         try {
             orderMapper.update(null, uw);
         } catch (DuplicateKeyException e) {
@@ -3925,6 +3983,13 @@ public class BarOrderService {
                 LambdaUpdateWrapper<BarOrderDO> puw = new LambdaUpdateWrapper<BarOrderDO>()
                         .eq(BarOrderDO::getId, promote.getId())
                         .set(BarOrderDO::getOpenKey, oldTableId);
+                // 1.5.0 #13（P0-13 / Helium P0-2）：留守子单晋升原桌主位（含 STATUS_OPEN 与 STATUS_PAID 留桌单）均继承原主单门槛（不动已结快照）
+                ThresholdCfg promotedT = ThresholdCfg.max(
+                        ThresholdCfg.of(order.getPerfThresholdFen(), order.getPerfThresholdMkt(), order.getPerfThresholdWaiter()),
+                        ThresholdCfg.of(promote.getPerfThresholdFen(), promote.getPerfThresholdMkt(), promote.getPerfThresholdWaiter()));
+                puw.set(BarOrderDO::getPerfThresholdFen, promotedT.fen())
+                        .set(BarOrderDO::getPerfThresholdMkt, promotedT.mkt())
+                        .set(BarOrderDO::getPerfThresholdWaiter, promotedT.waiter());
                 if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(promote.getStatus())) {
                     puw.set(BarOrderDO::getSubNo, 0);
                     // 若留守子单已由有权人批过免低消（minWaived=true），尊重已有免低消决定不悄悄撤销
@@ -4147,6 +4212,16 @@ public class BarOrderService {
             to.setMinWaived(false);
             to.setMinWaivedBy(null);
         }
+        // 1.5.0 #13（P0-13）：并台目标单取 Math.max(from门槛, to门槛) 防高门槛包厢并入散台逃门槛
+        ThresholdCfg mergedT = ThresholdCfg.max(
+                ThresholdCfg.of(from.getPerfThresholdFen(), from.getPerfThresholdMkt(), from.getPerfThresholdWaiter()),
+                ThresholdCfg.of(to.getPerfThresholdFen(), to.getPerfThresholdMkt(), to.getPerfThresholdWaiter()));
+        update.setPerfThresholdFen(mergedT.fen());
+        update.setPerfThresholdMkt(mergedT.mkt());
+        update.setPerfThresholdWaiter(mergedT.waiter());
+        to.setPerfThresholdFen(mergedT.fen());
+        to.setPerfThresholdMkt(mergedT.mkt());
+        to.setPerfThresholdWaiter(mergedT.waiter());
         orderMapper.updateById(update);
         closeOrder(fromId, BarOrderDO.STATUS_MERGED, toId, null);
         // P0-2：主单被并走后，若并入的是同桌拼台子单则直接把 to 提拔占住原桌主位（杜绝孤儿空 open_key）；
@@ -4167,6 +4242,13 @@ public class BarOrderService {
                     LambdaUpdateWrapper<BarOrderDO> puw = new LambdaUpdateWrapper<BarOrderDO>()
                             .eq(BarOrderDO::getId, promote.getId())
                             .set(BarOrderDO::getOpenKey, fromOldTableId);
+                    // 1.5.0 #13（P0-13 / Helium P0-2）：跨桌并台后原桌留守子单（含 OPEN 与 PAID）均继承原主单门槛（不动已结快照）
+                    ThresholdCfg promotedT = ThresholdCfg.max(
+                            ThresholdCfg.of(from.getPerfThresholdFen(), from.getPerfThresholdMkt(), from.getPerfThresholdWaiter()),
+                            ThresholdCfg.of(promote.getPerfThresholdFen(), promote.getPerfThresholdMkt(), promote.getPerfThresholdWaiter()));
+                    puw.set(BarOrderDO::getPerfThresholdFen, promotedT.fen())
+                            .set(BarOrderDO::getPerfThresholdMkt, promotedT.mkt())
+                            .set(BarOrderDO::getPerfThresholdWaiter, promotedT.waiter());
                     if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(promote.getStatus())) {
                         puw.set(BarOrderDO::getSubNo, 0);
                     }
@@ -4341,6 +4423,13 @@ public class BarOrderService {
                 if (nz(dstTable.getMinSpend()) > 0) {
                     created.setMinSpend(dstTable.getMinSpend());
                 }
+                // 1.5.0 #13（Helium P0-1 / Carbon P0-1）：单笔转单至空桌取 Math.max(源单门槛, 目标桌门槛)，杜绝把包厢批次转到散台 100% 逃门槛
+                ThresholdCfg createdT = ThresholdCfg.max(
+                        ThresholdCfg.of(from.getPerfThresholdFen(), from.getPerfThresholdMkt(), from.getPerfThresholdWaiter()),
+                        ThresholdCfg.of(dstTable.getPerfThresholdFen(), dstTable.getPerfThresholdMkt(), dstTable.getPerfThresholdWaiter()));
+                created.setPerfThresholdFen(createdT.fen());
+                created.setPerfThresholdMkt(createdT.mkt());
+                created.setPerfThresholdWaiter(createdT.waiter());
                 created.setRemark("转单自 " + srcLabel);
                 try {
                     orderMapper.insert(created);
@@ -4646,6 +4735,18 @@ public class BarOrderService {
             toUpd.setGrouponAmount(newToGroupon);
             toUpd.setPaidAmount(newToPaid);
             toUpd.setGrouponPaid(newToGrouponPaid);
+            // 1.5.0 #13（Helium P0-1 / Carbon P0-1）：单笔转单至已有在座单/搭台子单同步取 Math.max(from门槛, to门槛)，杜绝借转单把高门槛包厢酒水搬去无门槛桌或搭台子单逃门槛
+            if (!openedNewTarget) {
+                ThresholdCfg transferT = ThresholdCfg.max(
+                        ThresholdCfg.of(from.getPerfThresholdFen(), from.getPerfThresholdMkt(), from.getPerfThresholdWaiter()),
+                        ThresholdCfg.of(to.getPerfThresholdFen(), to.getPerfThresholdMkt(), to.getPerfThresholdWaiter()));
+                toUpd.setPerfThresholdFen(transferT.fen());
+                toUpd.setPerfThresholdMkt(transferT.mkt());
+                toUpd.setPerfThresholdWaiter(transferT.waiter());
+                to.setPerfThresholdFen(transferT.fen());
+                to.setPerfThresholdMkt(transferT.mkt());
+                to.setPerfThresholdWaiter(transferT.waiter());
+            }
             orderMapper.updateById(toUpd);
             to.setTotalAmount(newToTotal);
             to.setGrouponAmount(newToGroupon);
@@ -4997,6 +5098,9 @@ public class BarOrderService {
             temp.setNo(candidateNo);
             temp.setSeats(orig.getSeats() == null ? 4 : orig.getSeats());
             temp.setMinSpend(0);
+            temp.setPerfThresholdFen(0);
+            temp.setPerfThresholdMkt(true);
+            temp.setPerfThresholdWaiter(true);
             temp.setStatus(BarTableDO.STATUS_ENABLED);
             temp.setSort((orig.getSort() == null ? 100 : orig.getSort()) + n);
             temp.setTempReopen(true);
@@ -5291,7 +5395,59 @@ public class BarOrderService {
         order.setOpenKey(table.getId());
         order.setOpenedBy(SecurityFrameworkUtils.getLoginUserId());
         order.setOpenedAt(LocalDateTime.now());
+        // 1.5.0 #13（K7）：主单开台默认冻结桌台满额起算门槛与双维度开关
+        order.setPerfThresholdFen(Math.max(0, nz(table.getPerfThresholdFen())));
+        order.setPerfThresholdMkt(!Boolean.FALSE.equals(table.getPerfThresholdMkt()));
+        order.setPerfThresholdWaiter(!Boolean.FALSE.equals(table.getPerfThresholdWaiter()));
         return order;
+    }
+
+    /** 1.5.0 #13（K7 / P0-13）：换桌/并台/转单/子单晋升门槛合并规则，仅对生效门槛取 max，避免默认 0 元桌台的默认开关误改生效门槛维度；
+     *  异构单维度非零门槛桌台合并时取双维并集（mkt1||mkt2, waiter1||waiter2）作为单金额三列结构下的保守防逃上界。 */
+    private record ThresholdCfg(int fen, boolean mkt, boolean waiter) {
+        static ThresholdCfg of(Integer fen, Boolean mkt, Boolean waiter) {
+            int f = fen == null ? 0 : Math.max(0, fen);
+            return new ThresholdCfg(f, !Boolean.FALSE.equals(mkt), !Boolean.FALSE.equals(waiter));
+        }
+
+        boolean active() {
+            return fen > 0 && (mkt || waiter);
+        }
+
+        static ThresholdCfg max(ThresholdCfg a, ThresholdCfg b) {
+            if (!a.active() && !b.active()) {
+                return new ThresholdCfg(0, b.mkt, b.waiter);
+            }
+            if (!a.active()) {
+                return b;
+            }
+            if (!b.active()) {
+                return a;
+            }
+            return new ThresholdCfg(Math.max(a.fen, b.fen), a.mkt || b.mkt, a.waiter || b.waiter);
+        }
+    }
+
+    /** 1.5.0 #13（Helium P0-2 / Carbon P1-1）：将源主单门槛按 max 继承到留守目标订单的 bar_order 列（绝不修改历史 bar_order_settle 快照） */
+    private void inheritThresholdInTx(BarOrderDO source, BarOrderDO target) {
+        if (source == null || target == null || target.getId() == null) {
+            return;
+        }
+        ThresholdCfg next = ThresholdCfg.max(
+                ThresholdCfg.of(source.getPerfThresholdFen(), source.getPerfThresholdMkt(), source.getPerfThresholdWaiter()),
+                ThresholdCfg.of(target.getPerfThresholdFen(), target.getPerfThresholdMkt(), target.getPerfThresholdWaiter()));
+        if (next.fen() != nz(target.getPerfThresholdFen())
+                || next.mkt() != !Boolean.FALSE.equals(target.getPerfThresholdMkt())
+                || next.waiter() != !Boolean.FALSE.equals(target.getPerfThresholdWaiter())) {
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, target.getId())
+                    .set(BarOrderDO::getPerfThresholdFen, next.fen())
+                    .set(BarOrderDO::getPerfThresholdMkt, next.mkt())
+                    .set(BarOrderDO::getPerfThresholdWaiter, next.waiter()));
+            target.setPerfThresholdFen(next.fen());
+            target.setPerfThresholdMkt(next.mkt());
+            target.setPerfThresholdWaiter(next.waiter());
+        }
     }
 
     /** 清台：已结清的单从桌上拿下来，记下谁几点清的。调用前这张单已经锁住 */
@@ -5364,15 +5520,25 @@ public class BarOrderService {
      * 客人坐在新桌上，旧单上没出品的轮次在待办里本来就写新桌（见 pendingOwners）。清台记录、接到哪张新单都清掉
      * （以后客人再点，照样从这张已结清的单接新单）。调用前两张单都锁住了，新单已经腾出了桌（同一个事务里，不会撞上开台的唯一索引）
      */
-    private void backOnTable(Long oldId, BarOrderDO from) {
-        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                .eq(BarOrderDO::getId, oldId)
+    private void backOnTable(BarOrderDO old, BarOrderDO from) {
+        LambdaUpdateWrapper<BarOrderDO> uw = new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, old.getId())
                 .set(BarOrderDO::getOpenKey, from.getOpenKey())
                 .set(BarOrderDO::getTableId, from.getTableId())
                 .set(BarOrderDO::getTableNo, from.getTableNo())
                 .set(BarOrderDO::getNextOrderId, null)
                 .set(BarOrderDO::getClearedAt, null)
-                .set(BarOrderDO::getClearedBy, null));
+                .set(BarOrderDO::getClearedBy, null);
+        // 1.5.0 #13（Helium P1-3）：若续点新单已换桌进高门槛包厢后再撤回，恢复旧单至新包厢时同步承接新包厢门槛（不动旧单已结快照）
+        if (!Objects.equals(old.getTableId(), from.getTableId())) {
+            ThresholdCfg next = ThresholdCfg.max(
+                    ThresholdCfg.of(old.getPerfThresholdFen(), old.getPerfThresholdMkt(), old.getPerfThresholdWaiter()),
+                    ThresholdCfg.of(from.getPerfThresholdFen(), from.getPerfThresholdMkt(), from.getPerfThresholdWaiter()));
+            uw.set(BarOrderDO::getPerfThresholdFen, next.fen())
+                    .set(BarOrderDO::getPerfThresholdMkt, next.mkt())
+                    .set(BarOrderDO::getPerfThresholdWaiter, next.waiter());
+        }
+        orderMapper.update(null, uw);
     }
 
     /** 结束一张单（撤台、并台）：改状态、把桌腾出来、记下结束时间。撤台有班时记下是哪一班 */
@@ -5395,8 +5561,18 @@ public class BarOrderService {
      * 看预订用的是加锁的读：这次操作前面可能已经读过别的东西，普通的读看不到刚提交的预订。
      */
     BarTableDO lockFreeTable(Long tableId) {
-        BarTableDO table = requireUsableTable(tableId);
-        tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, tableId).last("FOR UPDATE"));
+        // 1.5.0 #13（Carbon P1-3）：先 FOR UPDATE 当前读再校验状态与返回加锁实例，消除先无锁读再加锁丢弃返回值引发的并发改门槛/停用 TOCTOU
+        if (tableId == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        BarTableDO table = tableMapper.selectOne(
+                new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, tableId).last("FOR UPDATE"));
+        if (table == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        if (table.getStatus() != BarTableDO.STATUS_ENABLED) {
+            throw exception(TABLE_DISABLED);
+        }
         if (!reservationMapper.selectList(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO>()
                 .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getOpenKey, BarReservationService.keyOf(tableId, BarReservationService.today())).last("FOR SHARE")).isEmpty()) {
             throw exception(RESERVE_LOCKED, table.getNo());

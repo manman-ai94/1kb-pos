@@ -38,6 +38,10 @@ const editNo = ref(t.value ? String(t.value.no || '') : '')
 const editAreaId = ref<number>(t.value ? Number(t.value.areaId || 0) : 0)
 const minVal = ref(t.value && t.value.minSpend != null ? String(t.value.minSpend) : '')
 const editSeats = ref(t.value ? String(t.value.seats || 2) : '2')
+// 1.5.0 #13：桌台商品售卖满额起算营业计提业绩（元，0 表示不限；营销+点单默认全勾）
+const perfThresholdVal = ref(t.value && t.value.perfThreshold ? String(t.value.perfThreshold) : '')
+const perfMkt = ref<boolean>(t.value ? t.value.perfThresholdMkt !== false : true)
+const perfWaiter = ref<boolean>(t.value ? t.value.perfThresholdWaiter !== false : true)
 const delConfirmOpen = ref(false)
 const blockTip = ref('')
 
@@ -48,13 +52,19 @@ watch(t, (cur) => {
   editAreaId.value = Number(cur.areaId || 0)
   minVal.value = cur.minSpend != null ? String(cur.minSpend) : ''
   editSeats.value = String(cur.seats || 2)
+  perfThresholdVal.value = cur.perfThreshold ? String(cur.perfThreshold) : ''
+  perfMkt.value = cur.perfThresholdMkt !== false
+  perfWaiter.value = cur.perfThresholdWaiter !== false
   blockTip.value = ''
 })
 
-// 新增桌台（默认人数 2 人）
+// 新增桌台（默认人数 2 人，起算门槛默认营销+点单全勾）
 const no = ref('')
 const seats = ref('2')
 const newMin = ref('')
+const newPerfThreshold = ref('')
+const newPerfMkt = ref(true)
+const newPerfWaiter = ref(true)
 const areaId = ref<number>(areas.value.length ? areas.value[areas.value.length - 1].id : 0)
 const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 
@@ -67,6 +77,9 @@ async function saveEdit() {
     no: editNo.value,
     seats: editSeats.value,
     min: minVal.value,
+    perfThreshold: perfThresholdVal.value,
+    perfThresholdMkt: perfMkt.value,
+    perfThresholdWaiter: perfWaiter.value,
   })
   if (r.ok) closeOverlay()
   else if (r.msg) blockTip.value = r.msg
@@ -89,7 +102,15 @@ function jumpEditRules() {
 
 async function add() {
   if (live.busy) return
-  if (await shopAddTable({ areaId: areaId.value, no: no.value, seats: seats.value, min: newMin.value })) closeOverlay()
+  if (await shopAddTable({
+    areaId: areaId.value,
+    no: no.value,
+    seats: seats.value,
+    min: newMin.value,
+    perfThreshold: newPerfThreshold.value,
+    perfThresholdMkt: newPerfMkt.value,
+    perfThresholdWaiter: newPerfWaiter.value,
+  })) closeOverlay()
 }
 </script>
 
@@ -108,6 +129,19 @@ async function add() {
       </view>
       <view class="grid grid-cols-4 gap-1.5">
         <view v-for="a in areas" :key="a.id" class="as-btn py-2 rounded-full text-[11px] text-center" :class="a.id === areaId ? 'btn-silver' : 'btn-dark'" :data-qa="'shop-table-area-' + a.id" @click="areaId = a.id">{{ a.name }}</view>
+      </view>
+      <!-- 1.5.0 #13：新增桌台满额起算营业计提业绩 -->
+      <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2" data-qa="shop-table-new-perf-box">
+        <view class="flex items-center justify-between gap-2">
+          <text class="text-[11px] font-medium text-[#E5E8F0]">满额起算营业计提业绩</text>
+          <text class="text-[10px] text-[#7D8498]">0 或留空为不限</text>
+        </view>
+        <input type="digit" :value="newPerfThreshold" placeholder="满多少元起算业绩（元，默认 0）" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="shop-table-new-perf-threshold" @input="newPerfThreshold = val($event)" />
+        <view class="grid grid-cols-2 gap-1.5">
+          <view class="as-btn py-1.5 rounded-full text-[11px] text-center" :class="newPerfMkt ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'" data-qa="shop-table-new-perf-mkt" @click="newPerfMkt = !newPerfMkt">{{ newPerfMkt ? '☑ 营销业绩' : '☐ 营销业绩' }}</view>
+          <view class="as-btn py-1.5 rounded-full text-[11px] text-center" :class="newPerfWaiter ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'" data-qa="shop-table-new-perf-waiter" @click="newPerfWaiter = !newPerfWaiter">{{ newPerfWaiter ? '☑ 点单业绩' : '☐ 点单业绩' }}</view>
+        </view>
+        <view v-if="Number(newPerfThreshold || 0) > 0 && !newPerfMkt && !newPerfWaiter" class="text-[10px] text-[#E06478]">营销与点单均未勾选，当前起算门槛不会生效</view>
       </view>
       <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-table-add-save" @click="add()">确认添加并生成桌码</view>
     </view>
@@ -163,6 +197,34 @@ async function add() {
               <view class="text-[10px] text-[#8E95A8]">低消金额（元，0 无低消）</view>
               <input type="digit" :value="minVal" placeholder="0" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-table-min-input" @input="minVal = val($event)" />
             </view>
+          </view>
+
+          <!-- 1.5.0 #13：桌台商品售卖满额起算营业计提业绩 -->
+          <view class="p-3.5 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2.5" data-qa="shop-table-perf-box">
+            <view class="flex items-center justify-between gap-2">
+              <text class="text-xs font-medium text-[#E5E8F0]">满额起算营业计提业绩</text>
+              <text class="text-[10px] text-[#7D8498]">0 或留空为不限</text>
+            </view>
+            <view class="space-y-1">
+              <view class="text-[10px] text-[#8E95A8]">起算门槛金额（元，仅超额商品折后净额计提）</view>
+              <input type="digit" :value="perfThresholdVal" placeholder="0（不限）" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-table-perf-threshold" @input="perfThresholdVal = val($event)" />
+            </view>
+            <view class="grid grid-cols-2 gap-2">
+              <view
+                class="as-btn py-2 rounded-full text-[11px] text-center"
+                :class="perfMkt ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'"
+                data-qa="shop-table-perf-mkt"
+                @click="perfMkt = !perfMkt"
+              >{{ perfMkt ? '☑ 作用于营销业绩' : '☐ 作用于营销业绩' }}</view>
+              <view
+                class="as-btn py-2 rounded-full text-[11px] text-center"
+                :class="perfWaiter ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'"
+                data-qa="shop-table-perf-waiter"
+                @click="perfWaiter = !perfWaiter"
+              >{{ perfWaiter ? '☑ 作用于点单业绩' : '☐ 作用于点单业绩' }}</view>
+            </view>
+            <view v-if="Number(perfThresholdVal || 0) > 0 && !perfMkt && !perfWaiter" class="text-[10px] text-[#E06478]">营销与点单均未勾选，当前起算门槛不会生效</view>
+            <view class="text-[10px] leading-relaxed text-[#7D8498]">按单桌主单当次开台→清台轮次累计，搭台子单不计入；修改仅对新开台生效，不倒算已开与历史账单。</view>
           </view>
 
           <!-- 桌台规则摘要展示 -->

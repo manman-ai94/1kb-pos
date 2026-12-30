@@ -32,4 +32,11 @@ public class BarTableBatchReqVO {
     /** 1.0.12 新增#5c：最低消费金额（单位：分，0 或空为无低消） */
     @Min(value = 0, message = "低消不能为负数") @Max(value = 100000000, message = "低消金额过大")
     private Integer minSpend;
+    /** 1.5.0 #13 桌台满额起算营业计提业绩门槛（单位：分，0 或空为不限） */
+    @Min(value = 0, message = "业绩起算金额不能为负数") @Max(value = 100000000, message = "业绩起算金额最多 1000000 元")
+    private Integer perfThresholdFen;
+    /** 1.5.0 #13 满额起算门槛是否作用于营销业绩（默认 true） */
+    private Boolean perfThresholdMkt;
+    /** 1.5.0 #13 满额起算门槛是否作用于点单业绩（默认 true） */
+    private Boolean perfThresholdWaiter;
 }

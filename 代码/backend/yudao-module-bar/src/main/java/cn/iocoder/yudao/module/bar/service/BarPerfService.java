@@ -1042,6 +1042,8 @@ public class BarPerfService {
             // 0.6.4：只算"算数的退款"的累计（退回会员卡里的不扣业绩、不扣提成；cut.take() 对那种退款是空的）
             Map<Long, Integer> before = cut.replay().perfCumulativeBefore(refund.getId());
             Map<Long, Integer> after = cut.replay().perfCumulativeAfter(refund.getId());
+            Map<Long, Integer> baseBefore = cut.replay().basePerfCumulativeBefore(refund.getId());
+            Map<Long, Integer> baseAfter = cut.replay().basePerfCumulativeAfter(refund.getId());
             // 键是点单的人：[扣回的业绩, 扣回的提成]
             Map<Long, int[]> perUser = new LinkedHashMap<>();
             cut.take().forEach((key, back) -> {
@@ -1050,16 +1052,20 @@ public class BarPerfService {
                 int[] x = perUser.computeIfAbsent(userId, k -> new int[2]);
                 x[0] += back;
                 x[1] += clawback;
-                // 1.1.2 #10：双轨促销员提成同步按行实退比例扣回（不扣回促销员营业额，因其不占营业额分摊）
-                Long promoOwner = c.rowPromoOwner.get(key);
-                if (promoOwner != null) {
-                    int promoClaw = c.clawPromo(key, after.getOrDefault(key, 0)) - c.clawPromo(key, before.getOrDefault(key, 0));
+            });
+            // 1.1.2 #10 & 1.5.0 #13（P1-10）：双轨促销员提成独立按门槛前 basePerf 精准扣回，不因未满桌台门槛漏扣或被门槛放大误杀
+            if (!c.rowPromoOwner.isEmpty()) {
+                for (Map.Entry<Long, Long> pe : c.rowPromoOwner.entrySet()) {
+                    long key = pe.getKey();
+                    Long promoOwner = pe.getValue();
+                    int promoClaw = c.clawPromo(key, baseAfter.getOrDefault(key, 0))
+                            - c.clawPromo(key, baseBefore.getOrDefault(key, 0));
                     if (promoClaw > 0) {
                         int[] px = perUser.computeIfAbsent(promoOwner, k -> new int[2]);
                         px[1] += promoClaw;
                     }
                 }
-            });
+            }
             perUser.forEach((userId, x) -> {
                 if (x[0] == 0 && x[1] == 0) {
                     return;
@@ -1243,7 +1249,8 @@ public class BarPerfService {
                 }
                 int charged = x.chargeQty();
                 int rowShare = x.share();
-                int rowPerf = split.perfOf(key);
+                // 1.5.0 #13（P1-10）：双轨促销员提成取门槛前 K1 有效业绩 basePerf，绝不被桌台满额起算门槛误伤
+                int rowPerf = split.basePerfOf(key);
                 int pMode = item.getPromoCommMode() == null ? 0 : item.getPromoCommMode();
                 int pAmt = item.getPromoCommAmount() == null ? 0 : Math.max(0, item.getPromoCommAmount());
                 int pRate = item.getPromoCommRateBp() == null ? 0 : Math.max(0, item.getPromoCommRateBp());
@@ -1361,7 +1368,7 @@ public class BarPerfService {
 
         int clawPromo(long key, int deducted) {
             int commission = rowPromoCommission.getOrDefault(key, 0);
-            int share = split.perfOf(key);
+            int share = split.basePerfOf(key);
             if (commission <= 0 || share <= 0 || deducted <= 0) {
                 return 0;
             }

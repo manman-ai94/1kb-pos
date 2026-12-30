@@ -23,6 +23,10 @@ export interface Table {
   seats: number
   /** 6.2 默认低消，单位：分。0 是没有 */
   minSpend?: number
+  /** 1.5.0 #13 桌台满额起算营业计提业绩门槛（分，0=不限）与双维度开关 */
+  perfThresholdFen?: number
+  perfThresholdMkt?: boolean
+  perfThresholdWaiter?: boolean
   /** 0 启用 1 停用 */
   status: number
 }

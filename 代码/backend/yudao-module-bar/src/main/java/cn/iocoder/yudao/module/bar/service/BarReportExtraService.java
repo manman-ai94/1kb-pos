@@ -512,9 +512,9 @@ public class BarReportExtraService {
                 }
                 BarShareService.Replay replay = BarShareService.replay(s, matchedRefunds, refundLines, refundPayments, memberBacks);
                 BarShareService.Split split = replay.split();
-                // Carbon P0-2 / Helium P1-2：累计全部结清后退款在 K1 业绩账上的扣减额，与 BarPerfService 保持 0 分误差
+                // Carbon P0-2 / Helium P1-2 / 1.5.0 #13（P1-10）：促销员双轨提成取门槛前 K1 业绩账 basePerfTaken，绝不被桌台满额起算门槛误伤
                 Map<Long, Integer> perfDeductedByKey = new HashMap<>();
-                for (Map<Long, Integer> pt : replay.perfTaken().values()) {
+                for (Map<Long, Integer> pt : replay.basePerfTaken().values()) {
                     pt.forEach((k, v) -> perfDeductedByKey.merge(k, v, Integer::sum));
                 }
 
@@ -567,8 +567,8 @@ public class BarReportExtraService {
                         continue;
                     }
 
-                    // K1 计提有效基数：严格遵守商品 commissionable 快照与支付方式计提占比（会员卡/0%自定义方式不发提成）
-                    int origPerf = x.commissionable() ? Math.max(0, split.perfOf(x.key())) : 0;
+                    // K1 计提有效基数：严格遵守商品 commissionable 快照与支付方式计提占比（会员卡/0%自定义方式不发提成，且不受桌台门槛误伤）
+                    int origPerf = x.commissionable() ? Math.max(0, split.basePerfOf(x.key())) : 0;
                     int perfDed = x.commissionable() ? Math.min(origPerf, Math.max(0, perfDeductedByKey.getOrDefault(x.key(), 0))) : 0;
                     int leftPerf = Math.max(0, origPerf - perfDed);
                     boolean paidPromoter = pid > 0L && !ownerCache.computeIfAbsent(pid, permService::isOwner);
