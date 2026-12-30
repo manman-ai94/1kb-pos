@@ -16,6 +16,9 @@ export const updateOpenInfo = (b: { orderId: number; updateStaff?: boolean; staf
   /** 0.9.5 #8 客人 11 位手机号：不带是不改，空串是清掉；带了又没带尾号时，尾号跟着改成后 4 位 */
   reservePhone?: string }) =>
   request<boolean>('POST', '/bar/order/update-open-info', b)
+/** 1.5.0 #7 修改单轮消费/赠送批次下单人（仅改 bar_order_batch.ordered_by，绝不碰营销归属与 item.ordered_by） */
+export const updateBatchOrderedBy = (batchId: number, orderedBy: number) =>
+  request<boolean>('POST', '/bar/order/batch/update-ordered-by', { batchId, orderedBy })
 /** 6.2 开台时能选的负责员工：这家店的人 */
 export const getStaffOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/staff-options')
 /** 1.1.2 #10 点促销品可选促销员名单（本店全部在职员工） */
@@ -74,6 +77,8 @@ export interface ClearTableItem {
   paidAt?: number | string | null
   guestLabel: string
   staffName: string
+  emptyOnly?: boolean
+  allVoidedOnly?: boolean
 }
 export interface BlockedTableItem {
   tableId: number

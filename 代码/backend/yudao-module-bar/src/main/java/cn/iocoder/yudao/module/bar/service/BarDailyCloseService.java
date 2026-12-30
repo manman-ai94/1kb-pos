@@ -514,7 +514,7 @@ public class BarDailyCloseService {
         List<PendingClearTableItem> pendingClear = new ArrayList<>();
         Set<Long> handledOrderIds = new HashSet<>();
 
-        // 3a) 在桌物理桌（open_key IS NOT NULL 且 tableId > 0），按物理桌聚合与 getClearBoard 口径严格一致
+        // 3a) 在桌物理桌（open_key IS NOT NULL 且 tableId > 0），直接复用 BarOrderService.evaluatePhysicalTables 唯一共享判定（0 分叉）
         List<BarOrderDO> physicalOnTable = activeOrderMap.values().stream()
                 .filter(o -> o.getOpenKey() != null && o.getTableId() != null && o.getTableId() > 0)
                 .sorted(Comparator.comparing(BarOrderDO::getTableId)
@@ -523,172 +523,68 @@ public class BarDailyCloseService {
                 .toList();
 
         if (!physicalOnTable.isEmpty()) {
-            Set<Long> tableIds = physicalOnTable.stream().map(BarOrderDO::getTableId).collect(Collectors.toSet());
-            Set<Long> physOrderIds = physicalOnTable.stream().map(BarOrderDO::getId).collect(Collectors.toSet());
-            Map<Long, BarTableDO> tableMap = tableMapper.selectBatchIds(tableIds).stream()
-                    .collect(Collectors.toMap(BarTableDO::getId, t -> t, (a, b) -> a));
-            Set<Long> areaIds = tableMap.values().stream().map(BarTableDO::getAreaId).filter(Objects::nonNull).collect(Collectors.toSet());
-            Map<Long, String> areaMap = areaIds.isEmpty() ? Map.of()
-                    : areaMapper.selectBatchIds(areaIds).stream()
-                            .collect(Collectors.toMap(BarAreaDO::getId, a -> StrUtil.nullToEmpty(a.getName()), (a, b) -> a));
-
-            Map<Long, Integer> nonGiftLiveByOrder = new HashMap<>();
-            Map<Long, Set<Long>> giftBatchIdsByOrder = new HashMap<>();
-            for (List<Long> chunk : chunks(physOrderIds)) {
-                for (BarOrderItemDO it : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                        .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getBatchId,
-                                BarOrderItemDO::getQuantity, BarOrderItemDO::getVoidQuantity, BarOrderItemDO::getOpenGift)
-                        .in(BarOrderItemDO::getOrderId, chunk))) {
-                    if (Boolean.TRUE.equals(it.getOpenGift())) {
-                        if (it.getBatchId() != null) {
-                            giftBatchIdsByOrder.computeIfAbsent(it.getOrderId(), k -> new HashSet<>()).add(it.getBatchId());
-                        }
-                        continue;
-                    }
-                    int liveQty = nz(it.getQuantity()) - nz(it.getVoidQuantity());
-                    if (liveQty > 0) {
-                        nonGiftLiveByOrder.merge(it.getOrderId(), liveQty, Integer::sum);
-                    }
-                }
-            }
-            Set<Long> ordersWithPostpayHistory = new HashSet<>();
-            for (List<Long> chunk : chunks(physOrderIds)) {
-                for (BarOrderBatchDO b : batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
-                        .select(BarOrderBatchDO::getId, BarOrderBatchDO::getOrderId,
-                                BarOrderBatchDO::getPrepayPending, BarOrderBatchDO::getPrepayCanceled)
-                        .in(BarOrderBatchDO::getOrderId, chunk))) {
-                    Set<Long> gSet = giftBatchIdsByOrder.getOrDefault(b.getOrderId(), Set.of());
-                    if (!gSet.contains(b.getId()) && !Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled())) {
-                        ordersWithPostpayHistory.add(b.getOrderId());
-                    }
-                }
-            }
-            Set<Long> anyPaymentOrders = new HashSet<>();
-            for (List<Long> chunk : chunks(physOrderIds)) {
-                paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                                .select(BarPaymentDO::getOrderId)
-                                .in(BarPaymentDO::getOrderId, chunk)
-                                .in(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING, BarPaymentDO.STATUS_RECEIVED))
-                        .forEach(p -> anyPaymentOrders.add(p.getOrderId()));
-            }
-            Set<Long> linkedParentOrders = physicalOnTable.stream()
-                    .map(BarOrderDO::getLinkedOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
-            Map<Long, Long> openSitCounts = physicalOnTable.stream()
-                    .filter(o -> o.getSitId() != null)
-                    .collect(Collectors.groupingBy(BarOrderDO::getSitId, Collectors.counting()));
-
-            Map<Long, List<BarOrderDO>> byTable = new LinkedHashMap<>();
             for (BarOrderDO o : physicalOnTable) {
-                byTable.computeIfAbsent(o.getTableId(), k -> new ArrayList<>()).add(o);
                 handledOrderIds.add(o.getId());
             }
-
-            for (Map.Entry<Long, List<BarOrderDO>> entry : byTable.entrySet()) {
-                Long tid = entry.getKey();
-                List<BarOrderDO> list = entry.getValue();
-                BarTableDO tbl = tableMap.get(tid);
-                String tableNo = tbl != null && tbl.getNo() != null ? tbl.getNo() : StrUtil.nullToEmpty(list.get(0).getTableNo());
-                String areaName = tbl != null && tbl.getAreaId() != null ? areaMap.getOrDefault(tbl.getAreaId(), "") : "";
-
-                int paidCnt = 0;
-                int emptyOpenCnt = 0;
-                int openCnt = 0;
-                int apprCnt = 0;
-                boolean hasSwapDiff = false;
-                boolean hasPendingScan = false;
-                boolean hasCashCall = false;
-                boolean hasOverpaid = false;
-                int totalAmt = 0;
-                int unpaidAmt = 0;
-                int openPaidReadyCnt = 0;
-                List<BarOrderDO> openPaidReadyList = new ArrayList<>();
-                int groupMinGap = 0;
-                BarOrderDO firstOpen = null;
-                BarOrderDO firstOrder = list.get(0);
-
-                for (BarOrderDO o : list) {
-                    apprCnt += pendingApprByOrder.getOrDefault(o.getId(), 0L).intValue();
-                    if (swapDiffOrders.contains(o.getId())) hasSwapDiff = true;
-                    if (pendingScanOrders.contains(o.getId())) hasPendingScan = true;
-                    if (cashCalledOrders.contains(o.getId())) hasCashCall = true;
-                    if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
-                        paidCnt++;
-                        totalAmt += Math.max(0, nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
-                    } else {
-                        BarPayService.Quote q = payService.quote(o);
-                        if (q.getNormalDue() < 0) hasOverpaid = true;
-                        if (payService.isFullyPaidReadyToClear(o, q)) {
-                            paidCnt++;
-                            openPaidReadyCnt++;
-                            openPaidReadyList.add(o);
-                            totalAmt += Math.max(0, nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
-                        } else if (!BarSettleService.inReopen(o)
-                                && nz(o.getPaidAmount()) == 0
-                                && nz(o.getRefundAmount()) == 0
-                                && nz(o.getDepositAmount()) == 0
-                                && o.getLinkedOrderId() == null
-                                && !linkedParentOrders.contains(o.getId())
-                                && !(o.getSitId() != null && openSitCounts.getOrDefault(o.getSitId(), 0L) > 1
-                                        && !Boolean.TRUE.equals(o.getMinWaived()) && nz(o.getMinSpend()) > 0)
-                                && nonGiftLiveByOrder.getOrDefault(o.getId(), 0) == 0
-                                && !anyPaymentOrders.contains(o.getId())
-                                && (allowPostpayCancel || !ordersWithPostpayHistory.contains(o.getId()))) {
-                            emptyOpenCnt++;
-                        } else {
-                            openCnt++;
-                            if (firstOpen == null) firstOpen = o;
-                            unpaidAmt += Math.max(0, q.getRemaining());
-                        }
-                    }
-                }
-                if (openCnt == 0 && openPaidReadyCnt >= 1) {
-                    Set<Long> checkedSits = new HashSet<>();
-                    for (BarOrderDO ro : openPaidReadyList) {
-                        if (ro.getSitId() != null && checkedSits.add(ro.getSitId())) {
-                            int gap = minSpendService.groupShortfall(ro);
-                            if (gap > 0) groupMinGap += gap;
-                        }
-                    }
-                    if (groupMinGap > 0) unpaidAmt += groupMinGap;
-                }
-
-                if (openCnt == 0 && groupMinGap == 0 && apprCnt == 0 && !hasSwapDiff && !hasPendingScan && !hasCashCall && !hasOverpaid) {
+            List<BarOrderService.TableClearEval> evals = orderService.evaluatePhysicalTables(
+                    physicalOnTable, pendingApprByOrder, pendingScanOrders, swapDiffOrders, cashCalledOrders);
+            for (BarOrderService.TableClearEval ev : evals) {
+                if (ev.clearable()) {
                     PendingClearTableItem pc = new PendingClearTableItem();
-                    pc.setTableId(tid);
-                    pc.setTableNo(tableNo);
-                    pc.setAreaName(areaName);
-                    pc.setOrderCount(list.size());
-                    pc.setTotalAmountFen(hideOrderAmount ? 0 : totalAmt);
+                    pc.setTableId(ev.tableId());
+                    pc.setTableNo(ev.tableNo());
+                    pc.setAreaName(ev.areaName());
+                    pc.setOrderCount(ev.orderCount());
+                    pc.setTotalAmountFen(hideOrderAmount ? 0 : ev.totalAmt());
                     pc.setAmountMasked(hideOrderAmount);
-                    pc.setEmptyOnly(paidCnt == 0 && emptyOpenCnt > 0);
-                    pc.setReason(pc.isEmptyOnly() ? "开台未点单待清台" : "已结清待清台");
+                    pc.setEmptyOnly(ev.emptyOnly());
+                    pc.setReason(ev.emptyOnly() ? (ev.hasAllVoidedCancel() ? "退空待清台" : "开台未点单待清台") : "已结清待清台");
                     pendingClear.add(pc);
                 } else {
-                    BarOrderDO focus = firstOpen != null ? firstOpen : firstOrder;
-                    String focusCardId = (focus.getSubNo() != null && focus.getSubNo() > 0)
-                            ? (tableNo + "-拼" + focus.getSubNo()) : tableNo;
                     UnsettledTableItem u = new UnsettledTableItem();
                     u.setSource("order");
-                    u.setTableId(tid);
-                    u.setTableNo(tableNo);
-                    u.setAreaName(areaName);
-                    u.setOrderId(focus.getId());
-                    u.setFocusCardId(focusCardId);
+                    u.setTableId(ev.tableId());
+                    u.setTableNo(ev.tableNo());
+                    u.setAreaName(ev.areaName());
+                    u.setOrderId(ev.focusOrder().getId());
+                    u.setFocusCardId(ev.focusCardId());
                     u.setOnTable(true);
                     u.setQuickOrder(false);
-                    u.setReopened(BarSettleService.inReopen(focus));
-                    u.setUnpaidAmountFen(hideOrderAmount ? 0 : unpaidAmt);
+                    u.setReopened(BarSettleService.inReopen(ev.focusOrder()));
+                    u.setUnpaidAmountFen(hideOrderAmount ? 0 : ev.unpaidAmt());
                     u.setAmountMasked(hideOrderAmount);
-                    u.setReason(resolvePhysicalBlockReason(apprCnt, hasSwapDiff, hasPendingScan, hasCashCall,
-                            hasOverpaid, groupMinGap, paidCnt, openCnt, allowPostpayCancel, firstOpen,
-                            ordersWithPostpayHistory, unpaidAmt));
+                    u.setReason(ev.blockReason());
                     unsettled.add(u);
                 }
             }
         }
 
         // 3b) 非物理在桌 STATUS_OPEN 订单：吧台直点单（open_key IS NULL, table_id=0）与离桌反结账单（open_key IS NULL, reopenCount>0）
-        for (BarOrderDO o : activeOrderMap.values()) {
+        // 1.5.0 Slice 1（Helium P1-2）：批量查非例送存活商品件数并调用 3 参 isFullyPaidReadyToClear，杜绝漏检 0 元纯赠品/纯商品券直点单导致 XS 漏扣
+        List<BarOrderDO> offTableOrders = activeOrderMap.values().stream()
+                .filter(o -> !handledOrderIds.contains(o.getId()))
+                .toList();
+        Map<Long, Integer> offTableNonGiftLive = new HashMap<>();
+        if (!offTableOrders.isEmpty()) {
+            List<Long> offIds = offTableOrders.stream().map(BarOrderDO::getId).toList();
+            for (int i = 0; i < offIds.size(); i += 500) {
+                List<Long> chunk = offIds.subList(i, Math.min(i + 500, offIds.size()));
+                for (BarOrderItemDO it : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getKind,
+                                BarOrderItemDO::getQuantity, BarOrderItemDO::getVoidQuantity, BarOrderItemDO::getOpenGift)
+                        .in(BarOrderItemDO::getOrderId, chunk))) {
+                    if (Boolean.TRUE.equals(it.getOpenGift())
+                            || BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                        continue;
+                    }
+                    int liveQty = nz(it.getQuantity()) - nz(it.getVoidQuantity());
+                    if (liveQty > 0) {
+                        offTableNonGiftLive.merge(it.getOrderId(), liveQty, Integer::sum);
+                    }
+                }
+            }
+        }
+        for (BarOrderDO o : offTableOrders) {
             if (handledOrderIds.contains(o.getId())) continue;
             handledOrderIds.add(o.getId());
             BarPayService.Quote q = payService.quote(o);
@@ -697,7 +593,7 @@ public class BarDailyCloseService {
             boolean hasSwapDiff = swapDiffOrders.contains(o.getId());
             boolean hasCashCall = cashCalledOrders.contains(o.getId());
             boolean hasAppr = pendingApprByOrder.getOrDefault(o.getId(), 0L) > 0;
-            boolean paidNotClosed = payService.isFullyPaidReadyToClear(o, q);
+            boolean paidNotClosed = payService.isFullyPaidReadyToClear(o, q, offTableNonGiftLive.getOrDefault(o.getId(), 0) > 0);
             boolean hasDebtOrDue = q.getRemaining() > 0 || q.getNormalDue() != 0 || q.getSetDue() > 0;
             if (!hasDebtOrDue && !inReopen && !hasPendingScan && !hasSwapDiff && !hasCashCall && !hasAppr && !paidNotClosed) {
                 continue;
@@ -1050,25 +946,6 @@ public class BarDailyCloseService {
         if (!c.getPendingClearTables().isEmpty()) parts.add("已付待清台 " + c.getPendingClearTables().size() + " 桌");
         if (!c.getPendingTopups().isEmpty()) parts.add("未完成会员充值/退款 " + c.getPendingTopups().size() + " 笔");
         return String.join("、", parts);
-    }
-
-    private static String resolvePhysicalBlockReason(int apprCnt, boolean hasSwapDiff, boolean hasPendingScan,
-                                                     boolean hasCashCall, boolean hasOverpaid, int groupMinGap,
-                                                     int paidCnt, int openCnt, boolean allowPostpayCancel,
-                                                     BarOrderDO firstOpen, Set<Long> ordersWithPostpayHistory,
-                                                     int unpaidAmt) {
-        if (apprCnt > 0) return "有 " + apprCnt + " 项待审核";
-        if (hasSwapDiff) return "换品待补差未付清";
-        if (hasPendingScan) return "扫码支付处理中";
-        if (hasCashCall) return "待收现金呼叫中";
-        if (hasOverpaid) return "多收待退款";
-        if (groupMinGap > 0) return "整桌低消差额未补齐";
-        if (paidCnt > 0 && openCnt > 0) return "拼台还有 " + openCnt + " 单未结算";
-        if (firstOpen != null && BarSettleService.inReopen(firstOpen)) return "反结账中未重新结清";
-        if (!allowPostpayCancel && firstOpen != null && ordersWithPostpayHistory.contains(firstOpen.getId()) && unpaidAmt == 0) {
-            return "有后结账订单记录，需先核查处理";
-        }
-        return !allowPostpayCancel ? "有未结后结账订单" : "有订单未结算";
     }
 
     private static String reqTypeLabel(int reqType) {

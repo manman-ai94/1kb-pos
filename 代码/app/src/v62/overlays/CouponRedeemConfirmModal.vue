@@ -3,6 +3,7 @@ defineOptions({ options: { virtualHost: true } })
 // 1.0.13 #5 #6 #10 统一礼券多张确认 + 可选套餐换品 / 第三方团购可选行确认弹层
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
+import { isQuickCheckout } from '../live'
 import { yuan } from '../live/shared'
 import {
   type MergedCouponGroup,
@@ -80,13 +81,16 @@ const overflowYuan = computed<number>(() => {
   if (!isVoucher.value || !props.group) return 0
   return voucherOverflowAmount(Number(props.group.first.faceValue || 0), qty.value, voucherCapYuan.value)
 })
-// 1.4.0 #4（K1）：代金券仅可抵扣非低消/非团购金额；仅当低消补差与团购均归零且面值抵清全部可抵应付时才自动结账
-const willAutoSettle = computed<boolean>(() => {
+// 1.4.0 #4（K1）→ 1.5.0 #8（Hydrogen P2-2）：代金券仅可抵扣非低消/非团购金额；
+// 关「付款后自动清台」且在物理桌时保持 STATUS_OPEN 留桌（keptOpenSettled），仅开自动清台或吧台直点才自动结账
+const willClearDueByVoucher = computed<boolean>(() => {
   if (!isVoucher.value || !props.group) return false
   const minD = Math.max(0, Number(props.minDiff || 0))
   const grpD = Math.max(0, Number(props.groupDue || 0))
   return minD <= 0 && grpD <= 0 && voucherCapYuan.value > 0 && totalFaceYuan.value >= voucherCapYuan.value
 })
+const willKeepOpenSettled = computed<boolean>(() => willClearDueByVoucher.value && !state.autoClearAfterPay && !isQuickCheckout())
+const willAutoSettle = computed<boolean>(() => willClearDueByVoucher.value && !willKeepOpenSettled.value)
 
 watch(
   () => [props.open, props.group && props.group.key, props.grouponSet && props.grouponSet.id],
@@ -372,11 +376,17 @@ function onConfirm() {
               </view>
             </view>
 
-            <!-- 1.4.0 #4（K1）：代金券抵清归零自动结账确认预警 -->
+            <!-- 1.4.0 #4（K1）→ 1.5.0 #8（Hydrogen P2-2）：开启自动清台或吧台直点时提示自动结账；关自动清台物理桌提示保持在桌未清 -->
             <view v-if="willAutoSettle" class="p-3 rounded-2xl card-crimson space-y-1 text-xs" data-qa="coupon-autosettle-warn">
               <view class="font-medium text-[#F4F6FA]">验券后将自动结账</view>
               <view class="text-[11px] text-[#CFD6E6] leading-relaxed">
                 此订单验券后将自动结账，后结状态将变为已结（复台不恢复后结；若误核需先反结账再撤券）。
+              </view>
+            </view>
+            <view v-else-if="willKeepOpenSettled" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] space-y-1 text-xs" data-qa="coupon-keepopen-tip">
+              <view class="font-medium text-[#F4F6FA]">验券抵清后保持在桌</view>
+              <view class="text-[11px] text-[#CFD6E6] leading-relaxed">
+                已关闭「付款后自动清台」，本单抵清后保持在桌（支持继续加单、修改桌台信息或直接撤券，无需反结账），离桌时再点「清台」统一结清。
               </view>
             </view>
 

@@ -205,6 +205,7 @@ export interface Batch {
   made: boolean
   /** 反结账时从结账页"补单"下的这一轮：补记账，酒早就上过了，直接算已出品 */
   backfill: boolean
+  orderedBy?: number | null
   orderedByName: string
   orderedAt: number
   items: OrderItem[]

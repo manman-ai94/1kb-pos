@@ -1276,6 +1276,7 @@ function giftsOfDetail(d: any) {
         openGift: !!it.openGift,
         memberCoupon: !!it.memberCoupon,
         memberCouponCode: it.memberCouponCode || '',
+        orderedBy: b.selfOrder ? '客人扫码' : (b.orderedByName || ''),
       }
       // 每行的原价 = 单价 × 份数（只是这一行写多少，不加总成别的数）；开台例送照桌台详情写 ¥0；后端 giftMasked 时绝不回算明文原价
       const masked = !!(d && d.giftMasked)
@@ -1331,7 +1332,14 @@ export function batchesOfDetail(d: any, orderNo5: string) {
         if (gift > 0) items.push({ ...row, qty: gift, price: 0, amount: 0, gifted: true, voided: false })
         if (voidQty > 0) items.push({ ...row, qty: voidQty, amount: yuan((it.unitPrice || 0) * voidQty), gifted: false, voided: true })
       })
-      return { batchNo: b.batchNo || 0, time: b.orderedAt ? hhmm(b.orderedAt) : '', orderNo5, staff: b.orderedByName || '', items }
+      return {
+        batchNo: b.batchNo || 0,
+        time: b.orderedAt ? hhmm(b.orderedAt) : '',
+        orderNo5,
+        orderedBy: b.selfOrder ? '客人扫码' : (b.orderedByName || ''),
+        staff: b.selfOrder ? '客人扫码' : (b.orderedByName || ''),
+        items,
+      }
     })
 }
 let extraSeq = 0

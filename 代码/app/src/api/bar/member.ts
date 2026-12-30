@@ -227,6 +227,7 @@ export interface RedeemedVoucher {
   faceValue: number
   actualDiscount: number
   autoSettled?: boolean
+  keptOpenSettled?: boolean
 }
 export interface RedeemedVoucherBatch {
   count: number
@@ -234,6 +235,7 @@ export interface RedeemedVoucherBatch {
   totalActualDiscount: number
   items: RedeemedVoucher[]
   autoSettled?: boolean
+  keptOpenSettled?: boolean
 }
 export const redeemMemberVoucher = (orderId: number, code: string) =>
   request<RedeemedVoucher>('POST', '/bar/member/coupon-redeem-voucher', { orderId, code })

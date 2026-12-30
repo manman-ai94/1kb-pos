@@ -150,7 +150,7 @@ async function applyPayVoucherCodes(codes: string[], confirmOverflow: boolean, s
     if (res) {
       payCouponConfirmOpen.value = false
       payCouponConfirmGroup.value = null
-      if ((res as any).autoSettled) return
+      if ((res as any).autoSettled || (res as any).keptOpenSettled) return
       await refreshPayPreview()
       await loadPayCoupons()
     }

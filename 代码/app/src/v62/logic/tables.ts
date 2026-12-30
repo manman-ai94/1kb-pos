@@ -162,6 +162,23 @@ export async function updateTableStaff(tid, staffName) {
   return true;
 }
 
+export async function updateBatchOrderedBy(tid, batchId, staffId, staffName) {
+  if (live.on) return L.updateBatchOrderedBy(tid, batchId, staffId, staffName);
+  const t = state.tables.find(x => x.id === tid);
+  if (!t) return false;
+  const sb = activeSubBill(t);
+  if (sb && Array.isArray(sb.items)) {
+    sb.items.forEach((it) => {
+      if (batchId == null || it._batchId === batchId) {
+        it._batchOrderedBy = staffName;
+        it._batchOrderedById = staffId;
+      }
+    });
+  }
+  showToast(`下单人已改为「${staffName}」`);
+  return true;
+}
+
 // 原型里这个函数每次都把整块开台面板重拼一遍；这里面板是 overlays/EmptyTableSheet.vue，跟着 state.openForm 自己变，
 // 所以已经开着同一张桌的面板时什么都不做，没开着（或开着别的）才打开。
 export function renderEmptyTableSheet(tid) {

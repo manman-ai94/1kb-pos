@@ -1226,6 +1226,8 @@ public class BarVoidApprovalService {
 
         // 1) 逐行退掉全部原商品（含套餐子杯联动）并记录调账留痕
         // 1.4.0 K2（Helium P1-2 / Carbon P1-4）：严格拆分 batch.orderedBy（实际点单人，用于点单业绩/出品）与 item.orderedBy（营销归属=order.staffId，自来客允许 null）
+        // 1.5.0 Slice 1（Carbon P0-2 路径 B）：在清零原明细 paidMark 前记录原明细是否具备真实 paidMark，防纯代金券留桌平价换品伪造 item.paid_mark=true
+        boolean anyOldItemPaidMark = oldDbItems.stream().anyMatch(it -> Boolean.TRUE.equals(it.getPaidMark()));
         Long primaryBatchOrderedBy = null;
         List<Long> oldItemIds = new ArrayList<>();
         List<BarSoldoutService.RestoreTarget> oldRestoreTargets = new ArrayList<>();
@@ -1531,11 +1533,17 @@ public class BarVoidApprovalService {
         boolean needDiffPay = payableDelta > 0 && afterQuote.getNormalDue() > 0;
         int effectiveDiff = needDiffPay ? Math.min(payableDelta, afterQuote.getNormalDue()) : 0;
 
+        // 1.5.0 Slice 1（Carbon P0-2 + P1-R2）：仅当被换出的原明细本身带有真实 paid_mark=true 时平价新品才继承 item.paid_mark=true（与 replacePaymentMarkItems 严格一一对应）；
+        // 其余已结/代金券留桌平价换品一律仅置新批次 settled_mark=1，彻底杜绝混合批次单（批1实收+批2券抵）伪造单品 paid_mark=true
+        boolean markNewPaidMark = !needDiffPay && anyOldItemPaidMark;
         BarOrderBatchDO bUpd = new BarOrderBatchDO();
         bUpd.setId(newBatch.getId());
         bUpd.setItemCount(actualNewItemCount);
         bUpd.setRemark(needDiffPay ? "换品待补差" : "平价换品");
         bUpd.setMade(!needDiffPay);
+        if (!needDiffPay && !markNewPaidMark) {
+            bUpd.setSettledMark(true);
+        }
         if (!needDiffPay) {
             bUpd.setMadeBy(reviewer);
             bUpd.setMadeAt(now);
@@ -1553,7 +1561,7 @@ public class BarVoidApprovalService {
                     .set(BarOrderItemDO::getHeld, needDiffPay)
                     .set(BarOrderItemDO::getSwapDiffPending, needDiffPay)
                     .set(BarOrderItemDO::getSwapDiffAmount, needDiffPay ? (idx == 0 ? effectiveDiff : 0) : null)
-                    .set(BarOrderItemDO::getPaidMark, !needDiffPay));
+                    .set(BarOrderItemDO::getPaidMark, markNewPaidMark));
         }
 
         // 平价换品同步更新原收款 markItems 并回补原未出品品项估清（待补差挂起时暂不回补，防撤销补差后超卖）
@@ -1827,7 +1835,8 @@ public class BarVoidApprovalService {
                 batchMapper.updateById(nb);
             }
 
-            // 2) 恢复全部原已付款商品（含原套餐子杯）及各自原批次
+            // 2) 恢复全部原已付款商品（含原套餐子杯）及各自原批次（Carbon P1-R2：仅对确实存在真实按品收款覆盖的原明细恢复 paid_mark=true）
+            Set<Long> activeCoveredItemIds = payService.activeMarkedItemIds(order.getId());
             int totalRestoreAmt = 0;
             for (SwapOldEntry oe : oldEntries) {
                 BarOrderItemDO oldItem = oe.getItemId() == null ? null : itemMapper.selectById(oe.getItemId());
@@ -1841,7 +1850,9 @@ public class BarVoidApprovalService {
                 oldUpd.setId(oldItem.getId());
                 oldUpd.setVoidQuantity(Math.max(0, nz(oldItem.getVoidQuantity()) - restoreQty));
                 oldUpd.setAmount(nz(oldItem.getAmount()) + restoreAmt);
-                oldUpd.setPaidMark(true);
+                if (activeCoveredItemIds.contains(oldItem.getId())) {
+                    oldUpd.setPaidMark(true);
+                }
                 itemMapper.updateById(oldUpd);
                 int batchAddCount = restoreQty;
                 if (BarOrderItemDO.isCombo(oldItem)) {
@@ -1897,6 +1908,19 @@ public class BarVoidApprovalService {
             payService.afterTotalChanged(order, false, true);
             if (reClose) {
                 payService.settle(order.getId(), false);
+            } else if (restoredQuote.getRemaining() == 0 && restoredQuote.getNormalDue() >= 0
+                    && nz(order.getVoucherDiscountAmount()) > 0) {
+                // 1.5.0 Slice 1（Carbon P1-R2）：代金券留桌单取消待补差换品回到 0 欠款时，恢复原批次 settled_mark=1（不触碰 item.paid_mark）
+                Set<Long> restoredBatchIds = oldEntries.stream()
+                        .map(SwapOldEntry::getItemId).filter(Objects::nonNull)
+                        .map(itemMapper::selectById).filter(Objects::nonNull)
+                        .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+                if (!restoredBatchIds.isEmpty()) {
+                    batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                            .in(BarOrderBatchDO::getId, restoredBatchIds)
+                            .set(BarOrderBatchDO::getSettledMark, true));
+                }
             }
 
             String note = (req.getReviewNote() == null ? "" : req.getReviewNote() + " · ") + "已取消补差恢复原品";

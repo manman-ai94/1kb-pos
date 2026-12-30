@@ -199,20 +199,20 @@ test('2) #4a & P0-1：后结批次 settled_mark 复台保持已结、新加批�
   const detAfterRefund = ok(await get(A, '/bar/order/get', { id: oid }), '撤款后详情')
   assert.equal(detAfterRefund.batches[0].settledMark, false, '撤款产生欠款后 settledMark 必须复位 false')
 
-  // 用 150 元代金券全额抵清 -> 自动结清 -> 再复台 + 撤券产生欠款 -> settledMark 复位 false
+  // 1.5.0 #8（K1 + P0-4）：关自动清台且占物理桌时，150 元代金券抵清归零保持 STATUS_OPEN 留桌（keptOpenSettled=true），有效批次标 settledMark=true；撤券产生欠款后复位 false
   const tpl150 = await createVoucherTpl(15000, 5, '150元全抵券')
   const [vc] = await issueVoucherCodes(tpl150, 1)
   const vRes = ok(await post(A, '/bar/member/coupon-redeem-voucher-batch', {
     orderId: oid, codes: [vc.code], confirmOverflow: false,
-  }), '150元券抵清自动结清')
-  assert.equal(vRes.autoSettled, true)
+  }), '150元券抵清保持留桌')
+  assert.equal(vRes.autoSettled, false, 'autoClearAfterPay=false 留桌不自动关单')
+  assert.equal(vRes.keptOpenSettled, true, '必须返回 keptOpenSettled=true')
   const detAfterV = ok(await get(A, '/bar/order/get', { id: oid }), '券抵清后详情')
+  assert.equal(detAfterV.status, 0, '保持 STATUS_OPEN 在桌')
   assert.equal(detAfterV.batches[0].settledMark, true)
   assert.equal(detAfterV.batches[1].settledMark, true)
 
-  // 清台再复台 -> 撤销该代金券 -> settledMark 复位 false
-  ok(await post(A, '/bar/order/clear', { orderId: oid }), '清台')
-  ok(await post(A, '/bar/order/reopen-table', { orderId: oid, tableId: t.id }), '再次复台回原桌')
+  // 直接在桌撤销该代金券（无需先清台再复台）-> 恢复欠款后 settledMark 复位 false
   ok(await post(A, '/bar/member/coupon-unredeem-voucher', { orderId: oid, couponId: vc.id }), '撤回代金券')
   const detAfterUnv = ok(await get(A, '/bar/order/get', { id: oid }), '撤券后详情')
   assert.equal(detAfterUnv.batches[0].settledMark, false, '撤券产生欠款后 settledMark 复位 false')
@@ -240,18 +240,20 @@ test('3) #4b & P1-1：代金券抵清归零自动结账（默认不清台、auto
   assert.equal(r1.autoSettled, false, '部分抵扣不应自动结账')
   assert.equal(ok(await get(A, '/bar/order/get', { id: oid }), '查部分抵扣态').status, 0)
 
-  // 再核销 80 元（溢出 20 元需 confirmOverflow=true）-> 抵清归零自动结账，默认不清台
+  // 1.5.0 #8（K1 + P0-4）：再核销 80 元（溢出 20 元需 confirmOverflow=true）-> 关自动清台且占物理桌时保 STATUS_OPEN 留桌（keptOpenSettled=true），clearOrder 统一结清离桌
   const r2 = ok(await post(A, '/bar/member/coupon-redeem-voucher-batch', {
     orderId: oid, codes: [v80.code], confirmOverflow: true,
   }), '核销80元抵清归零')
-  assert.equal(r2.autoSettled, true, '抵清归零必须返回 autoSettled=true')
-  const det = ok(await get(A, '/bar/order/get', { id: oid }), '查自动结清态')
-  assert.equal(det.status, 1, '订单状态应为已结清')
+  assert.equal(r2.autoSettled, false, 'autoClearAfterPay=false 留桌必须返回 autoSettled=false')
+  assert.equal(r2.keptOpenSettled, true, '必须返回 keptOpenSettled=true')
+  const det = ok(await get(A, '/bar/order/get', { id: oid }), '查留桌抵清态')
+  assert.equal(det.status, 0, '保持 STATUS_OPEN 留在桌上')
   assert.equal(det.onTable, true, 'autoClearAfterPay=false 时不清台')
   assert.equal(det.batches[0].settledMark, true, '批次 settledMark=true')
   assert.equal(det.batches[0].items[0].paidMark, false, 'item.paidMark 保持 false')
   assert.equal(ok(await get(A, '/bar/work/pulse', { range: 'today' }), '查实收').rev, rev0, '纯代金券抵清不计入实收')
-  ok(await post(A, '/bar/order/clear', { orderId: oid }), '清台')
+  ok(await post(A, '/bar/order/clear', { orderId: oid }), '清台（兼容 STATUS_OPEN 验券留桌单）')
+  assert.equal(ok(await get(A, '/bar/order/get', { id: oid }), '清台后已结清').status, 1)
 
   // 开启 autoClearAfterPay=true，代金券抵清归零自动清台
   ok(await post(A, '/bar/shop-setting/params', { autoClearAfterPay: true }), '开启自动清台')
@@ -292,19 +294,18 @@ test('4) #4c：postpayAllowCancel 默认 false 在撤台 / 单桌清台 / 批量
   const emptyOid = ok(await post(A, '/bar/order/open', { tableId: tEmpty.id, guests: 2 }), '纯空开台')
   ok(await post(A, '/bar/order/cancel', { id: emptyOid }), '纯空开台允许撤台')
 
-  // 点了后结批次后全退光 -> 仍有后结记录，postpayAllowCancel=false 必须拦截撤台与批量清台
+  // 1.5.0 #10（K2）：点了后结批次后全退光 -> 手动直接 /bar/order/cancel 仍受 postpayAllowCancel=false 拦截；
+  // 但待清台总览 / 批量清台放行已退空 0 欠款桌（不锁死待清台与日结）
   const tPost = nextTable()
   const postOid = ok(await post(A, '/bar/order/open', { tableId: tPost.id, guests: 2 }), '开后结台')
   ok(await post(A, '/bar/order/place', { orderId: postOid, items: [{ productId: prodSmall, quantity: 1 }], requestId: rid() }), '点后结50')
   const itemId = ok(await get(A, '/bar/order/get', { id: postOid }), '查项').batches[0].items[0].id
   ok(await post(A, '/bar/order/void-item', { itemId, quantity: 1, reason: '不要了', requestId: rid() }), '退光商品')
 
-  fail(await post(A, '/bar/order/cancel', { id: postOid }), 'postpayAllowCancel=false 拦截有后结记录撤台')
+  fail(await post(A, '/bar/order/cancel', { id: postOid }), 'postpayAllowCancel=false 拦截有后结记录直接撤台')
   const board0 = ok(await get(A, '/bar/order/clear-board'), '查批量清台看板')
-  assert.ok(!board0.clearable.some((x) => x.tableId === tPost.id), '清台看板 clearable 严禁包含该桌')
-  assert.ok(board0.blocked.some((x) => x.tableId === tPost.id), '清台看板 blocked 必须包含该桌')
-  const batchRes0 = ok(await post(A, '/bar/order/clear-batch', { tableIds: [tPost.id] }), '尝试批量清台')
-  assert.equal(batchRes0.clearedTables, 0, '批量清台必须跳过有后结记录桌')
+  assert.ok(board0.clearable.some((x) => x.tableId === tPost.id), 'v1.5.0 #10：已退空 0 欠款桌归入 clearable 不误报未结算')
+  assert.ok(!board0.blocked.some((x) => x.tableId === tPost.id), 'v1.5.0 #10：已退空 0 欠款桌绝不滞留 blocked')
 
   // 拼台场景：子单1已结留桌后再拼子单2下后结单 -> postpayAllowCancel=false 时拦截单桌清台子单1
   const tSplit = nextTable()
@@ -317,12 +318,12 @@ test('4) #4c：postpayAllowCancel 默认 false 在撤台 / 单桌清台 / 批量
   ok(await post(A, '/bar/pay/pay', { orderId: sub2, method: CASH, amount: 5000, clearTable: true, requestId: rid() }), '子单2结清')
   ok(await post(A, '/bar/order/clear', { orderId: sub1 }), '无未结后结后允许清台')
 
-  // 打开开关后允许撤台与批量清台
+  // 打开开关后允许直接撤台
   ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: true }), '开启 postpayAllowCancel')
   try {
     const board1 = ok(await get(A, '/bar/order/clear-board'), '开开关后查清台看板')
     assert.ok(board1.clearable.some((x) => x.tableId === tPost.id), '开启后清台看板允许清台')
-    ok(await post(A, '/bar/order/cancel', { id: postOid }), '开启后允许撤台')
+    ok(await post(A, '/bar/order/cancel', { id: postOid }), '开启后允许直接撤台')
   } finally {
     ok(await post(A, '/bar/shop-setting/params', { postpayAllowCancel: false }), '恢复默认 false')
   }
@@ -756,10 +757,11 @@ test('11) L3 双红队对抗回归：Carbon P0-1/P1-1/P1-2/P1-4/P1-5 + Helium P1
   const tplP11 = await createVoucherTpl(5000, 5, '50元审批守卫券')
   const [vP11] = await issueVoucherCodes(tplP11, 1)
   fail(await post(A, '/bar/member/coupon-redeem-voucher-batch', { orderId: oPend, codes: [vP11.code], confirmOverflow: false }), 'Carbon P1-1：有待审退品时严禁代金券核销关单')
-  // 驳回挂审后再核销应正常抵清自动结清
+  // 驳回挂审后再核销应正常抵清保持留桌（v1.5.0 #8 K1）
   ok(await post(A, '/bar/approval/review', { requestId: voidSub.requestId, approve: false, note: '驳回后核券' }), '驳回挂审')
   const rP11 = ok(await post(A, '/bar/member/coupon-redeem-voucher-batch', { orderId: oPend, codes: [vP11.code], confirmOverflow: false }), '无挂审后核销成功')
-  assert.equal(rP11.autoSettled, true)
+  assert.equal(rP11.autoSettled, false)
+  assert.equal(rP11.keptOpenSettled, true)
   ok(await post(A, '/bar/order/clear', { orderId: oPend }), '清台收尾')
 
   // === 11C · Carbon P1-2：复台已结批次（settled_mark=1, paid_mark=0）禁止按品分账，换品按已付对待 ===

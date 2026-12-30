@@ -100,8 +100,24 @@ function handleVoucherAutoSettled(offYuan: number, count: number) {
   }
 }
 
-/** 1.0.6 → 1.4.0 #4 结账页核销门店代金券（纯优惠抵扣，严禁计入实收；抵清归零自动结账） */
-export async function redeemVoucherNow(code: string): Promise<{ couponId: number; discount: number; autoSettled: boolean } | null> {
+function handleVoucherKeptOpenSettled() {
+  const tid = state.activeTableId as any
+  if (P.isQuick) {
+    finishQuickCheckout('已核销代金券抵清，保持在桌未清')
+    return
+  }
+  closeOverlay()
+  state.subScreen = null
+  state.tab = 'tables'
+  ;(state as any).activeTableId = tid
+  state.activeSubBillIdx = 0
+  state.selectedItemUid = null
+  openOverlay('TableDetailSheet', {})
+  showToast('已核销代金券抵清，保持在桌未清')
+}
+
+/** 1.0.6 → 1.5.0 #8 结账页核销门店代金券（纯优惠抵扣，严禁计入实收；关自动清台留桌保持 STATUS_OPEN） */
+export async function redeemVoucherNow(code: string): Promise<{ couponId: number; discount: number; autoSettled: boolean; keptOpenSettled: boolean } | null> {
   if (!P.orderId || live.busy) return null
   const c = (code || '').trim().toUpperCase()
   if (!c) { showToast('请输入代金券券码', true); return null }
@@ -112,12 +128,15 @@ export async function redeemVoucherNow(code: string): Promise<{ couponId: number
     await refreshTables().catch(() => {})
     const offYuan = yuan((res && res.actualDiscount) || 0)
     const autoSettled = !!(res && res.autoSettled) || !!(P.info && P.info.status === 1)
+    const keptOpenSettled = !autoSettled && !!(res && res.keptOpenSettled)
     if (autoSettled) {
       handleVoucherAutoSettled(offYuan, 1)
+    } else if (keptOpenSettled) {
+      handleVoucherKeptOpenSettled()
     } else {
       showToast(`已核销代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
     }
-    return { couponId: res.couponId, discount: offYuan, autoSettled }
+    return { couponId: res.couponId, discount: offYuan, autoSettled, keptOpenSettled }
   } catch (e) {
     fail(e)
     return null
@@ -126,8 +145,8 @@ export async function redeemVoucherNow(code: string): Promise<{ couponId: number
   }
 }
 
-/** 1.0.13 #10 → 1.4.0 #4：单事务批量核销多张门店代金券（抵清归零自动结账，严禁计入实收） */
-export async function redeemVoucherBatchNow(codes: string[], confirmOverflow = false): Promise<{ count: number; discount: number; autoSettled: boolean } | null> {
+/** 1.0.13 #10 → 1.5.0 #8：单事务批量核销多张门店代金券（关自动清台留桌保持 STATUS_OPEN，严禁计入实收） */
+export async function redeemVoucherBatchNow(codes: string[], confirmOverflow = false): Promise<{ count: number; discount: number; autoSettled: boolean; keptOpenSettled: boolean } | null> {
   if (!P.orderId || live.busy) return null
   const clean = (codes || []).map((x) => String(x || '').trim().toUpperCase()).filter(Boolean)
   if (!clean.length) { showToast('请选择要抵扣的代金券', true); return null }
@@ -139,12 +158,15 @@ export async function redeemVoucherBatchNow(codes: string[], confirmOverflow = f
     const offYuan = yuan((res && res.totalActualDiscount) || 0)
     const cnt = Number((res && res.count) || clean.length)
     const autoSettled = !!(res && res.autoSettled) || !!(P.info && P.info.status === 1)
+    const keptOpenSettled = !autoSettled && !!(res && res.keptOpenSettled)
     if (autoSettled) {
       handleVoucherAutoSettled(offYuan, cnt)
+    } else if (keptOpenSettled) {
+      handleVoucherKeptOpenSettled()
     } else {
       showToast(`已核销 ${cnt} 张代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
     }
-    return { count: cnt, discount: offYuan, autoSettled }
+    return { count: cnt, discount: offYuan, autoSettled, keptOpenSettled }
   } catch (e) {
     fail(e)
     return null

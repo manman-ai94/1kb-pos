@@ -48,9 +48,15 @@ public class BarMemberCouponService {
 
     public record BatchRedeemResult(int count, List<RedeemResult> items) {}
 
-    public record VoucherBatchRedeemResult(int count, int totalFaceValue, int totalActualDiscount, List<VoucherRedeemResult> items, boolean autoSettled) {
+    public record VoucherBatchRedeemResult(int count, int totalFaceValue, int totalActualDiscount,
+                                           List<VoucherRedeemResult> items, boolean autoSettled,
+                                           boolean keptOpenSettled) {
         public VoucherBatchRedeemResult(int count, int totalFaceValue, int totalActualDiscount, List<VoucherRedeemResult> items) {
-            this(count, totalFaceValue, totalActualDiscount, items, false);
+            this(count, totalFaceValue, totalActualDiscount, items, false, false);
+        }
+
+        public VoucherBatchRedeemResult(int count, int totalFaceValue, int totalActualDiscount, List<VoucherRedeemResult> items, boolean autoSettled) {
+            this(count, totalFaceValue, totalActualDiscount, items, autoSettled, false);
         }
     }
 
@@ -123,6 +129,8 @@ public class BarMemberCouponService {
     private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper skuMapper;
     @Resource
     private BarShopSettingService shopSettingService;
+    @Resource
+    private BarCouponQuery couponQuery;
 
     /** 1.1.3 #12（3A）：商品券单品自选组验券选择 */
     @lombok.Data
@@ -131,9 +139,14 @@ public class BarMemberCouponService {
         private List<Long> productIds;
     }
 
-    public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount, boolean autoSettled) {
+    public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount,
+                                      boolean autoSettled, boolean keptOpenSettled) {
         public VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount) {
-            this(couponId, code, name, faceValue, actualDiscount, false);
+            this(couponId, code, name, faceValue, actualDiscount, false, false);
+        }
+
+        public VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount, boolean autoSettled) {
+            this(couponId, code, name, faceValue, actualDiscount, autoSettled, false);
         }
     }
 
@@ -1164,7 +1177,8 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
     public VoucherRedeemResult redeemVoucherToOrder(Long orderId, String rawCode, String channel) {
         VoucherBatchRedeemResult br = redeemVoucherBatchToOrder(orderId, List.of(rawCode), channel, true);
         VoucherRedeemResult first = br.items().get(0);
-        return new VoucherRedeemResult(first.couponId(), first.code(), first.name(), first.faceValue(), first.actualDiscount(), br.autoSettled());
+        return new VoucherRedeemResult(first.couponId(), first.code(), first.name(), first.faceValue(),
+                first.actualDiscount(), br.autoSettled(), br.keptOpenSettled());
     }
 
     /**
@@ -1338,17 +1352,32 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         voucherFit.fit(order);
         payService.syncAutoWipeInTx(order);
         payService.requireBucketInvariants(order);
-        // 1.4.0 #4（K1 + Helium P1-1）：在 voucherFit.fit + syncAutoWipeInTx 之后重算 quote(order)；
-        // 仅当 remaining == 0 && normalDue >= 0 && setDue == 0 时自动结清并标 settled_mark=1（默认不清台，严禁动 payGrouponKeepOpen 语义），
-        // 短信与验券票据统一下移至 close() 成功之后派发，防事务回滚误发短信
+        // 1.5.0 #8（K1 + P0-4 + P1-1 + P1-2）：在 voucherFit.fit + syncAutoWipeInTx 之后重算 quote(order)；
+        // 仅当开启「付款后自动清台」或吧台直点/离桌单时调用 payService.close(...) 自动结清；
+        // 关自动清台且占物理桌时保持 STATUS_OPEN 留桌，将当前有效非取消批次标 settled_mark=1 并释放换品待补差与先付挂起批次，
+        // 返回 autoSettled=false, keptOpenSettled=true（编辑桌台不报错、返回点单加新酒仍在同一主单下、旧验券不消失）；
+        // 短信与验券票据统一下移至状态更新之后派发（均经事务 AFTER_COMMIT 异步执行，防回滚误发）
         boolean autoSettled = false;
+        boolean keptOpenSettled = false;
         BarPayService.Quote afterQ = payService.quote(order);
         if (afterQ.getRemaining() == 0
                 && afterQ.getNormalDue() >= 0
                 && afterQ.getSetDue() == 0) {
             boolean autoClear = shopSettingService.autoClearAfterPay();
-            payService.close(order, autoClear);
-            autoSettled = true;
+            if (autoClear || order.isQuickOrder() || order.getOpenKey() == null) {
+                payService.close(order, autoClear || order.isQuickOrder());
+                autoSettled = true;
+            } else {
+                // 1.5.0 Slice 1（Helium P1-1 + Carbon P0-2）：留桌态释放待补差传 markPaid=false，不伪造单品 paid_mark=true
+                payService.releasePendingSwapItems(order, false);
+                payService.releasePrepayBatches(order);
+                batchMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getOrderId, order.getId())
+                        .and(w -> w.isNull(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getPrepayCanceled)
+                                .or().eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getPrepayCanceled, false))
+                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getSettledMark, true));
+                keptOpenSettled = true;
+            }
         }
         if (!lockedCoupons.isEmpty()) {
             String ph = lockedCoupons.get(0).getPhone();
@@ -1369,7 +1398,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
             printerService.dispatchVerifyLinesAfterCommit(order, firstCid, "mvoucher:" + firstCid + ":" + eventSuffix,
                     "代金券核销", vLines, totalActual);
         }
-        return new VoucherBatchRedeemResult(results.size(), totalFace, totalActual, results, autoSettled);
+        return new VoucherBatchRedeemResult(results.size(), totalFace, totalActual, results, autoSettled, keptOpenSettled);
     }
 
     /** 1.0.6 #6 撤销已核销的代金券（需退款权或店主；恢复券可用并扣回订单优惠额） */
@@ -1415,13 +1444,9 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         order.setVoucherDiscountAmount(next);
         voucherFit.fit(order);
         payService.syncAutoWipeInTx(order);
-        // 1.4.0 #4（K1 + Helium P0-1）：撤券导致整单重新产生欠款时，复位已结批次 settled_mark=0
-        if (payService.quote(order).getRemaining() > 0) {
-            batchMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
-                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getOrderId, order.getId())
-                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getSettledMark, true)
-                    .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getSettledMark, false));
-        }
+        // 1.5.0 #8（P1-2 + Helium P1-1 + Carbon P0-2）：撤券导致整单重新产生欠款时（含复台在桌单），经唯一收口 reconcileOpenSettledMarksInTx
+        // 基于真实有效收款（activeMarkedItemIds）与团购核销复位无真实收款支撑的批次 settled_mark 与虚标 paid_mark
+        payService.reconcileOpenSettledMarksInTx(order, true);
     }
 
     /** Carbon P0-1：撤台 / 取消先付自动撤台 / 原位全退冲回时，原子释放本单已核销的门店代金券并清零 voucherDiscountAmount，防吞券锁撤充 */
@@ -1451,13 +1476,14 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 .set(BarOrderDO::getVoucherDiscountAmount, 0));
     }
 
-    /** Carbon P1-1：退品/改优惠后重验本单已核销代金券门槛与可抵上限，失格或溢出时自动退回对应券并同步 voucherDiscountAmount，防凑单套利 */
-    public void recheckVouchersAfterChange(BarOrderDO order) {
+    /** Carbon P1-1：退品/改优惠后重验本单已核销代金券门槛与可抵上限，失格或溢出时自动退回对应券并同步 voucherDiscountAmount，返回抵扣额是否发生缩减 */
+    public boolean recheckVouchersAfterChange(BarOrderDO order) {
         if (order == null || order.getId() == null) {
-            return;
+            return false;
         }
-        if ((order.getVoucherDiscountAmount() == null || order.getVoucherDiscountAmount() <= 0)) {
-            return;
+        int prevVoucherOff = order.getVoucherDiscountAmount() == null ? 0 : order.getVoucherDiscountAmount();
+        if (prevVoucherOff <= 0) {
+            return false;
         }
         List<BarMemberCouponDO> used = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
                 .eq(BarMemberCouponDO::getUsedOrderId, order.getId())
@@ -1470,7 +1496,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                     .eq(BarOrderDO::getId, order.getId())
                     .set(BarOrderDO::getVoucherDiscountAmount, 0));
             order.setVoucherDiscountAmount(0);
-            return;
+            return true;
         }
         BarPayService.Quote q = payService.quote(order);
         // Helium P0-2：代金券门槛按自动抹零前单点应付校验，避免旧 autoWipeOff 误撤有效满减代金券
@@ -1490,7 +1516,11 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 qualified = (normalBeforeVoucher / thAmt) > already;
             }
             int face = c.getFaceValue() == null ? 0 : c.getFaceValue();
-            int newOff = qualified ? Math.min(face, remainNormal) : 0;
+            // 1.5.0 #8（P0-1 只缩不扩硬锁）：严禁将核销时已作废的溢出面值在后续加酒/微调时重新吃进新酒
+            int cap = c.getUsedDiscountAmount() != null && c.getUsedDiscountAmount() > 0
+                    ? Math.min(face, c.getUsedDiscountAmount())
+                    : face;
+            int newOff = qualified ? Math.min(cap, remainNormal) : 0;
             if (!qualified || newOff <= 0) {
                 couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
                         .eq(BarMemberCouponDO::getId, c.getId())
@@ -1517,6 +1547,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                     .set(BarOrderDO::getVoucherDiscountAmount, totalKeptOff));
             order.setVoucherDiscountAmount(totalKeptOff);
         }
+        return totalKeptOff < prevVoucherOff;
     }
 
     /** Helium P1-9：查订单当前已核销的门店代金券，供结账页持久展示与撤销 */

@@ -394,7 +394,7 @@ async function executeVoucherCodes(codes: string[], confirmOverflow: boolean, sn
       if (res) {
         confirmOpen.value = false
         confirmGroup.value = null
-        if ((res as any).autoSettled) return
+        if ((res as any).autoSettled || (res as any).keptOpenSettled) return
         await refreshLivePayInfo()
         if (/^1\d{10}$/.test(lastQueriedPhone.value)) await queryMemberCoupons(lastQueriedPhone.value)
       }
@@ -415,6 +415,15 @@ async function executeVoucherCodes(codes: string[], confirmOverflow: boolean, sn
           renderTableDetailSheet()
         }
         showToast(state.autoClearAfterPay ? '代金券已抵清并自动清台' : '代金券已抵清，本单已自动结账（暂不清台）')
+        return
+      }
+      if (res && res.keptOpenSettled) {
+        closeOverlay()
+        if (props.tid) {
+          state.activeTableId = props.tid
+          renderTableDetailSheet()
+        }
+        showToast('已核销代金券抵清，保持在桌未清')
         return
       }
       showToast(`已核销 ${cnt} 张代金券，抵扣 ${fmt(yuan((res && res.totalActualDiscount) || 0))}（不计入实收）`)

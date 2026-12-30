@@ -599,7 +599,7 @@ async function applyCheckoutVoucherCodes(codes: string[], confirmOverflow: boole
       voucherConfirmOpen.value = false
       voucherConfirmGroup.value = null
       voucherCode.value = ''
-      if ((res as any).autoSettled) {
+      if ((res as any).autoSettled || (res as any).keptOpenSettled) {
         voucherModal.value = false
         return
       }

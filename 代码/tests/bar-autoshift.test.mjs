@@ -83,7 +83,7 @@ test('没有班时，这些没做成的操作都不开班', async () => {
   await noShift('换到有人的桌')
 })
 
-test('没有班时：点单、退单、赠送、0 元单结清、反结账会自动开班，记下在做什么；记现金支出报"先开班"；撤台、存酒不开班', async () => {
+test('没有班时：点单、退单、赠送、有收款单结清、反结账会自动开班，记下在做什么；记现金支出报"先开班"；0元零资金流结清、撤台、存酒不开班', async () => {
   const opens = async (what, fn) => {
     await closeShift()
     ok(await fn(), what)
@@ -94,10 +94,18 @@ test('没有班时：点单、退单、赠送、0 元单结清、反结账会自
   await opens('点单', () => post(waiter, '/bar/order/place', { orderId: t.a2.id, items: [{ productId: p.gt, quantity: 1 }] }))
   await opens('退单', () => post(cashier, '/bar/order/void-item', { itemId: t.a2.itemId, quantity: 1, reason: '点错了' }))
   await opens('赠送', () => post(cashier, '/bar/order/gift-item', { itemId: t.a2.itemId, quantity: 1, reason: '熟客' }))
-  // 0 元单：一杯全送掉（在班里做），交班以后再点结清
+  // 1.5.0 P0-6：0 元零资金流单（paid==0 && refund==0 && credit==0）交班后结清不自动开新空班，记 bizDate=today, closed_shift_id=null
   const zero = await orderOn(waiter, t.tables[4], 1)
   ok(await post(cashier, '/bar/order/gift-item', { itemId: zero.itemId, quantity: 1, reason: '生日' }), '送掉')
-  await opens('结清', () => post(cashier, '/bar/pay/settle', { orderId: zero.id }))
+  await closeShift()
+  ok(await post(cashier, '/bar/pay/settle', { orderId: zero.id }), '0元纯赠单结清')
+  await noShift('0元零资金流单结清')
+  assert.deepEqual(sql(`select ifnull(closed_shift_id, 'null') from bar_order where id = ${Number(zero.id)} and tenant_id = ${Number(A.tenantId)}`), ['null'], '0元单无班结清不记班次')
+  assert.deepEqual(sql(`select biz_date from bar_order_settle where order_id = ${Number(zero.id)} and tenant_id = ${Number(A.tenantId)} order by id desc limit 1`), [bizToday()], '0元单无班结清营业日记今天')
+  // 有收款资金流的已按品付清留桌单，交班后结清仍自动开班
+  const paidKeep = await orderOn(waiter, t.tables[15], 1)
+  ok(await post(cashier, '/bar/pay/pay-items', { orderId: paidKeep.id, itemIds: [paidKeep.itemId], method: CASH }), '按品现金付清留桌')
+  await opens('结清', () => post(cashier, '/bar/pay/settle', { orderId: paidKeep.id }))
   // A3 是之前那一班结清的，那一班交了，只有店主能反结账
   await opens('反结账', () => post(A, '/bar/order/reopen', { orderId: t.a3.id }))
 

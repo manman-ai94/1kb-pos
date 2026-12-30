@@ -174,7 +174,8 @@ export function itemsOf(detail: any) {
         _batch: b.batchNo,
         _batchTime: bTime,
         _batchSrc: bSrc,
-        _batchOrderedBy: b.orderedByName || (b.selfOrder ? '客人扫码' : ''),
+        _batchOrderedBy: b.selfOrder ? '客人扫码' : (b.orderedByName || ''),
+        _batchOrderedById: b.selfOrder ? null : (b.orderedBy || null),
         _selfOrder: !!b.selfOrder,
       }
       if (it.crossFrom) {
@@ -689,6 +690,21 @@ export async function updateTableStaff(tid: string, staffName: string): Promise<
     await Api.updateOpenInfo({ orderId: o.id, updateStaff: true, staffId })
     await refreshTables()
     showToast(`${tid} 负责服务员已改为「${isWalkIn ? '自来客' : staffName}」`)
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
+// 1.5.0 #7（K4 + P1-8）：修改单轮消费/赠送批次下单人（仅改 bar_order_batch.ordered_by，绝不碰营销归属）
+export async function updateBatchOrderedBy(tid: string, batchId: number | null, staffId: number, staffName: string): Promise<boolean> {
+  if (live.busy || !batchId || !staffId) return false
+  live.busy = true
+  try {
+    await Api.updateBatchOrderedBy(batchId, staffId)
+    await refreshTables()
+    showToast(`下单人已改为「${staffName}」`)
     return true
   } catch (e) {
     fail(e)
@@ -1561,8 +1577,13 @@ export async function finishAlreadyPaidSubBill() {
   ;(tmp as any).returnToWorkClearBoard = null
   live.busy = true
   try {
-    if (o.settled) await Api.clearOrder(o.id)
-    else await Api.settle(o.id, true)
+    // 1.5.0 Slice 1（Carbon P1-1 + P1-R1）：复台在桌单（reopened）与预订定金抵满桌（depositAmount>0）主动点「清台」走 Api.settle(o.id, true) 重结离桌
+    // （clearOrder 刻意屏蔽反结账/定金防一键清台后台误清，且 settle(clearTable=true) 已补齐同源门禁）；其余全部统一走 Api.clearOrder(o.id)
+    if (!o.settled && (o.reopened || (Number(o.depositAmount) || 0) > 0)) {
+      await Api.settle(o.id, true)
+    } else {
+      await Api.clearOrder(o.id)
+    }
     await refreshTables()
     const t = state.tables.find((x: any) => x.id === tid)
     if (t && t.status === 'sharing') { closeOverlay(); showToast(`${tid} 主单已清台 · 当前拼台中（桌台仍占用）`) }

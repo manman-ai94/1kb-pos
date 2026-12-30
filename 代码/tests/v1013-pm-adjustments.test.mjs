@@ -348,9 +348,11 @@ test('#5/#6/#10：商品券含可选套餐换品批量核销（防估清半批�
   }), '确认溢价后批量核销2张代金券')
   assert.equal(vRes.count, 2)
   assert.equal(vRes.totalActualDiscount, 8800, '实抵应精确等于应付 8800 分')
-  assert.equal(vRes.autoSettled, true, 'v1.4.0 K1：代金券抵清归零自动结账（默认不清台）')
+  // 1.5.0 #8（K1）：默认关闭自动清台且物理桌在座时，代金券抵清保持 STATUS_OPEN 留桌（autoSettled=false, keptOpenSettled=true）
+  assert.equal(vRes.autoSettled, false, 'v1.5.0 K1：关闭自动清台时代金券抵清保持留桌不自动结清切走')
+  assert.equal(vRes.keptOpenSettled, true, 'v1.5.0 K1：返回 keptOpenSettled=true')
 
-  // 此时本单已自动结清，再尝试用另一模板代金券强核 -> 必须拦截防烧券
+  // 此时本单待付已归零，再尝试用另一模板代金券强核 -> 必须拦截防烧券
   const vTpl2 = ok(await post(A, '/bar/member/coupon-template-save', {
     name: '20元额外券', couponType: 2, totalStock: 100, faceValue: 2000,
     validMode: 2, delayValue: 0, delayUnit: 1, validDays: 30,

@@ -74,6 +74,8 @@ public class BarSettleService {
     @Resource
     private BarStockService stockService;
     @Resource
+    private BarBizDayService bizDayService;
+    @Resource
     private org.springframework.context.ApplicationContext applicationContext;
 
     // ========== 写 ==========
@@ -196,7 +198,7 @@ public class BarSettleService {
         s.setStockSnapshotJson(snapshotStock ? snapshotStockJson(order.getId()) : "{}");
         s.setRuleAt(first != null ? first : at);
         s.setShiftId(held == null ? null : held.id());
-        s.setBizDate(held == null ? BarBizDayService.naturalDate(at) : held.bizDate());
+        s.setBizDate(held == null ? bizDayService.today() : held.bizDate());
         s.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
         s.setOperatedAt(at);
         settleMapper.insert(s);

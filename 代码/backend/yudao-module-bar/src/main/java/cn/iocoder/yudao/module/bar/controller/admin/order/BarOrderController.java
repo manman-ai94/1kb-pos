@@ -190,6 +190,13 @@ public class BarOrderController {
         return success(true);
     }
 
+    @PostMapping("/batch/update-ordered-by")
+    @Operation(summary = "1.5.0 #7 修改单轮消费/赠送批次下单人（仅改 bar_order_batch.ordered_by，绝不碰营销归属与 item.ordered_by）")
+    public CommonResult<Boolean> updateBatchOrderedBy(@Valid @RequestBody UpdateBatchOrderedByReqVO reqVO) {
+        orderService.updateBatchOrderedBy(reqVO.getBatchId(), reqVO.getOrderedBy());
+        return success(true);
+    }
+
     @PostMapping("/cancel")
     @Operation(summary = "撤台。已结清的桌上客人再点时接出来的新单撤台：旧单回到桌上，还是已结清没清台（没出品的照旧在待办里）")
     public CommonResult<Boolean> cancel(@Valid @RequestBody IdReqVO reqVO) {
@@ -1401,6 +1408,14 @@ public class BarOrderController {
     public static class CancelPrepayBatchReqVO {
         @NotNull(message = "请指定要取消的未结订单批次")
         private Long batchId;
+    }
+
+    @Data
+    public static class UpdateBatchOrderedByReqVO {
+        @NotNull(message = "批次编号不能为空")
+        private Long batchId;
+        @NotNull(message = "下单人不能为空")
+        private Long orderedBy;
     }
 
     /**

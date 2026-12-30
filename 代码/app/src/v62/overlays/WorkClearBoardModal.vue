@@ -207,7 +207,9 @@ onMounted(() => {
                   </view>
                   <view class="wcb-card-mid">
                     <text v-if="(item.totalAmount || 0) > 0" class="font-mono-num wcb-amt">{{ fmt(yuan(item.totalAmount || 0)) }}</text>
-                    <text v-else class="text-xs font-medium text-[#CFD6E6]">未点单空台</text>
+                    <text v-else-if="item.allVoidedOnly || item.guestLabel === '全退已清'" class="text-xs font-medium text-[#CFD6E6]">退空待清</text>
+                    <text v-else-if="item.emptyOnly || item.guestLabel === '开台未点单'" class="text-xs font-medium text-[#CFD6E6]">未点单空台</text>
+                    <text v-else class="font-mono-num wcb-amt">¥0.00</text>
                     <text v-if="item.splitCount > 0" class="wcb-tag-split">{{ item.orderCount }}单</text>
                   </view>
                   <view class="wcb-card-meta">

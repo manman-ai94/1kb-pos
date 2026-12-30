@@ -12,7 +12,7 @@ import { itemUnitQty } from '../fmt'
 import {
   claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
   giftItems, promptVoidOrRefund, declineCrossTableGift,
-  openTargetTablePicker, openBatchTransferPicker, addSubBill, openEditTableSheet, updateTableStaff,
+  openTargetTablePicker, openBatchTransferPicker, addSubBill, openEditTableSheet, updateBatchOrderedBy,
   canVoidDirect, canRefundDirect, reviewVoidItem, openManualRefundModal, undoTableTopups,
   openGrouponScanModal, openReopenTableModal, cancelPrepayBatchNow,
 } from '../logic/tables'
@@ -77,10 +77,12 @@ const hasUnpaidFlag = computed(() => unpaid.value > 0 || !!(sb.value && sb.value
 const hasPaidMoney = computed(() => !!(sb.value && (sb.value._hasPaid || (Number(sb.value._paidNet) || 0) > 0 || (sb.value.partialPaid || 0) > 0)) || !!(t.value && t.value.deposit > 0))
 
 const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift && !i.voided))
-// P1-6：排除已退品（voided）与取存酒（_wine）行，空台仅取存酒或整桌全部退光时应走撤台而非 ¥0 结清计入客单价
+// P1-6：排除已退品（voided）与取存酒（_wine）行；1.5.0 Slice 1（Carbon P1-1）：点单全退光且 0 欠款 0 低消差走 /bar/order/clear（不走 /bar/order/cancel 防被 postpayAllowCancel=false 误拦）
 const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine && !i.voided) : sb.value.items.some((i: any) => !i._wine && !i.voided)))
+const hasVoidedNormalItems = computed(() => !!sb.value && sb.value.items.some((i: any) => !i.openGift && !i._wine && i.voided))
+const isAllVoidedClearable = computed(() => !(sb.value && sb.value._settled) && !hasAnyItems.value && hasVoidedNormalItems.value && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasPaidMoney.value && !hasOverpaidFlag.value && !(t.value && t.value.linkedTo))
 const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && !hasUnpaidFlag.value && !hasPaidMoney.value)
-const canQuickFinish = computed(() => !!(sb.value && sb.value._settled) || (hasAnyItems.value && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasOverpaidFlag.value && !(t.value && t.value.linkedTo)))
+const canQuickFinish = computed(() => !!(sb.value && sb.value._settled) || ((hasAnyItems.value || isAllVoidedClearable.value) && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasOverpaidFlag.value && !(t.value && t.value.linkedTo)))
 
 const qrOnly = computed(() => !canCash())
 // 1.1.0 L3 rc3 P1-1：金额遮罩或无结账权限员工禁入 ¥0 CheckoutView，统一走 StaffQrPaySheet 亮码/呼吧台收现
@@ -186,6 +188,15 @@ const turnGifts = computed<any[]>(() => {
 })
 const turnTopupTotal = computed(() => turnTopups.value.filter((x: any) => !x.undone).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0))
 const turnGiftTotal = computed(() => turnGifts.value.filter((x: any) => !x.voided).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0))
+const turnGiftOrderedBy = computed(() => {
+  const names: string[] = []
+  for (const g of turnGifts.value) {
+    const nm = String((g && g.orderedBy) || '').trim()
+    if (nm && !names.includes(nm)) names.push(nm)
+  }
+  if (names.length) return names.join(' / ')
+  return (activeTurnBill.value && activeTurnBill.value.orderedBy) || turnStaff.value || '—'
+})
 
 // 顶部 3 分类：0 = 消费（红） / 1 = 充值（金黄） / 2 = 赠送（霓虹流光）
 const activeTab = ref<number>(_initTdRet && _initTdRet.tab != null ? Number(_initTdRet.tab) : 0)
@@ -195,30 +206,61 @@ const tabCls = (k: number) => {
   return activeTab.value === 2 ? 'k63-td-seg-glow-on' : 'k63-td-seg-glow'
 }
 const checkedUids = ref<string[]>([])
-const editingCommBatch = ref<string>('')
+const editingOrderedByBatch = ref<BatchCard | null>(null)
 const staffFilterQuery = ref<string>('')
-const batchCommOverride = ref<Record<string, string>>({})
 
-const staffChoices = computed<StaffChoice[]>(() => buildStaffChoices(state.staffOptions || [], state.staffList || []))
-const filteredStaffChoices = computed<StaffChoice[]>(() => filterStaffChoices(staffChoices.value, staffFilterQuery.value))
+const orderedByChoices = computed<StaffChoice[]>(() => {
+  const codeById: Record<number, string> = {}
+  const baseStaff: any[] = Array.isArray(state.staffOptions) ? state.staffOptions : []
+  baseStaff.forEach((s: any) => {
+    if (s && s.id && s.code) codeById[Number(s.id)] = String(s.code)
+  })
+  const rawPromoters: any[] = Array.isArray(state.promoterOptions) && state.promoterOptions.length
+    ? state.promoterOptions
+    : baseStaff
+  const merged = rawPromoters.map((s: any, idx: number) => ({
+    id: Number(s.id) || 0,
+    name: String(s.name || '').trim(),
+    code: s.code ? String(s.code) : (codeById[Number(s.id)] || String(idx + 1).padStart(3, '0')),
+  }))
+  return buildStaffChoices(merged, state.staffList || []).filter((sc) => !sc.isWalkIn)
+})
+const filteredOrderedByChoices = computed<StaffChoice[]>(() => filterStaffChoices(orderedByChoices.value, staffFilterQuery.value))
 
-function openStaffFilter(bid: string) {
-  editingCommBatch.value = bid
+function canEditOrderedBy(c: BatchCard): boolean {
+  if (!c || c.selfOrder) return false
+  if (liveOn.on && !c.batchId) return false
+  if (!liveOn.on) return true
+  const perms: any = me.perms || {}
+  if ((me as any).readOnly || perms.readOnly) return false
+  if (me.owner || perms.owner || perms.canAdmin) return true
+  return !!(c.orderedById && Number(c.orderedById) === Number((me as any).userId))
+}
+
+function openOrderedByFilter(c: BatchCard) {
+  if (!c) return
+  if (c.selfOrder) {
+    showToast('客人扫码自助下单不可修改下单人', true)
+    return
+  }
+  if (!canEditOrderedBy(c)) {
+    showToast('仅本人或管理员可修改该轮下单人', true)
+    return
+  }
+  editingOrderedByBatch.value = c
   staffFilterQuery.value = ''
 }
 
-function closeStaffFilter() {
-  editingCommBatch.value = ''
+function closeOrderedByFilter() {
+  editingOrderedByBatch.value = null
   staffFilterQuery.value = ''
 }
 
-function commKey(bid: string): string {
-  return `${(t.value && t.value.id) || ''}|${bid}`
-}
-
-function isPickedStaff(name: string): boolean {
-  const cur = batchCommOverride.value[commKey(editingCommBatch.value)] || (t.value && t.value.staff) || '自来客'
-  return cur === name
+function isPickedOrderedBy(sc: StaffChoice): boolean {
+  const cur = editingOrderedByBatch.value
+  if (!cur || !sc) return false
+  if (cur.orderedById && sc.id) return Number(cur.orderedById) === Number(sc.id)
+  return String(cur.orderedBy || '') === String(sc.name || '')
 }
 
 // 0.9.4 #3 赠送商品成功后自动切换到「赠送」模块（activeTab = 2）展示数据
@@ -246,8 +288,7 @@ watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   printModalOpen.value = false
   paidBatchDetail.value = null
   topupDetailCard.value = null
-  batchCommOverride.value = {}
-  editingCommBatch.value = ''
+  editingOrderedByBatch.value = null
   expandedCouponGroups.value = {}
 })
 watch(activeTab, () => {
@@ -264,7 +305,7 @@ function switchToTurnBill(id: string) {
   viewingTurnId.value = id
   activeTab.value = 0
   checkedUids.value = []
-  editingCommBatch.value = ''
+  editingOrderedByBatch.value = null
 }
 
 // 5 位短订单号基准
@@ -310,6 +351,8 @@ interface BatchCard {
   total: number
   commStaff: string
   orderedBy: string
+  orderedById?: number | null
+  selfOrder?: boolean
   mergedFrom: string
   items: any[]
 }
@@ -482,8 +525,10 @@ const consumeBatches = computed<BatchCard[]>(() => {
         payDotCls: 'k63-td-ch-post',
         payLabel: '后结',
         total: 0,
-        commStaff: batchCommOverride.value[commKey(bKey)] || staffDef,
-        orderedBy: String(it._batchOrderedBy || '').trim() || staffDef,
+        commStaff: staffDef,
+        orderedBy: String(it._batchOrderedBy || '').trim() || (it._selfOrder ? '客人扫码' : (liveOn.on ? '—' : (state.currentStaff || staffDef))),
+        orderedById: it._batchOrderedById || null,
+        selfOrder: !!it._selfOrder,
         mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
@@ -599,7 +644,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payLabel = '后结'
       c.payDotCls = 'k63-td-ch-post'
     }
-    c.commStaff = batchCommOverride.value[commKey(c.id)] || staffDef
+    c.commStaff = staffDef
     // 0.9.2 #5 付款后的消费订单同样支持单笔「转单」（排除全退品、待补差、开台例送与邻桌赠酒）
     c.canTransfer = !allVoided && !hasSwapDiff && c.items.some((i: any) => !i.voided && !i.openGift && !i.isCrossGift)
   })
@@ -643,8 +688,10 @@ const giftBatches = computed<BatchCard[]>(() => {
         payLabel: it.openGift ? '开台例送' : '赠送免单',
         isGiftBatch: true,
         total: 0,
-        commStaff: batchCommOverride.value[commKey(bKey)] || staffDef,
-        orderedBy: String(it._batchOrderedBy || '').trim() || staffDef,
+        commStaff: staffDef,
+        orderedBy: String(it._batchOrderedBy || '').trim() || (it._selfOrder ? '客人扫码' : (liveOn.on ? '—' : (state.currentStaff || staffDef))),
+        orderedById: it._batchOrderedById || null,
+        selfOrder: !!it._selfOrder,
         mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
@@ -881,7 +928,7 @@ const consumeTotal = computed(() => consumeBatches.value.reduce((s, c) => s + c.
 const topupTotal = computed(() => topupOrders.value.filter((x: any) => !x.undone).reduce((s, x) => s + (Number(x.amount) || 0), 0))
 const giftTotal = computed(() => giftBatches.value.reduce((s, c) => s + c.total, 0))
 const dueTotal = computed(() => Math.max(0, unpaid.value + minGap.value))
-const isEmptyOpened = computed(() => !(sb.value && sb.value._settled) && (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && !hasOverpaidFlag.value)
+const isEmptyOpened = computed(() => !(sb.value && sb.value._settled) && !isAllVoidedClearable.value && !(hasVoidedNormalItems.value && hasMinDiffFlag.value) && (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && !hasOverpaidFlag.value)
 const minBlocksRefund = computed(() => !(sb.value && sb.value._settled) && !hasAnyItems.value && hasPaidMoney.value && !hasOverpaidFlag.value && hasMinDiffFlag.value)
 const allOrdersPaid = computed(() => !!(sb.value && sb.value._settled) || (!isEmptyOpened.value && !minBlocksRefund.value && dueTotal.value === 0 && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasOverpaidFlag.value && !(t.value && t.value.linkedTo)))
 const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value : (qrSetDue.value > 0 ? 0 : dueTotal.value)) : dueTotal.value))
@@ -974,14 +1021,12 @@ function toggleCheck(it: any) {
   }
 }
 
-async function pickBatchComm(bid: string, name: string) {
-  editingCommBatch.value = ''
+async function pickBatchOrderedBy(sc: StaffChoice) {
+  const target = editingOrderedByBatch.value
+  editingOrderedByBatch.value = null
   staffFilterQuery.value = ''
-  if (!t.value) return
-  const ok = await updateTableStaff(t.value.id, name)
-  if (ok) {
-    batchCommOverride.value = { ...batchCommOverride.value, [commKey(bid)]: name }
-  }
+  if (!t.value || !target || !sc || !sc.id) return
+  await updateBatchOrderedBy(t.value.id, target.batchId, sc.id, sc.name)
 }
 
 // 点击总待支付按钮：整桌结账（#5 挂审期间严格拦结账；金额遮罩或禁结账角色统一走亮码/呼吧台）
@@ -1348,7 +1393,7 @@ const receiptPreviewText = computed<string>(() => {
   batches.forEach((b) => {
     lines.push(`#订单 ${b.orderNo5} (${b.time || '本场'})`)
     lines.push(`  收款方式：${batchPayMethodText(b)}`)
-    lines.push(`  下单服务员：${b.orderedBy || '—'}  |  营销：${b.commStaff || mktName}`)
+    lines.push(`  下单人：${b.orderedBy || '—'}  |  营销：${b.commStaff || mktName}`)
     b.items.forEach((it: any) => {
       if (it.voided) return
       const qty = Math.max(1, Number(it.qty) || 1)
@@ -1684,7 +1729,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     </view>
                   </view>
                   <view class="k63-td-bfoot">
-                    <text class="k63-td-staff-tap">点单 <text class="k63-td-comm-who">{{ tb.staff || turnStaff || '自来客' }}</text></text>
+                    <text class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ tb.orderedBy || tb.staff || '—' }}</text></text>
                     <view class="k63-td-bsum font-mono-num">
                       <text class="k63-td-chtag">本轮 {{ tb.items.length }} 项</text>
                     </view>
@@ -1709,7 +1754,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   </view>
                 </view>
                 <view class="k63-td-bfoot">
-                  <text class="k63-td-staff-tap">营销 <text class="k63-td-comm-who">{{ turnStaff || '自来客' }}</text></text>
+                  <text class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ activeTurnBill.orderedBy || turnStaff || '—' }}</text></text>
                   <view class="k63-td-bsum font-mono-num">
                     <view class="k63-td-chdot k63-td-ch-wx"></view>
                     <text class="k63-td-chtag">{{ activeTurnBill.pay }}</text>
@@ -1777,7 +1822,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     </view>
                   </view>
                   <view class="k63-td-bfoot">
-                    <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ activeTurnBill.staff || '自来客' }}</text></text>
+                    <text class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ turnGiftOrderedBy }}</text></text>
                     <view class="k63-td-bsum font-mono-num">
                       <text class="k63-td-chtag">原价合计 {{ (hideGiftAmt || turnExtra.giftMasked) ? '--' : fmtMoney2(turnGiftTotal) }}</text>
                     </view>
@@ -1874,11 +1919,17 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <text class="text-[#CFD6E6] shrink-0">{{ hideOrderAmt ? '--' : fmtMoney2(c.paidAmt || 0) }}</text>
                 </view>
                 <view class="k63-td-bfoot">
-                  <view class="k63-td-staff-tap" :data-qa="'td-staff-pick-' + c.id" @click="openStaffFilter(c.id)">
-                    <text>服务员</text>
-                    <text class="k63-td-comm-who">{{ c.commStaff }}</text>
+                  <view
+                    v-if="canEditOrderedBy(c)"
+                    class="k63-td-staff-tap"
+                    :data-qa="'td-staff-pick-' + c.id"
+                    @click="openOrderedByFilter(c)"
+                  >
+                    <text>下单人</text>
+                    <text class="k63-td-comm-who">{{ c.orderedBy || '—' }}</text>
                     <text class="k63-td-staff-arr">›</text>
                   </view>
+                  <text v-else class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ c.selfOrder ? '客人扫码' : (c.orderedBy || '—') }}</text></text>
                   <view
                     v-if="c.isPostpay"
                     class="font-mono-num"
@@ -2064,7 +2115,17 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   </view>
                 </view>
                 <view class="k63-td-bfoot">
-                  <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ c.commStaff }}</text></text>
+                  <view
+                    v-if="canEditOrderedBy(c)"
+                    class="k63-td-staff-tap"
+                    :data-qa="'td-gift-staff-pick-' + c.id"
+                    @click="openOrderedByFilter(c)"
+                  >
+                    <text>下单人</text>
+                    <text class="k63-td-comm-who">{{ c.orderedBy || '—' }}</text>
+                    <text class="k63-td-staff-arr">›</text>
+                  </view>
+                  <text v-else class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ c.selfOrder ? '客人扫码' : (c.orderedBy || '—') }}</text></text>
                   <view class="k63-td-bsum font-mono-num">
                     <text class="k63-td-chtag">原价 {{ hideGiftAmt ? '--' : fmtMoney2(c.total) }}</text>
                   </view>
@@ -2238,7 +2299,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view v-if="paidBatchDetail.isGiftBatch" class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">¥0.00（原价 {{ hideGiftAmt ? '--' : fmtMoney2(paidBatchDetail.total) }}）</text></view>
                 <view v-else class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">{{ hideOrderAmt ? '--' : fmtMoney2(paidBatchDetail.paidAmt != null ? paidBatchDetail.paidAmt : paidBatchDetail.total) }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">下单时间</text><text class="font-mono-num text-[#CFD6E6]">{{ paidBatchDetail.time }}</text></view>
-                <view class="flex justify-between"><text class="text-[#8E95A8]">下单服务员</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.orderedBy || '—' }}</text></view>
+                <view class="flex justify-between"><text class="text-[#8E95A8]">下单人</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.orderedBy || '—' }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">归属营销</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.commStaff || '自来客' }}</text></view>
                 <view v-if="paidBatchDetail.couponCodes && paidBatchDetail.couponCodes.length" class="flex justify-between gap-2"><text class="text-[#8E95A8] shrink-0">已核券码</text><text class="font-mono-num text-[#CFD6E6] truncate">{{ paidBatchDetail.couponCodes.join(' / ') }}</text></view>
               </view>
@@ -2281,13 +2342,13 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         </view>
       </view>
 
-      <!-- 0.7.0 #13 服务员筛选弹窗（支持工号 / 姓名首拼搜索） -->
-      <view v-if="editingCommBatch" class="k63-staff-mask">
-        <view class="absolute inset-0 bg-black/80" @click="closeStaffFilter()"></view>
+      <!-- 1.5.0 #7 选择该订单下单人弹窗（仅改 bar_order_batch.ordered_by，支持工号 / 姓名 / 首拼搜索，不含自来客） -->
+      <view v-if="editingOrderedByBatch" class="k63-staff-mask" data-qa="td-ordered-by-modal">
+        <view class="absolute inset-0 bg-black/80" @click="closeOrderedByFilter()"></view>
         <view class="k63-staff-sheet k64-safe-b">
           <view class="flex items-center justify-between">
-            <text class="text-sm font-semibold text-[#F3F4F8]">选择该订单服务员</text>
-            <view class="k63-op-close" @click="closeStaffFilter()">✕</view>
+            <text class="text-sm font-semibold text-[#F3F4F8]">选择该订单下单人</text>
+            <view class="k63-op-close" @click="closeOrderedByFilter()">✕</view>
           </view>
           <view class="k63-staff-search">
             <text class="k63-op-sico">⌕</text>
@@ -2300,22 +2361,22 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               @input="staffFilterQuery = ($event as any).detail.value"
             />
           </view>
-          <view class="k63-staff-list no-scrollbar">
-            <view v-if="filteredStaffChoices.length === 0" class="k63-op-dd-empty">未匹配到对应服务员</view>
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-staff-list no-scrollbar">
+            <view v-if="filteredOrderedByChoices.length === 0" class="k63-op-dd-empty">未匹配到对应员工</view>
             <view
-              v-for="sc in filteredStaffChoices"
-              :key="sc.code + '-' + sc.name"
+              v-for="sc in filteredOrderedByChoices"
+              :key="sc.code + '-' + sc.id + '-' + sc.name"
               class="k63-op-dd-item"
-              :class="isPickedStaff(sc.name) ? 'k63-op-dd-sel' : ''"
-              @click="pickBatchComm(editingCommBatch, sc.name)"
+              :class="isPickedOrderedBy(sc) ? 'k63-op-dd-sel' : ''"
+              @click="pickBatchOrderedBy(sc)"
             >
               <view class="k63-op-dd-left">
                 <text class="k63-op-dd-code font-mono-num">{{ sc.code }}</text>
-                <text>{{ sc.isWalkIn ? '自来客（无营销）' : sc.name }}</text>
+                <text>{{ sc.name }}</text>
               </view>
               <text class="k63-op-dd-py font-mono-num">{{ sc.py.toUpperCase() }}</text>
             </view>
-          </view>
+          </scroll-view>
         </view>
       </view>
     </view>

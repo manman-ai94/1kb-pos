@@ -1043,6 +1043,51 @@ public class BarStockService {
                 xsOut, managed, "结账销售出库（" + label + " · 结清#" + settle.getId() + "）", "XS:" + settle.getId());
     }
 
+    /**
+     * 1.5.0 Slice 1（Carbon P0-1 锁序加固）：同一事务内连续结清多张订单前，先收集全部涉及管控库存商品并严格按 product_id ASC
+     * 一次性预锁 bar_stock_balance，彻底消除 Order1(P200) -> Order2(P100) 与并发入库/结账的 AB-BA 死锁。
+     */
+    public void prelockSaleSettleOrdersInTx(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.size() <= 1) {
+            return;
+        }
+        List<BarOrderItemDO> rows = orderItemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .select(BarOrderItemDO::getProductId, BarOrderItemDO::getKind, BarOrderItemDO::getIsCombo,
+                        BarOrderItemDO::getQuantity, BarOrderItemDO::getVoidQuantity)
+                .in(BarOrderItemDO::getOrderId, orderIds));
+        if (rows.isEmpty()) {
+            return;
+        }
+        Set<Long> candPids = new TreeSet<>();
+        for (BarOrderItemDO oi : rows) {
+            if (oi.getProductId() == null || oi.getProductId() <= 0) {
+                continue;
+            }
+            if (BarOrderItemDO.kindOf(oi.getKind()) == BarOrderItemDO.KIND_SET || Boolean.TRUE.equals(oi.getIsCombo())) {
+                continue;
+            }
+            int netQty = Math.max(0, (oi.getQuantity() == null ? 0 : oi.getQuantity())
+                    - (oi.getVoidQuantity() == null ? 0 : oi.getVoidQuantity()));
+            if (netQty > 0) {
+                candPids.add(oi.getProductId());
+            }
+        }
+        if (candPids.isEmpty()) {
+            return;
+        }
+        Set<Long> managedPids = productMapper.selectBatchIds(candPids).stream()
+                .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                .map(BarProductDO::getId)
+                .collect(Collectors.toCollection(TreeSet::new));
+        if (managedPids.isEmpty()) {
+            return;
+        }
+        Long whId = resolveWarehouseId(null);
+        if (whId != null) {
+            lockBalancesAscInTx(whId, managedPids);
+        }
+    }
+
     public record ReopenPair(BarOrderSettleDO reopenSettle, BarOrderSettleDO origSettle) {}
 
     private record PreparedReopenReturn(BarOrderSettleDO reopenSettle, String requestId, Map<Long, Long> tlIn,
