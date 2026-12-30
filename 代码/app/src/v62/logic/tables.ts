@@ -653,18 +653,69 @@ export function openManualRefundModal(tid) {
   openOverlay('ManualRefundModal', { tid });
 }
 
-// 0.8.0 #4 撤销选中的充值订单
-export async function undoTableTopups(txnIds) {
+// 0.8.0 #4 / 1.5.0 #6a 撤销选中的充值订单
+export async function undoTableTopups(txnIds, reason = '') {
   if (!Array.isArray(txnIds) || !txnIds.length) return false;
-  if (live.on) return L.undoTableTopups(txnIds);
+  if (live.on) return L.undoTableTopups(txnIds, reason || undefined);
   const t = state.tables.find(x => x.id === state.activeTableId);
   if (t && Array.isArray(t.topupOrders)) {
     const idSet = new Set(txnIds.map(String));
-    t.topupOrders = t.topupOrders.filter(tp => !idSet.has(String(tp._id || tp.id)));
-    t.topupAmount = t.topupOrders.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+    t.topupOrders = t.topupOrders.map(tp => idSet.has(String(tp._id || tp.id)) ? { ...tp, undone: true, undoStatus: 2 } : tp);
+    t.topupAmount = t.topupOrders.filter(x => !x.undone).reduce((s, x) => s + (Number(x.amount) || 0), 0);
   }
   showToast(`已撤销 ${txnIds.length} 笔充值订单`);
   renderTableDetailSheet();
+  return true;
+}
+
+// 1.5.0 #6b 打开充值单转单目标桌选择器
+export function openTopupTransferPicker(tid, txnId, orderNo5 = '') {
+  openOverlay('TargetTablePicker', { mode: 'topup_transfer', tid, txnId, orderNo5 });
+}
+
+// 1.5.0 #6b 执行充值单转单
+export async function transferTopupToTable(srcTid, txnId, targetId, orderNo5 = '') {
+  if (live.on) return L.transferTopupToTable(srcTid, txnId, targetId, orderNo5);
+  const src = state.tables.find(x => x.id === srcTid);
+  const dst = state.tables.find(x => x.id === targetId);
+  if (!src || !dst || !Array.isArray(src.topupOrders)) return false;
+  const idx = src.topupOrders.findIndex(tp => Number(tp._id || tp.id) === Number(txnId) || String(tp.id) === String(txnId));
+  if (idx < 0) return false;
+  const [moved] = src.topupOrders.splice(idx, 1);
+  if (!Array.isArray(dst.topupOrders)) dst.topupOrders = [];
+  dst.topupOrders.unshift(moved);
+  src.topupAmount = src.topupOrders.filter(x => !x.undone).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  dst.topupAmount = dst.topupOrders.filter(x => !x.undone).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  state.activeTableId = src.id;
+  state.tdTargetTab = 1;
+  renderTableDetailSheet();
+  showToast(`已将充值单 ${orderNo5 || ''} 转至 ${dst.id}`);
+  return true;
+}
+
+// 1.5.0 #6c/#6d 修改充值单下单人或业绩归属
+export async function updateTopupStaffNow(tid, txnId, payload: { operatorId?: number; operatorName?: string; staffId?: number; staffName?: string }) {
+  if (live.on) {
+    const req: { operatorId?: number; staffId?: number } = {};
+    if (payload.operatorId != null) req.operatorId = payload.operatorId;
+    if (payload.staffId != null) req.staffId = payload.staffId;
+    return L.updateTopupStaffNow(txnId, req);
+  }
+  const t = state.tables.find(x => x.id === tid);
+  if (t && Array.isArray(t.topupOrders)) {
+    const hit = t.topupOrders.find(tp => Number(tp._id || tp.id) === Number(txnId) || String(tp.id) === String(txnId));
+    if (hit) {
+      if (payload.operatorId != null) {
+        hit.operatorId = payload.operatorId;
+        hit.operatorName = payload.operatorName || hit.operatorName;
+      }
+      if (payload.staffId != null) {
+        hit.staffId = payload.staffId;
+        hit.staff = payload.staffName || hit.staff;
+      }
+    }
+  }
+  showToast(payload.staffId != null ? '已更新充值单业绩归属' : '已更新充值单下单人');
   return true;
 }
 

@@ -12,7 +12,7 @@ import { itemUnitQty } from '../fmt'
 import {
   claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
   giftItems, promptVoidOrRefund, declineCrossTableGift,
-  openTargetTablePicker, openBatchTransferPicker, addSubBill, openEditTableSheet, updateBatchOrderedBy,
+  openTargetTablePicker, openBatchTransferPicker, openTopupTransferPicker, addSubBill, openEditTableSheet, updateBatchOrderedBy, updateTopupStaffNow,
   canVoidDirect, canRefundDirect, reviewVoidItem, openManualRefundModal, undoTableTopups,
   openGrouponScanModal, openReopenTableModal, cancelPrepayBatchNow,
 } from '../logic/tables'
@@ -22,7 +22,7 @@ import { openMemberSheet } from '../logic/member63'
 import { openOrderDetailModal } from '../logic/orders'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
-import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders, revokeOnTableCreditNow } from '../live'
+import { live as liveOn, live, memberCanUndo, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders, revokeOnTableCreditNow } from '../live'
 import { checkPrepayCancel, waiveMinSpend } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
@@ -289,6 +289,8 @@ watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   paidBatchDetail.value = null
   topupDetailCard.value = null
   editingOrderedByBatch.value = null
+  editingTopupStaff.value = null
+  undoTopupTarget.value = null
   expandedCouponGroups.value = {}
 })
 watch(activeTab, () => {
@@ -1071,30 +1073,101 @@ async function doRevokeOnTableCredit() {
   }
 }
 
-// 0.8.0 #4 充值订单勾选撤销
+// 0.8.0 #4 / 1.5.0 #6a-d 桌台充值订单：安全受控撤销（暗黑自绘二次确认）、转单、改下单人、改业绩归属
 const checkedTopupIds = ref<number[]>([])
 const undoTopupConfirm = ref<boolean>(false)
+const undoTopupTarget = ref<any>(null)
+const undoTopupBusy = ref<boolean>(false)
+const editingTopupStaff = ref<{ tp: any; field: 'operator' | 'staff' } | null>(null)
 
-function isTopupChecked(tp: any): boolean {
-  const id = Number(tp && (tp._id || tp.id))
-  return checkedTopupIds.value.includes(id)
-}
+const canUndoTopup = computed(() => memberCanUndo())
+const canTransferTopup = computed(() => {
+  if (!liveOn.on) return true
+  const p: any = me.perms || {}
+  if ((me as any).readOnly || p.readOnly) return false
+  return !!(me.owner || p.owner || p.canCash)
+})
+const canEditTopupOperator = computed(() => {
+  if (!liveOn.on) return true
+  const p: any = me.perms || {}
+  if ((me as any).readOnly || p.readOnly) return false
+  return !!(me.owner || p.owner || p.canAdmin || p.canCash)
+})
+const canEditTopupStaff = computed(() => {
+  if (!liveOn.on) return true
+  const p: any = me.perms || {}
+  if ((me as any).readOnly || p.readOnly) return false
+  return !!(me.owner || p.owner || p.canAdmin)
+})
 
-function toggleTopupCheck(tp: any) {
-  if (!tp || tp.undone) return
-  const id = Number(tp && (tp._id || tp.id))
+function onTransferTopup(tp: any) {
+  if (!t.value || !tp || tp.undone || tp.undoStatus === 1) return
+  if (!canTransferTopup.value) return showToast('需要经手现金权限才能操作充值转单', true)
+  const id = Number(tp._id || tp.id)
   if (!id) return
-  const idx = checkedTopupIds.value.indexOf(id)
-  if (idx >= 0) checkedTopupIds.value.splice(idx, 1)
-  else checkedTopupIds.value.push(id)
+  openTopupTransferPicker(t.value.id, id, tp.orderNo5 || '')
 }
 
-async function confirmUndoTopups() {
-  if (!checkedTopupIds.value.length) return
-  undoTopupConfirm.value = false
-  const ids = [...checkedTopupIds.value]
-  checkedTopupIds.value = []
-  await undoTableTopups(ids)
+function onPromptUndoTopup(tp: any) {
+  if (!tp || tp.undone) return
+  if (!canUndoTopup.value) return showToast('需同时具备收银与退款权限（或店主）才可撤销充值', true)
+  undoTopupTarget.value = tp
+}
+
+async function confirmSingleUndoTopup() {
+  const tp = undoTopupTarget.value
+  if (!tp || undoTopupBusy.value) return
+  const id = Number(tp._id || tp.id)
+  if (!id) return
+  undoTopupBusy.value = true
+  try {
+    const ok = await undoTableTopups([id], '桌台充值撤销')
+    if (ok) undoTopupTarget.value = null
+  } finally {
+    undoTopupBusy.value = false
+  }
+}
+
+function openTopupStaffPicker(tp: any, field: 'operator' | 'staff') {
+  if (!tp || tp.undone || tp.undoStatus === 1) return
+  if (field === 'operator' && !canEditTopupOperator.value) {
+    return showToast('无权修改充值下单人', true)
+  }
+  if (field === 'staff' && !canEditTopupStaff.value) {
+    return showToast('仅店主或管理员可修改充值业绩归属', true)
+  }
+  editingTopupStaff.value = { tp, field }
+  staffFilterQuery.value = ''
+}
+
+function closeTopupStaffPicker() {
+  editingTopupStaff.value = null
+  staffFilterQuery.value = ''
+}
+
+function isPickedTopupStaff(sc: StaffChoice): boolean {
+  const cur = editingTopupStaff.value
+  if (!cur || !sc) return false
+  if (cur.field === 'operator') {
+    if (cur.tp.operatorId && sc.id) return Number(cur.tp.operatorId) === Number(sc.id)
+    return String(cur.tp.operatorName || '') === String(sc.name || '')
+  }
+  if (cur.tp.staffId && sc.id) return Number(cur.tp.staffId) === Number(sc.id)
+  return String(cur.tp.staff || '') === String(sc.name || '')
+}
+
+async function pickTopupStaff(sc: StaffChoice) {
+  const cur = editingTopupStaff.value
+  editingTopupStaff.value = null
+  staffFilterQuery.value = ''
+  if (!t.value || !cur || !sc || !sc.id) return
+  const id = Number(cur.tp._id || cur.tp.id)
+  if (!id) return
+  if (cur.field === 'operator') {
+    await updateTopupStaffNow(t.value.id, id, { operatorId: sc.id, operatorName: sc.name })
+  } else {
+    await updateTopupStaffNow(t.value.id, id, { staffId: sc.id, staffName: sc.name })
+  }
 }
 
 // 主栏右侧「清台」按钮：存在待退金额先进手动原路退款；已付清直接清台；未付先进结账/扫码买单；未点酒直接撤台清台
@@ -2000,15 +2073,28 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             </view>
           </template>
 
-          <!-- 分类 1：充值（1.1.3 #11 2A：历史充值流水仅查看留痕，严禁撤回） -->
+          <!-- 分类 1：充值（1.5.0 #6a-d：恢复安全受控撤销 + 转单 + 下单人/业绩归属可改） -->
           <template v-else-if="activeTab === 1">
             <template v-if="topupOrders.length">
-              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard" :class="tp.undone ? 'opacity-50' : ''">
+              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard" :class="tp.undone ? 'opacity-50' : ''" :data-qa="'td-topup-card-' + (tp._id || tp.id)">
                 <view class="k63-td-bar" :class="tp.undone ? 'k63-td-bar-silver' : 'k63-td-bar-gold'"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ tp.time }}</text>
-                  <view class="flex items-center gap-1.5">
+                  <view class="flex items-center gap-1.5 shrink-0">
                     <text v-if="tp.undone" class="k63-tag-void" data-qa="td-topup-undone-tag">已撤销</text>
+                    <text v-else-if="tp.undoStatus === 1" class="k63-tag-audit" data-qa="td-topup-undoing-tag">退款中</text>
+                    <text
+                      v-if="!tp.undone && tp.undoStatus !== 1 && canTransferTopup"
+                      class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]"
+                      data-qa="td-topup-transfer"
+                      @click.stop="onTransferTopup(tp)"
+                    >转单</text>
+                    <text
+                      v-if="!tp.undone && canUndoTopup"
+                      class="px-2 py-0.5 rounded-full text-[10px] font-medium text-[#E5687D] border border-[#C4253D]/40 bg-[#C4253D]/15"
+                      data-qa="td-topup-undo"
+                      @click.stop="onPromptUndoTopup(tp)"
+                    >{{ tp.undoStatus === 1 ? '续退' : '撤销' }}</text>
                     <text class="k63-td-bono font-mono-num underline text-[#CFD6E6]" data-qa="td-topup-ono-tap" @click.stop="onTapTopupOrderNo(tp)">单号 {{ tp.orderNo5 }} ›</text>
                   </view>
                 </view>
@@ -2016,15 +2102,32 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <view class="k63-td-bitem">
                     <view class="k63-td-bitem-row k63-td-bitem-nochk">
                       <view class="k63-td-bname-wrap">
-                        <text class="k63-td-bname" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.title }}</text>
+                        <text class="k63-td-bname" :class="tp.undone ? 'k63-bname-void' : ''">{{ hideTopupAmt || tp.amountMasked ? '会员储值充值' : tp.title }}</text>
                       </view>
                       <text class="k63-td-bunit font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">1笔</text>
                       <text class="k63-td-bprice font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ hideTopupAmt ? '--' : fmtMoney2(tp.amount) }}</text>
                     </view>
                   </view>
                 </view>
-                <view class="k63-td-bfoot">
-                  <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ tp.staff }}</text></text>
+                <!-- 1.5.0 #6c/#6d：左下角「下单人 ›」+ 右侧「业绩归属 ›」 -->
+                <view class="k63-td-bfoot" style="padding-bottom:4px;">
+                  <text
+                    v-if="!tp.undone && tp.undoStatus !== 1 && canEditTopupOperator"
+                    class="k63-td-staff-tap"
+                    data-qa="td-topup-operator-tap"
+                    @click.stop="openTopupStaffPicker(tp, 'operator')"
+                  >下单人 <text class="k63-td-comm-who underline">{{ tp.operatorName || tp.staff || '—' }}</text> ›</text>
+                  <text v-else class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ tp.operatorName || tp.staff || '—' }}</text></text>
+                  <text
+                    v-if="!tp.undone && tp.undoStatus !== 1 && canEditTopupStaff"
+                    class="k63-td-staff-tap"
+                    data-qa="td-topup-staff-tap"
+                    @click.stop="openTopupStaffPicker(tp, 'staff')"
+                  >业绩归属 <text class="k63-td-comm-who underline">{{ tp.staff || '—' }}</text> ›</text>
+                  <text v-else class="k63-td-staff-tap">业绩归属 <text class="k63-td-comm-who">{{ tp.staff || '—' }}</text></text>
+                </view>
+                <view class="k63-td-bfoot" style="padding-top:2px;">
+                  <text class="text-[10px] text-[#7D8498] font-mono-num truncate">{{ [tp.cardName, tp.phoneTail ? '尾号' + tp.phoneTail : ''].filter(Boolean).join(' · ') || '会员卡' }}</text>
                   <view class="k63-td-bsum font-mono-num">
                     <template v-if="tp.undone">
                       <text class="text-[11px] k63-bname-void">已撤销 {{ hideTopupAmt ? '--' : fmtMoney2(tp.amount) }}</text>
@@ -2332,10 +2435,11 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <text class="text-sm font-semibold text-[#F4F6FA] truncate">充值单详情 · #{{ topupDetailCard.orderNo5 }}</text>
           </view>
           <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
-            <view class="flex justify-between"><text class="text-[#8E95A8]">充值内容</text><text class="text-[#F4F6FA]">{{ topupDetailCard.title }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">充值内容</text><text class="text-[#F4F6FA]">{{ hideTopupAmt || topupDetailCard.amountMasked ? '会员储值充值' : topupDetailCard.title }}</text></view>
             <view class="flex justify-between"><text class="text-[#8E95A8]">实付金额</text><text class="font-mono-num text-[#F4F6FA]">{{ hideTopupAmt ? '--' : fmtMoney2(topupDetailCard.amount) }}</text></view>
             <view class="flex justify-between"><text class="text-[#8E95A8]">收款方式</text><text class="text-[#CFD6E6]">{{ topupDetailCard.undone ? '已撤销' : (topupDetailCard.payLabel || '已付') }}</text></view>
-            <view class="flex justify-between"><text class="text-[#8E95A8]">经手人</text><text class="text-[#CFD6E6]">{{ topupDetailCard.staff || '—' }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">下单人</text><text class="text-[#CFD6E6]">{{ topupDetailCard.operatorName || topupDetailCard.staff || '—' }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">业绩归属</text><text class="text-[#CFD6E6]">{{ topupDetailCard.staff || '—' }}</text></view>
             <view class="flex justify-between"><text class="text-[#8E95A8]">充值时间</text><text class="font-mono-num text-[#CFD6E6]">{{ topupDetailCard.time }}</text></view>
           </view>
           <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="topupDetailCard = null">关闭</view>
@@ -2377,6 +2481,64 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <text class="k63-op-dd-py font-mono-num">{{ sc.py.toUpperCase() }}</text>
             </view>
           </scroll-view>
+        </view>
+      </view>
+
+      <!-- 1.5.0 #6c/#6d 选择充值单下单人或业绩归属弹窗 -->
+      <view v-if="editingTopupStaff" class="k63-staff-mask" data-qa="td-topup-staff-modal">
+        <view class="absolute inset-0 bg-black/80" @click="closeTopupStaffPicker()"></view>
+        <view class="k63-staff-sheet k64-safe-b">
+          <view class="flex items-center justify-between">
+            <text class="text-sm font-semibold text-[#F3F4F8]">{{ editingTopupStaff.field === 'operator' ? '选择充值下单人' : '选择充值业绩归属' }}</text>
+            <view class="k63-op-close" @click="closeTopupStaffPicker()">✕</view>
+          </view>
+          <view class="k63-staff-search">
+            <text class="k63-op-sico">⌕</text>
+            <input
+              :value="staffFilterQuery"
+              placeholder="搜工号 / 姓名 / 首拼（如 001、aj）"
+              placeholder-style="color:#5E667A"
+              class="k63-staff-in font-mono-num"
+              data-qa="td-topup-staff-search"
+              @input="staffFilterQuery = ($event as any).detail.value"
+            />
+          </view>
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-staff-list no-scrollbar">
+            <view v-if="filteredOrderedByChoices.length === 0" class="k63-op-dd-empty">未匹配到对应员工</view>
+            <view
+              v-for="sc in filteredOrderedByChoices"
+              :key="'tpst-' + sc.code + '-' + sc.id + '-' + sc.name"
+              class="k63-op-dd-item"
+              :class="isPickedTopupStaff(sc) ? 'k63-op-dd-sel' : ''"
+              @click="pickTopupStaff(sc)"
+            >
+              <view class="k63-op-dd-left">
+                <text class="k63-op-dd-code font-mono-num">{{ sc.code }}</text>
+                <text>{{ sc.name }}</text>
+              </view>
+              <text class="k63-op-dd-py font-mono-num">{{ sc.py.toUpperCase() }}</text>
+            </view>
+          </scroll-view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.5.0 #6a（K4）：桌台撤销充值二次确认暗黑自绘弹窗（置于 .sheet-up 外，禁 uni.showModal） -->
+    <view v-if="undoTopupTarget" class="k63-cfm-mask" data-qa="td-topup-undo-modal">
+      <view class="absolute inset-0 bg-black/80" @click="!undoTopupBusy && (undoTopupTarget = null)"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F4F6FA]">{{ undoTopupTarget.undoStatus === 1 ? '确认继续通道退款？' : '确认撤销该笔充值？' }}</view>
+        <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1 text-xs">
+          <view class="flex justify-between"><text class="text-[#8E95A8]">单号</text><text class="font-mono-num text-[#F4F6FA]">#{{ undoTopupTarget.orderNo5 }}</text></view>
+          <view class="flex justify-between"><text class="text-[#8E95A8]">充值金额</text><text class="font-mono-num text-[#E5687D]">{{ hideTopupAmt ? '--' : fmtMoney2(undoTopupTarget.amount) }}{{ undoTopupTarget.gift > 0 && !hideTopupAmt ? '（送 ' + fmtMoney2(undoTopupTarget.gift) + '）' : '' }}</text></view>
+          <view class="flex justify-between"><text class="text-[#8E95A8]">业绩归属</text><text class="text-[#CFD6E6]">{{ undoTopupTarget.staff || '—' }}</text></view>
+        </view>
+        <view class="text-[11px] text-[#9DA4B8] leading-relaxed">
+          {{ undoTopupTarget.undoStatus === 1 ? '该笔扫码充值处于通道退款中，确认将沿用原退款单号继续向支付通道发起原路退回。' : '仅限当营业日未日结且卡内余额/积分/附赠券均未消耗时可撤；撤销后余额与业绩提成将同步冲回，跨班现金撤销将扣减当班现金并记审计日志。' }}
+        </view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!undoTopupBusy && (undoTopupTarget = null)">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" :class="undoTopupBusy ? 'opacity-50' : ''" data-qa="td-topup-undo-confirm" @click="confirmSingleUndoTopup()">{{ undoTopupBusy ? '处理中…' : (undoTopupTarget.undoStatus === 1 ? '确认续退' : '确认撤销') }}</view>
         </view>
       </view>
     </view>

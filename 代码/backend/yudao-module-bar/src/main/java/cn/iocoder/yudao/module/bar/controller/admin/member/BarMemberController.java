@@ -167,32 +167,75 @@ public class BarMemberController {
 
     @PostMapping("/topup")
     @Operation(summary = "充值（没有卡就建卡，1.0.9 #22 支持按 cardId 充值）。回这一笔流水的编号。充值不算酒水实收；现金的算进这一班的应有现金。"
-            + "0.6.4：本金算业绩归属员工（staffId，不传是自己）的业绩和提成；桌台内充卡带 tableNo")
+            + "0.6.4：本金算业绩归属员工（staffId，不传是自己）的业绩和提成；桌台内充卡带 tableNo / 1.5.0 #6b tableOrderId")
     public CommonResult<Long> topup(@Valid @RequestBody TopupVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员充值");
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                 () -> memberService.topupByCardOrPhone(reqVO.getCardId(), reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
-                        reqVO.getPayMethodId(), reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId())));
+                        reqVO.getPayMethodId(), reqVO.getStaffId(), reqVO.getTableNo(), reqVO.getTableOrderId(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId())));
     }
 
     @PostMapping("/topup-channel-create")
-    @Operation(summary = "1.0.0 Batch 2（4C）+ 1.0.9 P1-3：通过真实支付通道发起扫码会员储值下单（支持按 cardId 解析手机号，biz_scene=2）")
+    @Operation(summary = "1.0.0 Batch 2（4C）+ 1.0.9 P1-3 + 1.5.0 #6b：通过真实支付通道发起扫码会员储值下单（支持按 cardId 与 tableOrderId，biz_scene=2）")
     public CommonResult<cn.iocoder.yudao.module.bar.service.BarPayChannelService.OrderResult> topupChannelCreate(@Valid @RequestBody TopupVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员充值");
         return success(memberService.topupChannelCreate(reqVO.getCardId(), reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(),
-                reqVO.getPayMethod(), reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId()));
+                reqVO.getPayMethod(), reqVO.getStaffId(), reqVO.getTableNo(), reqVO.getTableOrderId(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId()));
     }
 
     @PostMapping("/topup-undo")
-    @Operation(summary = "1.1.3 #11（2A）：会员储值历史流水全面禁止撤回，防收款后私自撤单跑单")
+    @Operation(summary = "1.5.0 #6a（K4 + P1-6）：恢复安全受控的当营业日桌台撤销充值（需 owner || (canRefund && canCash) 且未日结；通道 undo_status=1 续退放行）")
     public CommonResult<Long> topupUndo(@Valid @RequestBody UndoVO reqVO) {
-        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("会员储值历史流水不支持撤回");
+        moduleService.require(BarModules.MEMBER);
+        BarPermService.Perms perms = permService.current();
+        if (perms == null || perms.isReadOnly()
+                || (!perms.isOwner() && !(perms.isCanRefund() && perms.isCanCash()))) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "撤回会员充值");
+        }
+        return success(memberService.undoTopup(reqVO.getTxnId(), reqVO.getReason(), BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    @PostMapping("/topup/transfer-table")
+    @Operation(summary = "1.5.0 #6b（K4）：充值单转单至本店其他在桌订单（仅当营业日未撤销未日结，需 canCash）")
+    public CommonResult<Boolean> topupTransferTable(@Valid @RequestBody TopupTransferVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("充值转单");
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            memberService.transferTopupTable(reqVO.getTxnId(), reqVO.getTargetOrderId());
+            return true;
+        });
+        return success(true);
+    }
+
+    @PostMapping("/topup/update-staff")
+    @Operation(summary = "1.5.0 #6c/#6d（K4）：修改当营业日未撤销未日结充值单的下单人（owner||canAdmin||canCash）或业绩归属（owner||canAdmin）")
+    public CommonResult<Boolean> topupUpdateStaff(@Valid @RequestBody TopupUpdateStaffVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        BarPermService.Perms perms = permService.current();
+        if (perms == null || perms.isReadOnly()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "修改充值单人员");
+        }
+        if (reqVO.getOperatorId() != null && !perms.isOwner() && !perms.isCanAdmin() && !perms.isCanCash()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "修改充值下单人");
+        }
+        if (reqVO.getStaffId() != null && !perms.isOwner() && !perms.isCanAdmin()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "修改充值业绩归属");
+        }
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            memberService.updateTopupStaff(reqVO.getTxnId(), reqVO.getOperatorId(), reqVO.getStaffId());
+            return true;
+        });
+        return success(true);
     }
 
     @GetMapping("/today-topups")
-    @Operation(summary = "0.7.1 #15 本营业日有效充值单（可按桌号筛选），未开会员模块回空表")
+    @Operation(summary = "0.7.1 #15 / 1.5.0 #6b-d 本营业日有效充值单（可按桌号筛选，含 tableOrderId 与下单人/业绩归属），未开会员模块回空表")
     public CommonResult<List<TableTopupVO>> todayTopups(@RequestParam(value = "tableNo", required = false) String tableNo) {
         if (!moduleService.isOn(BarModules.MEMBER)) {
             return success(List.of());
@@ -204,7 +247,10 @@ public class BarMemberController {
         java.util.Set<Long> cardIds = list.stream().map(BarMemberTxnDO::getCardId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<Long, BarMemberCardDO> cards = memberService.cardsByIds(cardIds);
         Map<Long, String> names = new HashMap<>();
-        boolean owner = permService.current().isOwner();
+        BarPermService.Perms curPerms = permService.current();
+        boolean owner = curPerms != null && curPerms.isOwner();
+        boolean hideTopupAmt = !owner && curPerms != null && curPerms.getExtPerms() != null
+                && Boolean.TRUE.equals(curPerms.getExtPerms().getHideTopupAmount());
         return success(list.stream().map(t -> {
             TableTopupVO vo = new TableTopupVO();
             vo.setId(t.getId());
@@ -214,15 +260,20 @@ public class BarMemberController {
             vo.setPhone(owner && card != null ? card.getPhone() : null);
             vo.setPhoneTail(card == null ? null : card.getPhoneTail());
             vo.setCardName(card == null ? null : card.getName());
-            vo.setPrincipalDelta(t.getPrincipalDelta());
-            vo.setGiftDelta(t.getGiftDelta());
+            // 1.5.0 Carbon P1-2：开启 hideTopupAmount 的岗位同步遮罩今日充值本金与赠金，防明文泄漏
+            vo.setPrincipalDelta(hideTopupAmt ? 0 : t.getPrincipalDelta());
+            vo.setGiftDelta(hideTopupAmt ? 0 : t.getGiftDelta());
+            vo.setAmountMasked(hideTopupAmt);
             vo.setPayMethod(t.getPayMethod());
             vo.setPayMethodId(t.getPayMethodId());
             vo.setPayMethodName(t.getPayMethodName());
+            vo.setOperatorId(t.getOperatorId());
+            vo.setOperatorName(t.getOperatorId() == null ? null : names.computeIfAbsent(t.getOperatorId(), staffNameService::getNickname));
             vo.setStaffId(t.getStaffId());
             Long whoId = t.getStaffId() != null ? t.getStaffId() : t.getOperatorId();
             vo.setStaffName(whoId == null ? null : names.computeIfAbsent(whoId, staffNameService::getNickname));
             vo.setTableNo(t.getTableNo());
+            vo.setTableOrderId(t.getTableOrderId());
             vo.setOperatedAt(t.getOperatedAt());
             vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
             vo.setUndoStatus(t.getUndoStatus() == null ? (Boolean.TRUE.equals(t.getUndone()) ? 2 : 0) : t.getUndoStatus());
@@ -302,11 +353,13 @@ public class BarMemberController {
         if (reqVO.getItemIds() != null && !reqVO.getItemIds().isEmpty()) {
             return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                     () -> payService.payMemberItems(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
-                            reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId()), verifyHook)));
+                            reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId()), verifyHook,
+                            reqVO.getFromPrincipal(), reqVO.getFromGift())));
         }
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                 () -> payService.payMember(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
-                        Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId()), verifyHook)));
+                        Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId()), verifyHook,
+                        reqVO.getFromPrincipal(), reqVO.getFromGift())));
     }
 
     @PostMapping("/apply-price")
@@ -319,14 +372,15 @@ public class BarMemberController {
     }
 
     @GetMapping("/pay-preview")
-    @Operation(summary = "1.0.5 Batch 4A（3A + 4A 会员卡结账预览）：返回 4 桶上限、卡余额下的最大可刷额、默认先本后赠拆分及会员价省额")
+    @Operation(summary = "1.0.5 Batch 4A / 1.5.0 #3/#4（会员卡结账预览）：返回 4 桶上限、等级扣款顺序、允许扣本金区间 [minPrincipal, maxPrincipal] 与推荐拆扣（支持传入部分金额 amount 实时联动）")
     public CommonResult<BarPayService.MemberPayPreview> payPreview(
             @RequestParam("orderId") Long orderId,
             @RequestParam(value = "cardId", required = false) Long cardId,
-            @RequestParam(value = "itemIds", required = false) List<Long> itemIds) {
+            @RequestParam(value = "itemIds", required = false) List<Long> itemIds,
+            @RequestParam(value = "amount", required = false) Integer amount) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("会员卡扣款");
-        return success(payService.previewMemberPay(orderId, cardId, itemIds));
+        return success(payService.previewMemberPay(orderId, cardId, itemIds, amount));
     }
 
     // ========== 0.6.6 充卡快捷档位（只是充值面板上的快捷按钮，不改充值怎么算钱；规矩见 BarMemberPresetService） ==========
@@ -641,13 +695,14 @@ public class BarMemberController {
             vo.setUpgradeThreshold(lv.upgradeThreshold());
             vo.setPriceType(lv.priceType());
             vo.setDiscountRate(lv.discountRate());
+            vo.setDeductMode(lv.deductMode());
             vo.setEnabled(lv.enabled());
             return vo;
         }).toList());
     }
 
     @PostMapping("/levels-save")
-    @Operation(summary = "1.0.6 #9 保存会员等级体系 V0-V9（仅店主）")
+    @Operation(summary = "1.0.6 #9 / 1.5.0 #3 保存会员等级体系 V0-V9（含消费扣款优先顺序 deductMode，仅店主）")
     @PreAuthorize(BarRoles.OWNER)
     public CommonResult<Boolean> levelsSave(@Valid @RequestBody LevelSaveVO r) {
         moduleService.require(BarModules.MEMBER);
@@ -661,6 +716,7 @@ public class BarMemberController {
                         x.getUpgradeThreshold() == null ? 0 : x.getUpgradeThreshold(),
                         x.getPriceType() == null ? 0 : x.getPriceType(),
                         x.getDiscountRate() == null ? 100 : x.getDiscountRate(),
+                        x.getDeductMode() == null ? 1 : x.getDeductMode(),
                         x.getEnabled() == null || x.getEnabled()))
                 .toList();
         cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
@@ -895,9 +951,27 @@ public class BarMemberController {
         private Long staffId;
         /** 0.6.4 在哪一桌充的（桌台内充卡带桌号）。不传就是无桌散充 */
         private String tableNo;
+        /** 1.5.0 #6b 可选：强绑定的在桌订单 ID */
+        private Long tableOrderId;
         /** 1.1.3 #7 可选：指定所选充值方案 ID，用于同金额多方案精确匹配赠送权益 */
         private Long presetId;
         private String requestId;
+    }
+
+    @Data
+    public static class TopupTransferVO {
+        @NotNull(message = "请选择充值单")
+        private Long txnId;
+        @NotNull(message = "请选择转单目标桌台")
+        private Long targetOrderId;
+    }
+
+    @Data
+    public static class TopupUpdateStaffVO {
+        @NotNull(message = "请选择充值单")
+        private Long txnId;
+        private Long operatorId;
+        private Long staffId;
     }
 
     @Data
@@ -996,6 +1070,9 @@ public class BarMemberController {
         private Boolean requireSms;
         /** 0.8.0 #13 按单/分账扣卡时传入勾选的商品明细 ID 列表（全额扣清即标「会员卡已付」，不默认清台） */
         private List<Long> itemIds;
+        /** 1.5.0 #4 可选：手动填写扣本金（分）与扣赠金（分），受后端四桶合法区间 [pMin, pMax] 强制约束 */
+        private Integer fromPrincipal;
+        private Integer fromGift;
         private String requestId;
     }
 
@@ -1019,14 +1096,19 @@ public class BarMemberController {
         private Integer payMethod;
         private Long payMethodId;
         private String payMethodName;
+        private Long operatorId;
+        private String operatorName;
         private Long staffId;
         private String staffName;
         private String tableNo;
+        private Long tableOrderId;
         private LocalDateTime operatedAt;
         /** 0.9.0 #1 是否已撤销（前端在充值页签以灰色划杠展示，不计入充值总额） */
         private Boolean undone;
         /** 0 正常 1 通道原路退款中 2 已撤销 */
         private Integer undoStatus;
+        /** 1.5.0 Carbon P1-2：当前岗位开启 hideTopupAmount 时置 true 并将本金/赠金置 0 */
+        private Boolean amountMasked;
     }
 
     @Data
@@ -1245,6 +1327,8 @@ public class BarMemberController {
         @Min(value = 10, message = "折扣须填 10~100（如 8.5 折请填 85）")
         @Max(value = 100, message = "折扣须填 10~100（如 8.5 折请填 85）")
         private Integer discountRate;
+        /** 1.5.0 #3 消费扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
+        private Integer deductMode;
         private Boolean enabled;
     }
 

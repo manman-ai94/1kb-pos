@@ -3912,6 +3912,10 @@ public class BarOrderService {
             rejectOccupied(table, lockTableOrder(tableId));
             throw exception(TABLE_ALREADY_OPEN, table.getNo());
         }
+        // 1.5.0 #6b（P1-7）：换桌同步迁移关联本单的会员充值记录 tableNo（锁序 bar_order -> bar_member_txn）
+        memberTxnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getTableOrderId, orderId)
+                .set(BarMemberTxnDO::getTableNo, table.getNo()));
         // P0-2/P0-8：主单转走后，加锁查询原桌仍在座子单（进行中优先、其次已结未清台），提拔最早一张占住原桌主位防止重复开台；
         // 若留守子单仍进行中且原包厢存在未免低消，同步继承低消防逃单
         if (wasMainSlot) {
@@ -4101,6 +4105,11 @@ public class BarOrderService {
         }
         itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, fromId).set(BarOrderItemDO::getOrderId, toId));
+        // 1.5.0 #6b（P1-7）：并台同步迁移关联源单的会员充值记录 table_order_id 与 table_no 至目标主单
+        memberTxnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getTableOrderId, fromId)
+                .set(BarMemberTxnDO::getTableOrderId, toId)
+                .set(BarMemberTxnDO::getTableNo, to.getTableNo()));
         BarOrderDO update = new BarOrderDO();
         update.setId(toId);
         update.setTotalAmount(safeAddAmount(nz(to.getTotalAmount()), nz(from.getTotalAmount())));

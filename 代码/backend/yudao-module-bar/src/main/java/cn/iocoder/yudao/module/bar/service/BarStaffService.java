@@ -851,8 +851,12 @@ public class BarStaffService {
             }
             res = opLogService.pageByOperators(allowedOps, actionType, pageNo, pageSize);
         }
-        // 金额遮罩角色同步脱敏日志摘要中的金额数字
-        if (!me.isOwner() && me.getExtPerms() != null && Boolean.TRUE.equals(me.getExtPerms().getHideOrderAmount()) && res.getList() != null) {
+        // 金额遮罩角色（隐藏订单/充值/赠送金额任一开启）同步脱敏日志摘要中的金额数字（1.5.0 Carbon P1-2）
+        if (!me.isOwner() && me.getExtPerms() != null
+                && (Boolean.TRUE.equals(me.getExtPerms().getHideOrderAmount())
+                || Boolean.TRUE.equals(me.getExtPerms().getHideTopupAmount())
+                || Boolean.TRUE.equals(me.getExtPerms().getHideGiftAmount()))
+                && res.getList() != null) {
             for (var lg : res.getList()) {
                 if (lg.getSummary() != null) {
                     lg.setSummary(lg.getSummary().replaceAll("¥\\s*[0-9]+(?:\\.[0-9]+)?", "¥--"));

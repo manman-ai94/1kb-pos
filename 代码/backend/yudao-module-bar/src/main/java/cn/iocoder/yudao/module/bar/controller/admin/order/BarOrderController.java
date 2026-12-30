@@ -926,9 +926,10 @@ public class BarOrderController {
         List<TopupLine> topups = new ArrayList<>();
         LocalDateTime to = order.getClearedAt() != null ? order.getClearedAt() : order.getClosedAt();
         if (!order.isQuickOrder()) {
+            boolean includeLegacy = order.getSubNo() == null || order.getSubNo() == 0;
             for (cn.iocoder.yudao.module.bar.service.BarMemberHook h
                     : applicationContext.getBeansOfType(cn.iocoder.yudao.module.bar.service.BarMemberHook.class).values()) {
-                for (cn.iocoder.yudao.module.bar.service.BarMemberHook.TableTopup t : h.tableTopups(order.getTableNo(), order.getOpenedAt(), to)) {
+                for (cn.iocoder.yudao.module.bar.service.BarMemberHook.TableTopup t : h.tableTopupsForOrder(order.getId(), order.getTableNo(), includeLegacy, order.getOpenedAt(), to)) {
                     TopupLine l = new TopupLine();
                     l.setId(t.txnId());
                     l.setTxnId(t.txnId());

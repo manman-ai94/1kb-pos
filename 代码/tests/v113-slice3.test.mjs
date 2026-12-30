@@ -127,9 +127,12 @@ test('#7 允许同金额两种充值方案，按 presetId 精准发放对应礼�
   assert.equal(coupons.length, 2, '应精准发放方案B的2张礼券')
   assert.equal(coupons[0].templateId, tplB)
 
-  // #11（2A）任何充值流水均严禁撤回
-  const undoRes = await post(A, '/bar/member/topup-undo', { txnId, reason: '尝试撤回', requestId: rid('undo2a') })
-  assert.notEqual(undoRes.code, 0, '2A：历史充值流水必须禁止撤回')
+  // 1.5.0 #6a：恢复当营业日安全受控撤充（同日可撤并回滚积分与附赠券；跨日拦截由 v150-slice2 覆盖）
+  const undoRes = await post(A, '/bar/member/topup-undo', { txnId, reason: '当营业日测试撤回', requestId: rid('undo150') })
+  assert.equal(undoRes.code, 0, '1.5.0 #6a：当营业日未消耗充值允许店主撤回')
+  const cardAfterUndo = ok(await get(A, '/bar/member/find', { phone }), '查撤后会员卡')
+  assert.equal(cardAfterUndo.principalBalance, 0)
+  assert.equal(cardAfterUndo.points, 0)
 })
 
 test('#12（3A）商品券单品组配置、发券、验券选品与防篡改校验', async () => {

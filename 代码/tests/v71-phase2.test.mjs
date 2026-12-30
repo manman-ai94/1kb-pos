@@ -49,11 +49,11 @@ test('充值后 today-topups 实时返回当台充值单；撤回后消失；普
   const listB = ok(await get(B, '/bar/member/today-topups'), 'B店查不到A店')
   assert.equal(listB.length, 0)
 
-  // v1.1.3 #11（2A）：会员储值历史流水禁止撤回
-  assert.notEqual((await post(cashier, '/bar/member/topup-undo', { txnId, reason: '测试撤回', requestId: rid() })).code, 0, '2A：历史充值流水禁止撤回')
+  // 1.5.0 #6a：恢复安全受控的当营业日撤回充值，撤回后 today-topups 留痕标 undone=true
+  ok(await post(cashier, '/bar/member/topup-undo', { txnId, reason: '测试撤回', requestId: rid() }), '双权吧台撤回当营业日充值')
   const afterUndo = ok(await get(waiter, '/bar/member/today-topups', { tableNo: 'M1' }), '再查今日充值')
   assert.equal(afterUndo.length, 1)
-  assert.equal(afterUndo[0].undone, false)
+  assert.equal(afterUndo[0].undone, true)
 })
 
 test('短信验证码发送/校验 + 会员卡扣款带 smsCode 强校验（错码拦、对码过、不可重放）', async () => {

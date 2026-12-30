@@ -968,6 +968,7 @@ public class BarPayChannelService implements BarPayChannelHook {
         Long staffId = meta.has("staffId") && !meta.get("staffId").isNull() ? meta.get("staffId").asLong() : null;
         Long operatorId = meta.has("operatorId") && !meta.get("operatorId").isNull() ? meta.get("operatorId").asLong() : staffId;
         String tableNo = textOf(meta, "tableNo");
+        Long tableOrderId = meta.has("tableOrderId") && !meta.get("tableOrderId").isNull() ? meta.get("tableOrderId").asLong() : null;
         Long presetId = meta.has("presetId") && !meta.get("presetId").isNull() ? meta.get("presetId").asLong() : null;
         Long payMethodId = meta.has("payMethodId") && !meta.get("payMethodId").isNull() ? meta.get("payMethodId").asLong() : null;
         String payMethodName = textOf(meta, "payMethodName");
@@ -994,7 +995,7 @@ public class BarPayChannelService implements BarPayChannelHook {
                     }
                 };
                 memberService.confirmChannelTopup(phone, name, principal, gift, payMethod, payMethodId, payMethodName,
-                        staffId, operatorId, tableNo, cur.getTxnNo(), markPaid, presetId);
+                        staffId, operatorId, tableNo, tableOrderId, cur.getTxnNo(), markPaid, presetId);
             });
             return null;
         });

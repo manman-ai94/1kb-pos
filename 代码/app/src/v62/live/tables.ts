@@ -5,7 +5,7 @@ import { playNewOrderChime } from '@/utils/devicePrefs'
 import { ridKeeper } from '@/utils/rid'
 import { state, ui, tmp, fmt, showToast, closeOverlay, openOverlay, activeSubBill } from '../core'
 import { K, METHOD, fail, fen, hhmm, live, md, notYet, ord, quickCheckoutHooks, yuan } from './shared'
-import { refreshBoard } from './board'
+import { refreshBoard, loadTeamRank } from './board'
 import { refreshLockers } from './wake'
 
 const REMARK_KEY = 'bar:orderRemarks:v1'
@@ -251,10 +251,13 @@ export async function refreshTables(): Promise<void> {
   const [areas, tables, orders, reserves, notes, allDetails] = await Promise.all([Api.getAreas(), Api.getTables(), Api.getOpenOrders(), Api.getReservations().catch(() => [] as any[]), Api.getCustomerNotes().catch(() => [] as any[]), Api.getOpenDetails().catch(() => null)])
   const [calls, todayTopups] = await Promise.all([callsP, topupsP])
   if (seq !== tablesSeq || gen !== sessionGen() || !live.on) return
-  const topupsByTable: Record<string, any[]> = {}
+  // 1.5.0 #6b（P1-7 硬锁）：有 tableOrderId 的充值单严格只按订单 ID 归桌（绝不回退 tableNo 防翻台/拼台串单与跨开台时间转单丢失）；仅老数据(null)回退桌号+时间戳
+  const topupsByOrderId: Record<number, any[]> = {}
+  const topupsByTableLegacy: Record<string, any[]> = {}
   ;(todayTopups || []).forEach((tp: any) => {
     const tno = String(tp.tableNo || '').trim()
-    if (!tno) return
+    const boundOid = tp.tableOrderId != null ? Number(tp.tableOrderId) : 0
+    if (!boundOid && !tno) return
     const m = tp.payMethod
     const rawPayName = String(tp.payMethodName || '').trim()
     const payLabel = rawPayName
@@ -263,24 +266,35 @@ export async function refreshTables(): Promise<void> {
     const payDotCls = m === 2 ? 'k63-td-ch-ali' : (m === 3 || m === 90) ? 'k63-td-ch-cash' : 'k63-td-ch-wx'
     const pri = yuan(tp.principalDelta || 0)
     const gif = yuan(tp.giftDelta || 0)
+    const masked = !!(tp as any).amountMasked
     const item = {
       id: 'tp_' + tp.id,
       _id: tp.id,
+      tableOrderId: boundOid || null,
       orderNo5: String((Number(tp.id) || 0) % 100000).padStart(5, '0'),
       time: tp.operatedAt ? mdhms(tp.operatedAt) : '本场',
-      title: gif > 0 ? `会员充值（送 ${fmt(gif)}）` : '会员储值充值',
+      title: masked ? '会员储值充值' : (gif > 0 ? `会员充值（送 ${fmt(gif)}）` : '会员储值充值'),
       amount: pri,
       gift: gif,
+      amountMasked: masked,
       payLabel,
       payDotCls,
+      operatorId: tp.operatorId != null ? Number(tp.operatorId) : null,
+      operatorName: tp.operatorName || tp.staffName || '吧台',
+      staffId: tp.staffId != null ? Number(tp.staffId) : null,
       staff: tp.staffName || '吧台',
       phone: tp.phone || '',
       phoneTail: tp.phoneTail || '',
       cardName: tp.cardName || '',
       undone: !!tp.undone,
+      undoStatus: tp.undoStatus != null ? Number(tp.undoStatus) : (tp.undone ? 2 : 0),
       _operatedAt: Number(tp.operatedAt || 0),
     }
-    ;(topupsByTable[tno] = topupsByTable[tno] || []).push(item)
+    if (boundOid > 0) {
+      ;(topupsByOrderId[boundOid] = topupsByOrderId[boundOid] || []).push(item)
+    } else if (tno) {
+      ;(topupsByTableLegacy[tno] = topupsByTableLegacy[tno] || []).push(item)
+    }
   })
   ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), amountFen: c.amount, _amountMasked: !!(c as any).amountMasked, by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '', calledAt: c.calledAt ? hhmm(c.calledAt) : '' }))
   // 熟客小抄：按尾号记的称呼和口味，桌台详情顶上、存酒黑卡上带出来
@@ -375,7 +389,11 @@ export async function refreshTables(): Promise<void> {
       if (isSub) K.tableByNo[cardId] = t
       const orderRemark = (o as any).remark != null ? String((o as any).remark) : (remarkMap[String(o.id)] || '')
       const openedMs = Number(o.openedAt || 0)
-      const tblTopups = (topupsByTable[cardId] || []).filter((tp: any) => !openedMs || !tp._operatedAt || tp._operatedAt >= openedMs)
+      const boundTopups = topupsByOrderId[o.id] || []
+      const legacyTopups = !isSub
+        ? (topupsByTableLegacy[cardId] || []).filter((tp: any) => !openedMs || !tp._operatedAt || tp._operatedAt >= openedMs)
+        : []
+      const tblTopups = [...boundTopups, ...legacyTopups].sort((a: any, b: any) => (b._id || 0) - (a._id || 0))
       const tblTopupSum = tblTopups.filter((x: any) => !x.undone).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0)
       const rawItems = [...(h.d ? itemsOf(h.d) : []), ...winesAt(o.id)]
       const finalItems = o.settled
@@ -420,7 +438,7 @@ export async function refreshTables(): Promise<void> {
         pendingVoidCount: (o as any).pendingVoidCount || 0,
         minSpend: yuan(o.minSpend),
         deposit: yuan(o.depositAmount),
-        topupAmount: tblTopupSum || (!isSub ? yuan((o as any).topupAmount || 0) : 0),
+        topupAmount: tblTopups.length > 0 ? tblTopupSum : (!isSub ? yuan((o as any).topupAmount || 0) : 0),
         topupOrders: tblTopups,
         linkedTo: o.linkedTableNo || null,
         status: o.settled ? 'pending_clear' : (o.selfOpened && !o.staffId ? 'claim' : (o.precheck || !!(o as any).cashCall) ? 'precheck' : 'occupied'),
@@ -1404,19 +1422,23 @@ export async function commitManualRefunds(orderId: number, picks: { paymentId: n
   } finally { live.busy = false }
 }
 
-// 0.8.0 #4 桌台充值页签勾选撤销充值订单（余额足够即可撤）
+// 0.8.0 #4 / 1.5.0 #6a 桌台充值页签撤销充值订单（余额足够即可撤，当营业日未日结）
 export const tableUndoTopupRid = ridKeeper()
-export async function undoTableTopups(txnIds: number[]) {
+export async function undoTableTopups(txnIds: number[], reason?: string) {
   if (live.busy || !Array.isArray(txnIds) || !txnIds.length) return false
   live.busy = true
   let cnt = 0
   try {
     for (const id of txnIds) {
-      await Api.memberTopupUndo(id, '台面勾选撤销充值', tableUndoTopupRid.get())
+      await Api.memberTopupUndo(id, reason || '台面撤销充值', tableUndoTopupRid.get())
       tableUndoTopupRid.done()
       cnt++
     }
     await refreshTables()
+    if (state.role === 'boss') {
+      refreshBoard().catch(() => {})
+      if ((state as any).teamRank) loadTeamRank().catch(() => {})
+    }
     reshow()
     showToast(`已撤销 ${cnt} 笔充值订单 · 余额与提成已同步冲回`)
     return true
@@ -1425,6 +1447,50 @@ export async function undoTableTopups(txnIds: number[]) {
     if (cnt > 0) showToast(`已撤销 ${cnt} 笔，其余因余额不足或状态变更未撤销`, true)
     else fail(e)
     await refreshTables().catch(() => {})
+    return false
+  } finally { live.busy = false }
+}
+
+// 1.5.0 #6b 充值单转单至其他在桌订单
+export async function transferTopupToTable(srcTid: string, txnId: number, targetTid: string, orderNo5?: string) {
+  if (live.busy || !txnId) return false
+  const targetOrd = (K.ordersByNo[targetTid] || [])[0]
+  if (!targetOrd || !targetOrd.id) {
+    showToast('目标桌台当前无在桌订单，无法转入充值单', true)
+    return false
+  }
+  live.busy = true
+  try {
+    await Api.transferTopupTable(txnId, targetOrd.id)
+    await refreshTables()
+    ;(state as any).activeTableId = srcTid
+    ;(state as any).tdTargetTab = 1
+    reshow()
+    showToast(`已将充值单 ${orderNo5 || ''} 转至 ${targetTid}`)
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
+// 1.5.0 #6c/#6d 修改充值单下单人或业绩归属
+export async function updateTopupStaffNow(txnId: number, payload: { operatorId?: number; staffId?: number }) {
+  if (live.busy || !txnId) return false
+  live.busy = true
+  try {
+    await Api.updateTopupStaff({ txnId, ...payload })
+    await refreshTables()
+    if (payload.staffId != null && state.role === 'boss') {
+      refreshBoard().catch(() => {})
+      if ((state as any).teamRank) loadTeamRank().catch(() => {})
+    }
+    ;(state as any).tdTargetTab = 1
+    reshow()
+    showToast(payload.staffId != null ? '已更新充值单业绩归属' : '已更新充值单下单人')
+    return true
+  } catch (e) {
+    fail(e)
     return false
   } finally { live.busy = false }
 }

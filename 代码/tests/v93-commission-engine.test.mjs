@@ -198,22 +198,22 @@ test('店主打开"会员本金"计提：之后结清的单扣卡本金也算（
   assert.deepEqual(await rowOf(cases.c3.name), before3, '老记录：不报错、不漂移（现在开关是本金计提，老记录仍按扣卡不计）')
 })
 
-test('会员卡本金 + 赠送混扣再退：先退赠送再退本金，有效业绩按退款后净值重算，全退归 0', async () => {
-  // 上一条留下的开关：本金计提、赠送不计提。那张单：精酿 2 杯 120，扣卡 50（本金 10 + 赠送 40）+ 现金 70；有效 80
+test('会员卡本金 + 赠送混扣再退：按原扣本赠比例退回，有效业绩按退款后净值重算，全退归 0', async () => {
+  // 上一条留下的开关：本金计提、赠送不计提。那张单：精酿 2 杯 120，扣卡 50（本金 10 + 赠送 40，1:4）+ 现金 70；有效 80
   const c = cases.gift
-  // 退回卡里 30：全是赠送（先退赠送）→ 不计提的钱少 30，计提商品也少 30：有效不变
+  // 1.5.0 #4 退回卡里 30：按 1:4 比例退回本金 6 + 赠送 24 → 不计提的钱剩 16，计提商品剩 90：有效 74
   ok(await post(jie, '/bar/pay/refund', { paymentId: c.cardPay, amount: 3000, reason: '退回卡里', prorate: true, requestId: rid() }), '退回卡里 30')
   let r = await rowOf(c.name)
-  assert.deepEqual([r.commissionableAmount, r.deductAmount, r.effectiveAmount], [9000, 1000, 8000], '退的是赠送：有效不变')
-  // 再退回卡里 20：赠送 10 + 本金 10 → 不计提的钱归 0，计提商品剩 70：有效 70
+  assert.deepEqual([r.commissionableAmount, r.deductAmount, r.effectiveAmount], [9000, 1600, 7400], '按比例退本金6+赠送24：不计提剩16，有效74')
+  // 再退回卡里 20：累计目标差额补齐本金 4 + 赠送 16 → 不计提的钱归 0，计提商品剩 70：有效 70
   ok(await post(jie, '/bar/pay/refund', { paymentId: c.cardPay, amount: 2000, reason: '退回卡里', prorate: true, requestId: rid() }), '退回卡里 20')
   r = await rowOf(c.name)
-  assert.deepEqual([r.commissionableAmount, r.deductAmount, r.effectiveAmount], [7000, 0, 7000], '本金那 10 计提，退掉就扣')
+  assert.deepEqual([r.commissionableAmount, r.deductAmount, r.effectiveAmount], [7000, 0, 7000], '卡款全退后不计提归 0，有效 70')
   assert.equal(r.effectiveCommission, 700)
-  // 卡上的流水：先退赠送再退本金
+  // 卡上的流水：1.5.0 #4 按比例两次退回 [600, 2400] 与 [400, 1600]，全退 0 尾差
   const txns = ok(await get(jie, '/bar/member/txns', { cardId: (await card('13800009302')).id }), '流水')
   const backs = txns.filter((t) => t.type === 3).map((t) => [t.principalDelta, t.giftDelta]).sort()
-  assert.deepEqual(backs, [[0, 3000], [1000, 1000]].sort())
+  assert.deepEqual(backs, [[400, 1600], [600, 2400]].sort())
   // 现金全退：有效归 0、提成归 0
   ok(await post(jie, '/bar/pay/refund', { paymentId: c.cashPay, amount: 7000, reason: '全退', prorate: true, requestId: rid() }), '退现金 70')
   r = await rowOf(c.name)

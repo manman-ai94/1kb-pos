@@ -4,16 +4,21 @@ defineOptions({ options: { virtualHost: true } })
 // 6.2 / 0.7.0 / 0.9.1 转台 / 并台 / 联台 / 转预订 / 单笔转单 选目标桌
 import { computed } from 'vue'
 import { state as coreState } from '../core'
-import { openTableActionsMenu, openReservedTableSheet, renderTableDetailSheet, executeTableRelation, moveReservationToTable, transferOrderBatch } from '../logic/tables'
+import { openTableActionsMenu, openReservedTableSheet, renderTableDetailSheet, executeTableRelation, moveReservationToTable, transferOrderBatch, transferTopupToTable } from '../logic/tables'
 
-const props = defineProps<{ mode: string; tid?: string; batchId?: number | null; batchNo?: number | null; orderNo5?: string; batchKey?: string }>()
+const props = defineProps<{ mode: string; tid?: string; batchId?: number | null; batchNo?: number | null; orderNo5?: string; batchKey?: string; txnId?: number | null }>()
 const state = coreState as any
 
 const curr = computed(() => state.tables.find((x: any) => x.id === (props.tid || state.activeTableId)))
 const isEmptyTarget = computed(() => props.mode === 'transfer' || props.mode === 'move' || props.mode === 'reserve_move')
 const isBatchTransfer = computed(() => props.mode === 'batch_transfer')
+const isTopupTransfer = computed(() => props.mode === 'topup_transfer')
 const list = computed(() => {
   const curId = curr.value && curr.value.id
+  if (isTopupTransfer.value) {
+    // 1.5.0 #6b 充值转单仅支持转入本店其他在桌订单（含已付未清 pending_clear，不含空台与拼台占位卡）
+    return state.tables.filter((t: any) => (t.status === 'occupied' || t.status === 'precheck' || t.status === 'claim' || t.status === 'pending_clear') && t.id !== curId)
+  }
   if (isBatchTransfer.value) {
     // 0.9.2 #5 单笔转单支持转入其他在座桌台（含已结清留桌 pending_clear）或空台（排除拼台中占位卡与预订桌）
     const active = state.tables.filter((t: any) => (t.status === 'occupied' || t.status === 'precheck' || t.status === 'claim' || t.status === 'pending_clear') && t.id !== curId)
@@ -25,6 +30,7 @@ const list = computed(() => {
     : state.tables.filter((t: any) => (t.status === 'occupied' || t.status === 'precheck' || t.status === 'claim') && t.id !== curId)
 })
 const title = computed(() => {
+  if (props.mode === 'topup_transfer') return `充值单 ${props.orderNo5 || ''} · 选择转单目标桌`
   if (props.mode === 'batch_transfer') return `单号 ${props.orderNo5 || ''} · 选择转单目标桌`
   if (props.mode === 'reserve_move') return '选择转预订目标空台'
   if (props.mode === 'transfer' || props.mode === 'move') return '选择转入空台'
@@ -37,11 +43,18 @@ function onCancel() {
     openReservedTableSheet(curr.value.id)
     return
   }
+  if (props.mode === 'topup_transfer') {
+    state.tdTargetTab = 1
+  }
   // 1.0.11 #3：转台/并台/联台/转单点击左上角返回键后直接回桌台详情，不再弹出台面调度
   renderTableDetailSheet()
 }
 
 function onPick(targetId: string) {
+  if (props.mode === 'topup_transfer' && curr.value && props.txnId) {
+    transferTopupToTable(curr.value.id, props.txnId, targetId, props.orderNo5 || '')
+    return
+  }
   if (props.mode === 'batch_transfer' && curr.value) {
     transferOrderBatch(curr.value.id, props.batchId ?? null, props.batchNo ?? null, props.orderNo5 || '', targetId, props.batchKey || '')
     return
@@ -70,7 +83,7 @@ function onPick(targetId: string) {
           <template v-if="list.length">
             <view v-for="t in list" :key="t.id" class="as-btn p-3 rounded-xl btn-dark text-center" :data-qa="'pick-target-' + t.id" @click="onPick(t.id)">
               <view class="font-display text-sm text-[#F3F4F8]">{{ t.id }}</view>
-              <view class="text-[10px] text-[#8E93A4]">{{ isBatchTransfer ? (t.status === 'empty' ? (t.area + ' · 空台') : (t.area + ' · 在座')) : t.area }}</view>
+              <view class="text-[10px] text-[#8E93A4]">{{ isTopupTransfer ? (t.area + ' · 在座') : isBatchTransfer ? (t.status === 'empty' ? (t.area + ' · 空台') : (t.area + ' · 在座')) : t.area }}</view>
             </view>
           </template>
           <view v-else class="col-span-3 py-6 text-center text-xs text-[#8E93A4]">暂无可选桌台</view>

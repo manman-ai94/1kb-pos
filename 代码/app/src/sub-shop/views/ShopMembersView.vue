@@ -110,6 +110,7 @@ watch(
   (list) => {
     levelDrafts.value = (list || []).map((lv: any) => ({
       ...lv,
+      deductMode: lv.deductMode != null ? Number(lv.deductMode) : 1,
       thresholdStr: String(lv.upgradeThreshold != null ? lv.upgradeThreshold : 0),
       discountStr: String(lv.discountRate != null ? lv.discountRate : 100),
     }))
@@ -409,6 +410,7 @@ function addNextLevel() {
     priceType: 0,
     discountRate: 100,
     discountStr: '100',
+    deductMode: 1,
     enabled: true,
   })
 }
@@ -446,6 +448,7 @@ async function saveLevels() {
     ...lv,
     upgradeThreshold: Math.max(0, Number(lv.thresholdStr) || 0),
     discountRate: Number(lv.discountStr),
+    deductMode: [1, 2, 3].includes(Number(lv.deductMode)) ? Number(lv.deductMode) : 1,
   }))
   await shopSaveMemberLevels(payload)
 }
@@ -457,6 +460,11 @@ function upgradeModeText(m: number) {
   if (m === 1) return '按累计充值'
   if (m === 2) return '按累计消费'
   return '仅手工调整'
+}
+function deductModeText(m: number) {
+  if (m === 2) return '优先赠送'
+  if (m === 3) return '按余额比例'
+  return '优先本金'
 }
 </script>
 
@@ -555,6 +563,20 @@ function upgradeModeText(m: number) {
                 <view class="text-[9.5px] text-[#7D8498]">折扣率%（100无折）</view>
                 <input :disabled="!isOwner" type="number" :value="lv.discountStr" class="w-full px-2 py-1.5 rounded-lg bg-[#08080C] border border-white/[0.08] font-mono-num text-xs text-[#F3F4F8]" @input="lv.discountStr = val($event)" />
               </view>
+            </view>
+            <view class="pt-1.5 border-t border-white/[0.05] space-y-1">
+              <view class="text-[9.5px] text-[#7D8498]">消费扣款顺序</view>
+              <view v-if="isOwner" class="grid grid-cols-3 gap-1.5">
+                <view
+                  v-for="opt in [{ v: 1, label: '优先本金' }, { v: 2, label: '优先赠送' }, { v: 3, label: '按余额比例' }]"
+                  :key="lv.levelCode + '-dm-' + opt.v"
+                  class="as-btn py-1.5 rounded-lg text-[10.5px] text-center"
+                  :class="(lv.deductMode || 1) === opt.v ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+                  :data-qa="'level-deduct-' + lv.levelCode + '-' + opt.v"
+                  @click="lv.deductMode = opt.v"
+                >{{ opt.label }}</view>
+              </view>
+              <view v-else class="text-[11px] text-[#CFD6E6]">{{ deductModeText(lv.deductMode || 1) }}</view>
             </view>
           </view>
 

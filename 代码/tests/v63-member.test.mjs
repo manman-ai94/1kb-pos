@@ -92,17 +92,18 @@ test('扣卡结账：先扣本金再扣赠送；看板上单列会员消费、�
   assert.deepEqual([c2.principalBalance, c2.giftBalance], [0, 5000 - 1800])
 })
 
-test('退款原路退回卡里：先退回赠送、再退回本金；原位全退也一样', async () => {
+test('退款原路退回卡里：1.5.0 #4 按原笔实扣等比差分退回；原位全退0分尾差', async () => {
   const c0 = await card('13800138842')
   const big = ok(await get(jie, '/bar/order/open-list'), '桌台').find((o) => o.paid === 45000)
   const info = ok(await get(jie, '/bar/pay/info', { orderId: big.id }), '取账')
   const pay = info.payments.find((x) => x.method === MEMBER)
   ok(await post(jie, '/bar/pay/refund', { paymentId: pay.id, amount: 2000, reason: '点多了', requestId: rid() }), '退 20')
   let c = await card('13800138842')
-  assert.deepEqual([c.principalBalance, c.giftBalance], [c0.principalBalance + 200, c0.giftBalance + 1800], '先把赠送的 18 退回，再退本金 2')
+  // 原笔实扣本金 43200 + 赠送 1800（比例 24:1），退 2000 按等比退本金 1920 + 赠送 80
+  assert.deepEqual([c.principalBalance, c.giftBalance], [c0.principalBalance + 1920, c0.giftBalance + 80], '按原笔实扣 432:18 等比退回本金 19.20 + 赠送 0.80')
   ok(await post(jie, '/bar/pay/refund', { paymentId: pay.id, amount: 43000, reason: '全退', requestId: rid() }), '剩下的全退')
   c = await card('13800138842')
-  assert.deepEqual([c.principalBalance, c.giftBalance], [43200, 5000], '回到扣这一笔之前')
+  assert.deepEqual([c.principalBalance, c.giftBalance], [43200, 5000], '回到扣这一笔之前（0分尾差）')
   // 流水：充值、扣卡两笔、退回两笔
   const txns = ok(await get(jie, '/bar/member/txns', { cardId: c.id }), '流水')
   assert.deepEqual(txns.map((x) => x.type).sort(), [1, 2, 2, 3, 3])
@@ -128,11 +129,11 @@ test('现金充值算进这一班的应有现金；撤回从应有现金里减�
   assert.equal(shift.report.cashTopup, 30000)
   assert.equal(shift.report.cashExpected, base + shift.report.cashIn + 30000)
   assert.equal(shift.report.member > 0, true, '交班单上会员卡扣卡单列')
-  // v1.1.3 #11（2A）：所有充完值的历史流水全面禁止撤回
-  assert.notEqual((await post(shou, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, 0, '2A：禁止撤回充值')
-  assert.notEqual((await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, 0, '2A：有退款权限也禁止撤回充值')
-  assert.equal((await card('13688993301')).balance, 33000, '余额保持不变')
-  assert.equal(ok(await get(A, '/bar/shift/current'), '店主看本班').report.cashTopup, 30000, '现金充值保持计入应有现金')
+  // 1.5.0 #6a：恢复安全受控的同营业日桌台撤销充值（需 owner || (canRefund && canCash)）
+  assert.equal((await post(shou, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, DENIED, '无退款权限的收银禁撤回充值')
+  ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() }), '同营业日双权员工撤回充值')
+  assert.equal((await card('13688993301')).balance, 0, '撤回后余额归零')
+  assert.equal(ok(await get(A, '/bar/shift/current'), '店主看本班').report.cashTopup, 0, '撤回后本班现金充值净额归零')
 })
 
 test('要"经手现金和挂账"；没开通用不了；别家店碰不到', async () => {

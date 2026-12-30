@@ -42,13 +42,13 @@ export async function memberSearch(q: string) {
   try { return (await Api.getMemberCards(q)).filter((c) => c.status === 0 || c.status == null).map(cardOf) } catch (e) { fail(e); return [] }
 }
 
-/** 1.0.5 Batch 4A（3A + 4A）：拉取当前结账单的会员卡 4 桶上限、推荐拆分与会员价省额预览 */
-export async function memberPreviewPayNow(cardId?: number | null): Promise<Api.MemberPayPreview | null> {
+/** 1.0.5 Batch 4A / 1.5.0 #3/#4：拉取当前结账单的会员卡 4 桶上限、等级扣款顺序、允许本金区间与推荐拆分预览（支持传入部分金额 amountFen 实时联动） */
+export async function memberPreviewPayNow(cardId?: number | null, amountFen?: number | null): Promise<Api.MemberPayPreview | null> {
   if (!P.orderId) return null
   try {
     const tid = state.activeTableId as any
     const itemIds = state.checkout.splitMode ? unpaidNormalItemIds(tid, true) : undefined
-    return await Api.memberPayPreview(P.orderId, cardId != null ? cardId : null, itemIds)
+    return await Api.memberPayPreview(P.orderId, cardId != null ? cardId : null, itemIds, amountFen != null ? amountFen : undefined)
   } catch (e) {
     return null
   }
@@ -193,11 +193,12 @@ export async function unredeemVoucherNow(couponId: number): Promise<boolean> {
   }
 }
 export const topupRid = ridKeeper()
-export async function memberTopupNow(f: { cardId?: number; phone?: string; name: string; principal: number; gift: number; method: string; payMethodId?: number; payMethodNum?: number; staff?: string; table?: string; presetId?: number }) {
+export async function memberTopupNow(f: { cardId?: number; phone?: string; name: string; principal: number; gift: number; method: string; payMethodId?: number; payMethodNum?: number; staff?: string; table?: string; tableOrderId?: number; presetId?: number }) {
   if (live.busy) return null
   const validPhone = f.phone && /^1\d{10}$/.test(f.phone) ? f.phone : ''
   if (!validPhone && !f.cardId) { showToast('请填完整的 11 位手机号', true); return null }
   if (!(f.principal >= 1)) { showToast('充值金额至少 1 元', true); return null }
+  const resolvedOrd = f.tableOrderId || (f.table && K.ordersByNo[f.table] && K.ordersByNo[f.table][0] ? K.ordersByNo[f.table][0].id : undefined)
   live.busy = true
   try {
     const txnId = await Api.memberTopup({
@@ -208,9 +209,10 @@ export async function memberTopupNow(f: { cardId?: number; phone?: string; name:
       gift: f.gift > 0 ? fen(f.gift) : undefined,
       payMethod: f.payMethodNum || METHOD[f.method] || 1,
       payMethodId: f.payMethodId || undefined,
-      // 0.6.4：充值算业绩。算给谁（选的那位员工，没选是操作的人）、在哪一桌充的（没有就是无桌散充）
+      // 0.6.4 / 1.5.0 #6b：业绩归属员工、关联桌号与强绑定在桌订单 ID
       staffId: (f.staff && K.staffByName[f.staff]) || undefined,
       tableNo: f.table || undefined,
+      tableOrderId: resolvedOrd || undefined,
       presetId: f.presetId && f.presetId > 0 ? Number(f.presetId) : undefined,
       requestId: topupRid.get(),
     })
@@ -237,8 +239,13 @@ export async function memberTxns(cardId: number) {
     }))
   } catch (e) { fail(e); return [] }
 }
-// 1.1.3 #11（2A）：会员储值历史流水全面禁止撤回，防收款后私自撤单跑单
-export const memberCanUndo = () => false
+// 1.5.0 #6a（K4 + P1-6）：恢复安全受控的桌台撤销充值权限判定（owner || (canRefund && canCash) 且非只读）
+export const memberCanUndo = () => {
+  if (!live.on) return true
+  const p: any = me.perms || {}
+  if ((me as any).readOnly || p.readOnly) return false
+  return !!(me.owner || p.owner || (p.canRefund && p.canCash))
+}
 export const undoRid = ridKeeper()
 // 撤回一笔充值。成了回这张卡最新的样子（余额变了）；看板上的今日充值、业绩排行跟着重取
 export async function memberUndoNow(txnId: number, phone: string) {
@@ -314,12 +321,14 @@ function hasForbiddenUnpaidItem(tid: string): boolean {
 }
 
 export const memberRid = ridKeeper()
-export async function memberPayNow(cardId: number, amountYuan: number, smsCode?: string) {
+export async function memberPayNow(cardId: number, amountYuan: number, smsCode?: string, fromPrincipalYuan?: number, fromGiftYuan?: number) {
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
   const autoClear = !!(state as any).autoClearAfterPay
   const isSplit = !!state.checkout.splitMode
+  const fromPFen = fromPrincipalYuan != null ? fen(fromPrincipalYuan) : undefined
+  const fromGFen = fromGiftYuan != null ? fen(fromGiftYuan) : undefined
   // Carbon P0-7：非按品分账时，仅当“本次扣款足以结清全部剩余待付 且 全部未付明细不含 B3 禁卡品”才走 keepOpenItems 标已付留桌；
   // 混单部分扣卡走整单 memberPay（不传 itemIds），天然保持 STATUS_OPEN 在座并执行整单 4 桶求解
   const canKeepOpenFull = !isSplit
@@ -330,7 +339,7 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
   live.busy = true
   try {
     if (keepOpenItems.length > 0) {
-      await Api.memberPay(P.orderId, cardId, fen(amountYuan), false, memberRid.get(), smsCode, true, keepOpenItems)
+      await Api.memberPay(P.orderId, cardId, fen(amountYuan), false, memberRid.get(), smsCode, true, keepOpenItems, fromPFen, fromGFen)
       memberRid.done()
       await loadPay()
       await refreshTables()
@@ -351,7 +360,7 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
       }
       return
     }
-    await Api.memberPay(P.orderId, cardId, fen(amountYuan), autoClear, memberRid.get(), smsCode, true)
+    await Api.memberPay(P.orderId, cardId, fen(amountYuan), autoClear, memberRid.get(), smsCode, true, undefined, fromPFen, fromGFen)
     memberRid.done()
     await afterMoney(tid, '会员卡', amountYuan)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) memberRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }

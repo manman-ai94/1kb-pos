@@ -235,9 +235,9 @@ test('⑥ 充值提成：改了充值提成比例，之后的充值按新比例�
   ok(await post(A, '/bar/perf/rule-save', { rateBp: 1000, products: [] }), '再存一次、不传充值提成：照上一版')
   assert.equal(ok(await get(A, '/bar/perf/rule'), '看规则').topupRateBp, 1000)
   await sleep(2000)
-  assert.notEqual((await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, 0, 'v1.1.3 2A：充值后禁止撤回')
+  ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() }), '1.5.0 #6a：当营业日双权员工撤回充值，按当初10%冲回')
   l = await line('阿杰')
-  assert.deepEqual([l.topupAmount, l.topupCommission], [300000, 5000 + 20000], '业绩和提成保持不变')
+  assert.deepEqual([l.topupAmount, l.topupCommission], [100000, 5000], '撤回2000后仅剩最初1000的5%提成50')
   for (const bad of [-50, 5050, 125]) assert.notEqual((await post(A, '/bar/perf/rule-save', { rateBp: 1000, topupRateBp: bad, products: [] })).code, 0, '充值提成比例 ' + bad)
 })
 

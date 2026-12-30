@@ -25,8 +25,8 @@ export const findMemberCard = (phone: string) => request<MemberCard | null>('GET
 export const findMemberCardByOrder = (orderId: number) => request<MemberCard | null>('GET', '/bar/member/find', { orderId })
 export const getMemberCards = (q?: string) => request<MemberCard[]>('GET', '/bar/member/list', q ? { q } : {})
 /** 充值（没有卡就建卡）。金额单位：分；payMethod 1 微信 2 支付宝 3 现金 */
-/** 0.6.4：staffId 是这笔充值的业绩算给谁（不传是操作的人）；tableNo 是在哪一桌充的（不传是无桌散充，排行里归到"吧台"） */
-export const memberTopup = (body: { cardId?: number; phone?: string; name?: string; principal: number; gift?: number; payMethod: number; payMethodId?: number; staffId?: number; tableNo?: string; presetId?: number; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
+/** 0.6.4 / 1.5.0 #6b：staffId 业绩归属；tableNo / tableOrderId 关联在桌订单 */
+export const memberTopup = (body: { cardId?: number; phone?: string; name?: string; principal: number; gift?: number; payMethod: number; payMethodId?: number; staffId?: number; tableNo?: string; tableOrderId?: number; presetId?: number; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
 /** 1.0.9 #22 & 1.0.10 昨日-24 会员列表新增会员 / 后台仅办卡（0 余额建卡，可选实体卡号 cardNo） */
 export const createMemberCard = (body: { phone: string; name?: string; cardNo?: string; levelCode?: string; priceType?: number; discountRate?: number }) =>
   request<number>('POST', '/bar/member/create', body)
@@ -63,6 +63,12 @@ export interface MemberTxn {
 export const getMemberTxns = (cardId: number) => request<MemberTxn[]>('GET', '/bar/member/txns', { cardId })
 /** 撤回一笔充值：卡里的本金、赠送都还够这一笔才撤得了；业绩和提成冲回原归属员工。要能经手现金，还要有退款权限 */
 export const memberTopupUndo = (txnId: number, reason?: string, requestId?: string) => request<number>('POST', '/bar/member/topup-undo', { txnId, reason: reason || undefined, requestId: requestId || undefined })
+/** 1.5.0 #6b 充值单转单至其他在桌订单（需 canCash，仅当营业日未撤销未日结） */
+export const transferTopupTable = (txnId: number, targetOrderId: number) =>
+  request<boolean>('POST', '/bar/member/topup/transfer-table', { txnId, targetOrderId })
+/** 1.5.0 #6c/#6d 修改充值单下单人（operatorId）或业绩归属（staffId） */
+export const updateTopupStaff = (body: { txnId: number; operatorId?: number; staffId?: number }) =>
+  request<boolean>('POST', '/bar/member/topup/update-staff', body)
 export interface TableTopup {
   id: number
   cardId: number
@@ -74,12 +80,19 @@ export interface TableTopup {
   payMethod: number | null
   payMethodId?: number | null
   payMethodName?: string | null
+  operatorId?: number | null
+  operatorName?: string | null
   staffId: number | null
   staffName: string | null
   tableNo: string | null
+  tableOrderId?: number | null
   operatedAt: number
   /** 0.9.0 #1 是否已撤销（充值页签灰化划杠留痕） */
   undone?: boolean
+  /** 0 正常 1 通道退款中 2 已撤销 */
+  undoStatus?: number
+  /** 1.5.0 Carbon P1-2：隐藏充值金额岗位遮罩标记 */
+  amountMasked?: boolean
 }
 export const getTodayTopups = (tableNo?: string) =>
   request<TableTopup[]>('GET', '/bar/member/today-topups', tableNo ? { tableNo } : {})
@@ -91,7 +104,7 @@ export const sendSmsCode = (phone: string, scene?: string, cardId?: number) =>
   })
 export const verifySmsCode = (phone: string, code: string, scene?: string) =>
   request<boolean>('POST', '/bar/member/sms-verify', { phone, code, scene: scene || 'member_pay' })
-export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string, smsCode?: string, requireSms?: boolean, itemIds?: number[]) =>
+export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string, smsCode?: string, requireSms?: boolean, itemIds?: number[], fromPrincipal?: number, fromGift?: number) =>
   request<number>('POST', '/bar/member/pay', {
     orderId, cardId, amount,
     clearTable: clearTable || undefined,
@@ -99,6 +112,8 @@ export const memberPay = (orderId: number, cardId: number, amount: number, clear
     smsCode: smsCode || undefined,
     requireSms: requireSms ? true : undefined,
     itemIds: itemIds && itemIds.length ? itemIds : undefined,
+    fromPrincipal: fromPrincipal != null ? fromPrincipal : undefined,
+    fromGift: fromGift != null ? fromGift : undefined,
   })
 
 /** 1.0.5 Batch 4A（3A 结账动态会员价）：绑定/取消绑定会员卡启用动态会员价（cardId 传 null 取消） */
@@ -119,6 +134,9 @@ export interface MemberPayPreview {
   b3: number
   pUsed: number
   gUsed: number
+  deductMode?: number
+  minPrincipal?: number
+  maxPrincipal?: number
   defaultFromPrincipal: number
   defaultFromGift: number
   hasForbidden: boolean
@@ -128,11 +146,12 @@ export interface MemberPayPreview {
   potentialMemberPriceOff: number
   rejectReason: string | null
 }
-export const memberPayPreview = (orderId: number, cardId?: number | null, itemIds?: number[]) =>
+export const memberPayPreview = (orderId: number, cardId?: number | null, itemIds?: number[], amount?: number | null) =>
   request<MemberPayPreview>('GET', '/bar/member/pay-preview', {
     orderId,
     cardId: cardId != null ? cardId : undefined,
     itemIds: itemIds && itemIds.length ? itemIds.join(',') : undefined,
+    amount: amount != null ? amount : undefined,
   })
 
 /** 桌台页一次取齐：所有还占着桌、没结清的单的详情（每一张跟 getOrder 回的一样）。0.6.0-Prep 加的，省得一张单调一次 */
@@ -256,6 +275,8 @@ export interface MemberLevel {
   priceType: number
   /** 100 不打折 90 九折 */
   discountRate: number
+  /** 1.5.0 #3 消费扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
+  deductMode?: number
   enabled?: boolean
 }
 export const getMemberLevels = () => request<MemberLevel[]>('GET', '/bar/member/levels')

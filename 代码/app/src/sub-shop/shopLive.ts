@@ -1349,6 +1349,7 @@ export async function loadShopMembers(q?: string) {
       upgradeThreshold: yuan(lv.upgradeThreshold || 0),
       priceType: Number(lv.priceType || 0),
       discountRate: lv.discountRate != null ? Number(lv.discountRate) : 100,
+      deductMode: lv.deductMode != null ? Number(lv.deductMode) : 1,
       enabled: lv.enabled !== false,
     }))
     s.membersReady = true
@@ -1367,6 +1368,7 @@ export async function shopSaveMemberLevels(levels: any[]) {
       upgradeThreshold: fen(Math.max(0, Number(lv.upgradeThreshold) || 0)),
       priceType: Number(lv.priceType || 0),
       discountRate: Math.max(10, Math.min(100, Math.round(Number(lv.discountRate) || 100))),
+      deductMode: [1, 2, 3].includes(Number(lv.deductMode)) ? Number(lv.deductMode) : 1,
       enabled: lv.enabled !== false,
     }))
     await Api.saveMemberLevels(payload)

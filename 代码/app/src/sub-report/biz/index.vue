@@ -4,6 +4,7 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import { me, view, noteShift } from '@/utils/session'
 import { isMoneyMasked } from '@/utils/devicePrefs'
 import { ridKeeper } from '@/utils/rid'
+import { memberTopupUndo } from '@/api/bar/member'
 import {
   getBizReport,
   getEodCheck,
@@ -58,7 +59,31 @@ const eodCashOpen = ref(false)
 const eodCashInput = ref('')
 const eodResult = ref<EodCloseResp | null>(null)
 const eodClosingTxnId = ref<number | null>(null)
+const eodUndoingTxnId = ref<number | null>(null)
 const eodRid = ridKeeper()
+
+const canContinueMemberUndo = computed(() =>
+  me.loaded && !me.readOnly && (me.owner || !!(me.perms && me.perms.canRefund && me.perms.canCash)),
+)
+
+async function onContinueMemberUndo(txnId: number) {
+  if (!txnId || eodUndoingTxnId.value) return
+  if (!canContinueMemberUndo.value) {
+    toast('需店主或具备退款与收银权限人员发起继续退款')
+    return
+  }
+  eodUndoingTxnId.value = txnId
+  try {
+    await memberTopupUndo(txnId, '日结前继续通道退款', `eod-undo-${txnId}`)
+    toast('通道原路退款已完成，正在复核日结体检')
+    await runEodCheck(true)
+  } catch (e: any) {
+    toast((e && e.message) || '继续退款失败，请稍后重试')
+    await runEodCheck(true)
+  } finally {
+    eodUndoingTxnId.value = null
+  }
+}
 
 const canDoEod = computed(() =>
   me.loaded && !me.readOnly && !(me.owner && !view.ownOrPhone)
@@ -984,6 +1009,12 @@ onShow(() => {
                     data-qa="eod-close-topup"
                     @click.stop="onCloseChannelIntent(tp.id)"
                   >{{ eodClosingTxnId === tp.id ? '同步中…' : '同步/关单' }}</view>
+                  <view
+                    v-else-if="tp.source === 'member_undo' && canContinueMemberUndo"
+                    class="rp-blk-act-btn"
+                    data-qa="eod-continue-member-undo"
+                    @click.stop="onContinueMemberUndo(tp.id)"
+                  >{{ eodUndoingTxnId === tp.id ? '续退中…' : '继续退款' }}</view>
                   <text v-else-if="tp.source === 'channel_orphan'" class="rp-blk-row-r rp-val-crimson">{{ canRefundOrphan ? '去工作台退回 ›' : (canViewOrphan ? '去工作台查看 ›' : '需退款权限') }}</text>
                   <text v-else-if="tp.source === 'channel_refund'" class="rp-blk-row-r">对账中</text>
                   <text v-else class="rp-blk-row-r">查看 ›</text>

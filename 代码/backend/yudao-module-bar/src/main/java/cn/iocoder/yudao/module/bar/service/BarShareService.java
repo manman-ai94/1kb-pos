@@ -273,7 +273,7 @@ public class BarShareService {
     }
 
     public static Replay replay(BarOrderSettleDO s, List<BarRefundDO> refunds, Map<Long, List<BarRefundItemDO>> lines,
-                                Map<Long, BarPaymentDO> payments, Map<Long, List<int[]>> memberBacksByPayment) {
+                                Map<Long, BarPaymentDO> payments, Map<Long, List<BarMemberHook.MemberBack>> memberBacksByPayment) {
         Split split = split(s);
         Map<Long, Integer> deducted = new HashMap<>();
         // 杯账：每一行按杯退过几杯、多少钱（见类开头第三部分）
@@ -294,7 +294,8 @@ public class BarShareService {
         Map<Long, Map<Long, Integer>> perfCumulative = new LinkedHashMap<>();
         List<BarRefundDO> sorted = new ArrayList<>(refunds == null ? List.of() : refunds);
         sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));
-        // Carbon P1-6：为每笔结清后会员卡退款精准匹配对应 BarMemberTxnDO(TYPE_BACK) 真实退回的 {本金, 赠金}
+        // Carbon P1-6 & 1.5.0 Carbon P0-2：为每笔结清后会员卡退款精准匹配对应 BarMemberTxnDO(TYPE_BACK) 真实退回的 {本金, 赠金}；
+        // 优先按 refTxnId == bar_refund.id 精确 1:1 绑定（彻底免疫反结账重结后尾下标错位倒算），仅对 refTxnId == null 历史老行回退尾偏移匹配
         Map<Long, int[]> exactBackByRefundId = new HashMap<>();
         if (!plain && memberBacksByPayment != null && !memberBacksByPayment.isEmpty()) {
             Map<Long, List<BarRefundDO>> memRefsByPay = new HashMap<>();
@@ -304,21 +305,44 @@ public class BarShareService {
                 }
             }
             for (Map.Entry<Long, List<BarRefundDO>> e : memRefsByPay.entrySet()) {
-                List<int[]> backs = memberBacksByPayment.get(e.getKey());
+                List<BarMemberHook.MemberBack> backs = memberBacksByPayment.get(e.getKey());
                 List<BarRefundDO> rList = e.getValue();
-                if (backs != null && backs.size() >= rList.size()) {
-                    int offset = backs.size() - rList.size();
+                if (backs == null || backs.isEmpty()) {
+                    continue;
+                }
+                Map<Long, BarMemberHook.MemberBack> byRefId = new HashMap<>();
+                List<BarMemberHook.MemberBack> legacyBacks = new ArrayList<>();
+                for (BarMemberHook.MemberBack b : backs) {
+                    if (b == null) continue;
+                    if (b.refTxnId() != null) {
+                        byRefId.putIfAbsent(b.refTxnId(), b);
+                    } else {
+                        legacyBacks.add(b);
+                    }
+                }
+                List<BarRefundDO> unmatched = new ArrayList<>();
+                for (BarRefundDO r : rList) {
+                    BarMemberHook.MemberBack exact = byRefId.get(r.getId());
+                    if (exact != null && exact.principal() + exact.gift() == nz(r.getAmount())) {
+                        exactBackByRefundId.put(r.getId(), new int[]{exact.principal(), exact.gift()});
+                    } else {
+                        unmatched.add(r);
+                    }
+                }
+                if (!unmatched.isEmpty() && legacyBacks.size() >= unmatched.size()) {
+                    int offset = legacyBacks.size() - unmatched.size();
                     boolean allMatch = true;
-                    for (int i = 0; i < rList.size(); i++) {
-                        int[] bg = backs.get(offset + i);
-                        if (bg == null || bg.length < 2 || bg[0] + bg[1] != nz(rList.get(i).getAmount())) {
+                    for (int i = 0; i < unmatched.size(); i++) {
+                        BarMemberHook.MemberBack bg = legacyBacks.get(offset + i);
+                        if (bg == null || bg.principal() + bg.gift() != nz(unmatched.get(i).getAmount())) {
                             allMatch = false;
                             break;
                         }
                     }
                     if (allMatch) {
-                        for (int i = 0; i < rList.size(); i++) {
-                            exactBackByRefundId.put(rList.get(i).getId(), backs.get(offset + i));
+                        for (int i = 0; i < unmatched.size(); i++) {
+                            BarMemberHook.MemberBack bg = legacyBacks.get(offset + i);
+                            exactBackByRefundId.put(unmatched.get(i).getId(), new int[]{bg.principal(), bg.gift()});
                         }
                     }
                 }
@@ -462,8 +486,8 @@ public class BarShareService {
         return replay(s, refunds, linesOf(refunds), paymentsOf(refunds), memberRefundBacksOf(refunds));
     }
 
-    /** Carbon P1-6：批量拉取这批退款关联的会员卡 TYPE_BACK 实退 {本金, 赠金} 明细 */
-    public Map<Long, List<int[]>> memberRefundBacksOf(Collection<BarRefundDO> refunds) {
+    /** Carbon P1-6 & 1.5.0 Carbon P0-2：批量拉取这批退款关联的会员卡 TYPE_BACK 实退 {refTxnId, 本金, 赠金} 明细 */
+    public Map<Long, List<BarMemberHook.MemberBack>> memberRefundBacksOf(Collection<BarRefundDO> refunds) {
         if (refunds == null || refunds.isEmpty()) {
             return Map.of();
         }

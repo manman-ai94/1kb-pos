@@ -7,7 +7,7 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import { getSession, me, view } from '@/utils/session'
 import { isMoneyMasked, enforceColdStartPublicLock } from '@/utils/devicePrefs'
 import { loadMe } from '@/api/bar/auth'
-import { queryMemberTxns, type MemberTxnQueryRow } from '@/api/bar/member'
+import { queryMemberTxns, memberTopupUndo, type MemberTxnQueryRow } from '@/api/bar/member'
 import { getOrder, getStaffOptions, getTables } from '@/api/bar/tables'
 import { fmtFen, shiftYmd, bizTodayYmd, diffDaysYmd } from '../api/report'
 
@@ -56,6 +56,32 @@ const detailRow = ref<MemberTxnQueryRow | null>(null)
 const detailOrder = ref<any>(null)
 const detailOrderLoading = ref(false)
 const detailOrderErr = ref('')
+const continuingUndo = ref(false)
+
+const canContinueMemberUndo = computed<boolean>(() =>
+  me.loaded && !me.readOnly && (me.owner || !!(me.perms && me.perms.canRefund && me.perms.canCash)),
+)
+
+async function onContinueUndoingDetail() {
+  const row = detailRow.value
+  if (!row || !row.id || continuingUndo.value) return
+  if (!canContinueMemberUndo.value) {
+    toast('需店主或具备退款与收银权限')
+    return
+  }
+  continuingUndo.value = true
+  try {
+    await memberTopupUndo(row.id, '会员流水页继续通道退款', `mtxn-undo-${row.id}`)
+    toast('通道原路退款已完成')
+    detailRow.value = null
+    await doQuery()
+  } catch (e: any) {
+    toast((e && e.message) || '继续退款失败，请稍后重试')
+    await doQuery()
+  } finally {
+    continuingUndo.value = false
+  }
+}
 
 let querySeq = 0
 let detailSeq = 0
@@ -707,10 +733,17 @@ onShow(() => {
 
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="mt-sheet-scroll" style="height:0;min-height:0;">
           <view class="mt-sheet-body">
-            <!-- 通道退款中提示 -->
+            <!-- 通道退款中提示（1.5.0 Helium P1-3 + Carbon P1-3：支持跨营业日直接发起原路续退解阻日结） -->
             <view v-if="isUndoing(detailRow)" class="mt-undoing-box" data-qa="member-txn-detail-undoing">
               <text class="mt-undoing-t">撤回退款中</text>
               <text class="mt-undoing-d">该笔扫码充值正处于支付通道原路退回处理中，卡内对应余额已预扣冻结防双花。</text>
+              <view
+                v-if="canContinueMemberUndo"
+                class="mt-tag-mini mt-tag-red"
+                style="align-self:flex-start;margin-top:6px;padding:5px 12px;font-size:11px;border-radius:999px;"
+                data-qa="member-txn-continue-undo"
+                @click="onContinueUndoingDetail()"
+              >{{ continuingUndo ? '续退处理中…' : '继续原路退款' }}</view>
             </view>
 
             <!-- 本次交易变动 -->

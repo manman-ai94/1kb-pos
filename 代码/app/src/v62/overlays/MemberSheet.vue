@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, checkoutOrderId, checkoutLost, calcCheckoutMetrics, shopCan, fetchPayMethods, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherBatchNow, loadPay } from '../live'
+import { live, checkoutOrderId, checkoutLost, calcCheckoutMetrics, shopCan, fetchPayMethods, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherBatchNow, loadPay } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import { payNormal, recordPartialTender } from '../logic/checkout'
@@ -29,6 +29,12 @@ const state = coreState as any
 
 const initTable = props.table || ''
 const initStaff = props.staff || state.currentStaff || '自来客'
+// 1.5.0 Helium P2-4：打开弹窗即快照当前桌台的 _orderId，防止打开期间翻台误绑新订单
+const initTableOrderId: number | undefined = (() => {
+  if (!initTable) return undefined
+  const hit = (state.tables || []).find((x: any) => x.id === initTable)
+  return hit && hit._orderId ? Number(hit._orderId) : undefined
+})()
 
 const staff = ref<string>(initStaff === '未认领' ? (state.currentStaff || '自来客') : initStaff)
 const staffQuery = ref<string>('')
@@ -61,17 +67,8 @@ function ensureDemoCards(): any[] {
 const showTx = ref(false)
 const txns = ref<any[]>([])
 const confirmId = ref(0)
-const canUndo = computed(() => (live.on ? memberCanUndo() : true))
 async function loadTx() { txns.value = live.on && picked.value ? await memberTxns(picked.value.id) : [] }
 async function toggleTx() { showTx.value = !showTx.value; confirmId.value = 0; if (showTx.value) await loadTx() }
-async function undo(t: any) {
-  if (!live.on) return
-  const c = await memberUndoNow(t.id, picked.value.phone)
-  confirmId.value = 0
-  if (c) { picked.value = c; cards.value = [c] }
-  await loadTx()
-  if (props.mode === 'pay') await refreshPayPreview()
-}
 
 const q = ref('')
 const cards = ref<any[]>([])
@@ -452,18 +449,218 @@ const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 const fullPhone = computed(() => /^1\d{10}$/.test(q.value.trim()))
 const pri = computed(() => Number(amount.value) || 0)
 const gif = computed(() => Number(gift.value) || 0)
-// 0.8.0 #13 & 1.0.5 Batch 4A（3A 会员价 + 4A 4 桶上限）：实时拉取后端权威预览，绝不让吧员自己算桶
+// 0.8.0 #13 & 1.0.5 Batch 4A & 1.5.0 #3/#4（会员价 + 四桶限卡 + 等级扣款顺序 + 手填扣本金/扣赠金实时联动）
 const payAmtInput = ref<string>('')
 const payPreview = ref<any>(null)
+const fromPrincipalInput = ref<string>('')
+const fromGiftInput = ref<string>('')
+const manualSplitEdited = ref<boolean>(false)
+const previewPending = ref<boolean>(false)
+const previewError = ref<boolean>(false)
+const previewTargetFen = ref<number | null>(null)
 let previewSeq = 0
-async function refreshPayPreview() {
-  if (!live.on || !paying.value) { payPreview.value = null; return }
-  const seq = ++previewSeq
-  const res = await memberPreviewPayNow(picked.value ? picked.value.id : null)
-  if (seq !== previewSeq) return
-  payPreview.value = res
-  if (picked.value) syncPayAmtDefault()
+let splitEditGen = 0
+let amtPreviewTimer: ReturnType<typeof setTimeout> | null = null
+function cancelAmtPreviewTimer() {
+  if (amtPreviewTimer) {
+    clearTimeout(amtPreviewTimer)
+    amtPreviewTimer = null
+  }
+  // 1.5.0 Carbon P1-5 R2：递增 previewSeq 同步作废已在途旧 refreshPayPreview 回包，杜绝切卡或防抖期旧包覆写用户输入
+  previewSeq++
+  previewPending.value = false
 }
+onUnmounted(() => { cancelAmtPreviewTimer() })
+
+function fenToStr(f: number): string {
+  const safe = Math.max(0, Math.round(Number(f) || 0))
+  return safe % 100 === 0 ? String(safe / 100) : (safe / 100).toFixed(2).replace(/0$/, '')
+}
+function yuanToFen(s: string): number {
+  const n = Number(s)
+  if (!Number.isFinite(n)) return -1
+  return Math.round(n * 100)
+}
+function computeLocalOptimisticSplit(tFen: number): [number, number] {
+  if (!picked.value || tFen <= 0) return [0, 0]
+  const pAvail = Math.max(0, Math.round((Number(picked.value.principal) || 0) * 100))
+  const gAvail = Math.max(0, Math.round((Number(picked.value.gift) || 0) * 100))
+  const dm = Number((payPreview.value && payPreview.value.deductMode) || 1)
+  if (dm === 2) {
+    const g = Math.min(gAvail, tFen)
+    return [Math.min(pAvail, tFen - g), g]
+  }
+  if (dm === 3 && pAvail + gAvail > 0) {
+    const pMin = Math.max(0, tFen - gAvail)
+    const pMax = Math.min(tFen, pAvail)
+    const raw = Math.round((tFen * pAvail) / (pAvail + gAvail))
+    const p = Math.max(pMin, Math.min(pMax, raw))
+    return [p, tFen - p]
+  }
+  const p = Math.min(pAvail, tFen)
+  return [p, Math.min(gAvail, tFen - p)]
+}
+function syncSplitFromPreview(res: any, targetYuan?: number) {
+  manualSplitEdited.value = false
+  if (live.on && res && res.maxPayable > 0 && !res.rejectReason) {
+    fromPrincipalInput.value = fenToStr(Number(res.defaultFromPrincipal || 0))
+    fromGiftInput.value = fenToStr(Number(res.defaultFromGift || 0))
+    return
+  }
+  if (!live.on && picked.value) {
+    const tFen = Math.max(0, Math.round((targetYuan != null ? targetYuan : maxTake.value) * 100))
+    const [pFen, gFen] = computeLocalOptimisticSplit(tFen)
+    fromPrincipalInput.value = fenToStr(pFen)
+    fromGiftInput.value = fenToStr(gFen)
+    return
+  }
+  fromPrincipalInput.value = ''
+  fromGiftInput.value = ''
+}
+async function refreshPayPreview(overrideAmountFen?: number | null, reqSplitGen?: number) {
+  if (!live.on || !paying.value) {
+    cancelAmtPreviewTimer()
+    payPreview.value = null
+    previewError.value = false
+    previewTargetFen.value = null
+    return
+  }
+  const seq = ++previewSeq
+  const baseSplitGen = reqSplitGen != null ? reqSplitGen : splitEditGen
+  previewPending.value = true
+  const res = await memberPreviewPayNow(picked.value ? picked.value.id : null, overrideAmountFen != null ? overrideAmountFen : null)
+  if (seq !== previewSeq) return
+  previewPending.value = false
+  // 1.5.0 Helium P1-4：预览请求失败时严禁清空 payPreview 回退无四桶约束模式，置 previewError 禁止盲提交
+  if (!res) {
+    previewError.value = true
+    return
+  }
+  previewError.value = false
+  payPreview.value = res
+  const resolvedFen = overrideAmountFen != null ? overrideAmountFen : Math.max(0, Number(res.maxPayable || 0))
+  previewTargetFen.value = resolvedFen
+  if (picked.value) {
+    if (overrideAmountFen == null) {
+      syncPayAmtDefault()
+      syncSplitFromPreview(res)
+      return
+    }
+    // 1.5.0 Helium P1-4 + Carbon P1-5：若在途期间用户已手填合法拆扣且仍在最新 [minPrincipal, maxPrincipal] 内，保留用户手填不覆盖
+    if (manualSplitEdited.value && splitEditGen > baseSplitGen && !res.rejectReason) {
+      const pFen = fromPrincipalInput.value.trim() === '' ? 0 : yuanToFen(fromPrincipalInput.value)
+      const gFen = fromGiftInput.value.trim() === '' ? 0 : yuanToFen(fromGiftInput.value)
+      const minP = res.minPrincipal != null ? Number(res.minPrincipal) : 0
+      const maxP = res.maxPrincipal != null ? Number(res.maxPrincipal) : resolvedFen
+      if (pFen >= 0 && gFen >= 0 && pFen + gFen === resolvedFen && pFen >= minP && pFen <= maxP) {
+        return
+      }
+    }
+    syncSplitFromPreview(res, overrideAmountFen / 100)
+  }
+}
+const deductModeLabel = computed(() => {
+  const m = Number((payPreview.value && payPreview.value.deductMode) || 1)
+  if (m === 2) return '优先赠送'
+  if (m === 3) return '按余额比例'
+  return '优先本金'
+})
+function onPayAmtChange(rawStr: string) {
+  payAmtInput.value = rawStr
+  manualSplitEdited.value = false
+  cancelAmtPreviewTimer()
+  const raw = Number(rawStr)
+  if (!picked.value || !Number.isFinite(raw) || raw <= 0) {
+    fromPrincipalInput.value = ''
+    fromGiftInput.value = ''
+    if (live.on && picked.value && !payPreview.value) {
+      refreshPayPreview(0)
+    }
+    return
+  }
+  const reqFen = Math.round(raw * 100)
+  if (!live.on) {
+    syncSplitFromPreview(null, Math.min(maxTake.value, reqFen / 100))
+    return
+  }
+  if (reqFen > Math.round(maxTake.value * 100)) {
+    if (!payPreview.value) {
+      refreshPayPreview(0)
+    }
+    return
+  }
+  // 1.5.0 Carbon P1-5：按键瞬间先做本地预拆算消除 150ms+RTT 红字闪烁，随后以服务端四桶预览为准
+  const [optP, optG] = computeLocalOptimisticSplit(reqFen)
+  fromPrincipalInput.value = fenToStr(optP)
+  fromGiftInput.value = fenToStr(optG)
+  previewPending.value = true
+  const snapGen = splitEditGen
+  amtPreviewTimer = setTimeout(() => {
+    amtPreviewTimer = null
+    refreshPayPreview(reqFen, snapGen)
+  }, 150)
+}
+function pickFullPayAmt() {
+  cancelAmtPreviewTimer()
+  payAmtInput.value = String(maxTake.value)
+  manualSplitEdited.value = false
+  if (live.on) {
+    const tFen = Math.round(maxTake.value * 100)
+    const [optP, optG] = computeLocalOptimisticSplit(tFen)
+    fromPrincipalInput.value = fenToStr(optP)
+    fromGiftInput.value = fenToStr(optG)
+    refreshPayPreview(tFen, splitEditGen)
+  } else {
+    syncSplitFromPreview(null, maxTake.value)
+  }
+}
+function onFromPrincipalInput(rawStr: string) {
+  fromPrincipalInput.value = rawStr
+  manualSplitEdited.value = true
+  splitEditGen++
+  const tFen = Math.round(take.value * 100)
+  const pFen = yuanToFen(rawStr)
+  if (pFen >= 0 && pFen <= tFen) {
+    fromGiftInput.value = fenToStr(tFen - pFen)
+  }
+}
+function onFromGiftInput(rawStr: string) {
+  fromGiftInput.value = rawStr
+  manualSplitEdited.value = true
+  splitEditGen++
+  const tFen = Math.round(take.value * 100)
+  const gFen = yuanToFen(rawStr)
+  if (gFen >= 0 && gFen <= tFen) {
+    fromPrincipalInput.value = fenToStr(tFen - gFen)
+  }
+}
+const splitMinP = computed(() => (live.on && payPreview.value && payPreview.value.minPrincipal != null ? Number(payPreview.value.minPrincipal) : 0))
+const splitMaxP = computed(() => {
+  if (live.on && payPreview.value && payPreview.value.maxPrincipal != null) return Number(payPreview.value.maxPrincipal)
+  const tFen = Math.round(take.value * 100)
+  const pAvail = picked.value ? Math.round((Number(picked.value.principal) || 0) * 100) : 0
+  return Math.min(tFen, pAvail)
+})
+const splitValidationError = computed(() => {
+  if (!picked.value || maxTake.value <= 0 || take.value <= 0 || payAmtOver.value) return ''
+  if (live.on && previewError.value) return '扣款限额预览失败，请重选会员卡或稍后重试'
+  const tFen = Math.round(take.value * 100)
+  const pFen = fromPrincipalInput.value.trim() === '' ? 0 : yuanToFen(fromPrincipalInput.value)
+  const gFen = fromGiftInput.value.trim() === '' ? 0 : yuanToFen(fromGiftInput.value)
+  if (pFen < 0 || gFen < 0) return '扣本金与扣赠送金额不能为负数'
+  if (pFen + gFen !== tFen) return `扣本金与扣赠送之和须等于本次扣款 ${fmt(take.value)}`
+  const pAvail = Math.round((Number(picked.value.principal) || 0) * 100)
+  const gAvail = Math.round((Number(picked.value.gift) || 0) * 100)
+  if (pFen > pAvail) return `扣本金超出卡内本金余额（可用 ${fmt(picked.value.principal)}）`
+  if (gFen > gAvail) return `扣赠送超出卡内赠送余额（可用 ${fmt(picked.value.gift)}）`
+  if (live.on && !previewPending.value && payPreview.value && !payPreview.value.rejectReason
+      && (previewTargetFen.value == null || previewTargetFen.value === tFen)) {
+    if (pFen < splitMinP.value || pFen > splitMaxP.value) {
+      return `按本单限卡规则，扣本金须在 ${fmt(splitMinP.value / 100)} ~ ${fmt(splitMaxP.value / 100)} 之间`
+    }
+  }
+  return ''
+})
 const effDue = computed(() => {
   if (live.on && payPreview.value && payPreview.value.due != null) {
     return Math.round(Number(payPreview.value.due)) / 100
@@ -490,6 +687,7 @@ const memPriceOffYuan = computed(() => (payPreview.value ? Math.round(Number(pay
 const memPotentialOffYuan = computed(() => (payPreview.value ? Math.round(Number(payPreview.value.potentialMemberPriceOff || 0)) / 100 : 0))
 async function toggleMemberPrice(enable: boolean) {
   if (enable && !picked.value) return
+  cancelAmtPreviewTimer()
   const ok = await memberApplyPriceNow(enable ? picked.value.id : null)
   if (ok) await refreshPayPreview()
 }
@@ -505,10 +703,12 @@ const take = computed(() => {
 })
 function syncPayAmtDefault() {
   payAmtInput.value = maxTake.value > 0 ? String(maxTake.value) : ''
+  if (!live.on) syncSplitFromPreview(null, maxTake.value)
 }
 
 async function search() {
   userInteractedSearch = true
+  cancelAmtPreviewTimer()
   payCouponConfirmOpen.value = false
   payCouponConfirmGroup.value = null
   const k = q.value.trim()
@@ -522,6 +722,8 @@ async function search() {
   picked.value = cards.value.length === 1 ? cards.value[0] : null
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
+  payPreview.value = null
+  fromPrincipalInput.value = ''; fromGiftInput.value = ''; manualSplitEdited.value = false; previewError.value = false; previewTargetFen.value = null
   if (picked.value) {
     name.value = picked.value.name || ''
     syncPayAmtDefault()
@@ -544,6 +746,7 @@ async function search() {
 
 function pick(c: any) {
   userInteractedSearch = true
+  cancelAmtPreviewTimer()
   payCouponConfirmOpen.value = false
   payCouponConfirmGroup.value = null
   couponSeq++
@@ -555,6 +758,8 @@ function pick(c: any) {
   name.value = c.name || ''
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
+  payPreview.value = null
+  fromPrincipalInput.value = ''; fromGiftInput.value = ''; manualSplitEdited.value = false; previewError.value = false; previewTargetFen.value = null
   syncPayAmtDefault()
   refreshPayPreview()
   if (paying.value) loadPayCoupons(c.phone && /^1\d{10}$/.test(String(c.phone)) ? String(c.phone) : q.value)
@@ -562,6 +767,7 @@ function pick(c: any) {
 
 function onPhoneInput(e: any) {
   userInteractedSearch = true
+  cancelAmtPreviewTimer()
   payCouponConfirmOpen.value = false
   payCouponConfirmGroup.value = null
   previewSeq++
@@ -573,6 +779,11 @@ function onPhoneInput(e: any) {
   smsHint.value = ''
   payAmtInput.value = ''
   payPreview.value = null
+  fromPrincipalInput.value = ''
+  fromGiftInput.value = ''
+  manualSplitEdited.value = false
+  previewError.value = false
+  previewTargetFen.value = null
   payCoupons.value = []
   payCouponPhone.value = ''
   payCouponsLoading.value = false
@@ -628,7 +839,11 @@ async function topup() {
     const pickedPresetId = pickedPreset && pickedPreset.id ? Number(pickedPreset.id) : undefined
     const expectedCoupons = (selectedPresetCoupons.value || []).reduce((s: number, gc: any) => s + Math.max(1, Number(gc.quantity) || 1), 0)
     const selPm = selectedTopupOpt.value
-    const c = await memberTopupNow({ cardId: pickedId || undefined, phone: phone || undefined, name: name.value.trim(), principal: pri.value, gift: gif.value, method: selPm.key, payMethodId: selPm.id, payMethodNum: selPm.legacyMethod, staff: useStaff, table: tableSel.value, presetId: pickedPresetId })
+    const selTblObj = tableSel.value ? (state.tables || []).find((x: any) => x.id === tableSel.value) : null
+    const snapOrderId = tableSel.value === initTable && initTableOrderId
+      ? initTableOrderId
+      : (selTblObj && selTblObj._orderId ? Number(selTblObj._orderId) : undefined)
+    const c = await memberTopupNow({ cardId: pickedId || undefined, phone: phone || undefined, name: name.value.trim(), principal: pri.value, gift: gif.value, method: selPm.key, payMethodId: selPm.id, payMethodNum: selPm.legacyMethod, staff: useStaff, table: tableSel.value, tableOrderId: snapOrderId, presetId: pickedPresetId })
     if (c) {
       if ((c as any).balance != null) { picked.value = c; cards.value = [c] }
       amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
@@ -749,12 +964,23 @@ async function topup() {
 async function confirmMemberPay() {
   if (redeemingBusy.value) return
   if (!picked.value || maxTake.value <= 0) return
+  if (live.on && previewPending.value) return showToast('正在校验扣款限额，请稍候', true)
+  if (live.on && previewError.value) return showToast('扣款限额校验失败，请重新选卡后再试', true)
   if (payAmtOver.value) return showToast(`扣款金额不能超过 ${fmt(maxTake.value)}`, true)
   if (take.value <= 0) return showToast('请输入大于 0 的扣款金额', true)
+  if (splitValidationError.value) return showToast(splitValidationError.value, true)
   const code = smsCode.value.trim()
   if (!/^\d{6}$/.test(code)) return showToast('请先获取并输入 6 位短信验证码', true)
+  const pVal = Math.max(0, Number(fromPrincipalInput.value) || 0)
+  const gVal = Math.max(0, Number(fromGiftInput.value) || 0)
   if (live.on) {
-    await memberPayNow(picked.value.id, take.value, code)
+    await memberPayNow(
+      picked.value.id,
+      take.value,
+      code,
+      manualSplitEdited.value ? pVal : undefined,
+      manualSplitEdited.value ? gVal : undefined,
+    )
     smsCode.value = ''
     return
   }
@@ -762,8 +988,8 @@ async function confirmMemberPay() {
   const list = ensureDemoCards()
   const card = list.find((x: any) => x.id === picked.value.id)
   if (card) {
-    const deductPri = Math.min(card.principal, take.value)
-    const deductGif = Math.max(0, take.value - deductPri)
+    const deductPri = manualSplitEdited.value ? Math.min(card.principal, pVal) : Math.min(card.principal, take.value)
+    const deductGif = manualSplitEdited.value ? Math.min(card.gift, gVal) : Math.max(0, take.value - deductPri)
     card.principal -= deductPri
     card.gift = Math.max(0, card.gift - deductGif)
     card.balance = card.principal + card.gift
@@ -840,7 +1066,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
       </view>
       <template v-else-if="searched && cards.length === 0">
         <view class="py-2 text-center text-xs text-[#8E93A4]">{{ paying ? (fullPhone ? '该手机号尚未开卡' : '未查到会员卡，请填完整 11 位手机号') : fullPhone ? '新会员手机号 · 填写下方金额充值即自动建卡' : '未查到卡 · 建新卡请填完整 11 位手机号' }}</view>
-        <view v-if="paying && fullPhone" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" data-qa="member-create" @click="mode = 'manage'">建卡并充值 ›</view>
+        <view v-if="paying && fullPhone" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" data-qa="member-create" @click="cancelAmtPreviewTimer(); mode = 'manage'">建卡并充值 ›</view>
       </template>
 
       <!-- 充值流水（查到卡后可展开） -->
@@ -915,16 +1141,37 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         </view>
 
         <template v-if="picked && maxTake > 0">
-          <view class="space-y-1.5">
+          <view class="space-y-2">
             <view class="flex items-center justify-between px-1 text-[10.5px]">
-              <text class="text-[#8E93A4]">本次扣款金额（上限 {{ fmt(maxTake) }}）</text>
-              <text v-if="picked.balance < effDue" class="text-[#CFD6E6] underline shrink-0" data-qa="member-go-topup" @click="mode = 'manage'">余额不足 · 先充值 ›</text>
+              <view class="flex items-center gap-1.5 min-w-0">
+                <text class="text-[#8E93A4]">本次扣款（上限 {{ fmt(maxTake) }}）</text>
+                <text v-if="live.on && payPreview" class="px-1.5 py-0.5 rounded-full text-[9.5px] bg-white/[0.08] text-[#CFD6E6] shrink-0" data-qa="member-deduct-mode-tag">{{ deductModeLabel }}</text>
+              </view>
+              <text v-if="picked.balance < effDue" class="text-[#CFD6E6] underline shrink-0" data-qa="member-go-topup" @click="cancelAmtPreviewTimer(); mode = 'manage'">余额不足 · 先充值 ›</text>
             </view>
             <view class="flex items-center gap-2">
-              <input type="digit" :value="payAmtInput" placeholder="输入扣款金额（元）" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-pay-amt" @input="payAmtInput = val($event)" />
-              <view class="as-btn px-3.5 py-2.5 rounded-full btn-dark text-xs text-[#CFD6E6] text-center shrink-0" data-qa="member-pay-max" @click="payAmtInput = String(maxTake)">全扣</view>
+              <input type="digit" :value="payAmtInput" placeholder="输入扣款金额（元）" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-pay-amt" @input="onPayAmtChange(val($event))" />
+              <view class="as-btn px-3.5 py-2.5 rounded-full btn-dark text-xs text-[#CFD6E6] text-center shrink-0" data-qa="member-pay-max" @click="pickFullPayAmt()">全扣</view>
+            </view>
+            <!-- 1.5.0 #4 扣本金 / 扣赠送并排双输入框（默认按等级顺序拆算，支持手填并实时校验合法区间） -->
+            <view class="grid grid-cols-2 gap-2" data-qa="member-pay-split-box">
+              <view class="space-y-1">
+                <view class="flex items-center justify-between px-1 text-[10px]">
+                  <text class="text-[#8E93A4]">扣本金</text>
+                  <text class="font-mono-num text-[#6A6E80]">余 {{ fmt(picked.principal) }}</text>
+                </view>
+                <input type="digit" :value="fromPrincipalInput" placeholder="本金（元）" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-pay-principal" @input="onFromPrincipalInput(val($event))" />
+              </view>
+              <view class="space-y-1">
+                <view class="flex items-center justify-between px-1 text-[10px]">
+                  <text class="text-[#8E93A4]">扣赠送</text>
+                  <text class="font-mono-num text-[#6A6E80]">余 {{ fmt(picked.gift) }}</text>
+                </view>
+                <input type="digit" :value="fromGiftInput" placeholder="赠送（元）" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-pay-gift" @input="onFromGiftInput(val($event))" />
+              </view>
             </view>
             <view v-if="payAmtOver" class="px-1 text-[10px] text-[#E06478]">输入金额已超出可扣上限 {{ fmt(maxTake) }}</view>
+            <view v-else-if="splitValidationError" class="px-1 text-[10px] text-[#E06478]" data-qa="member-pay-split-err">{{ splitValidationError }}</view>
             <view v-else-if="take > 0 && take < effDue - 0.001" class="px-1 text-[10px] text-[#E06478]">本次先扣 {{ fmt(take) }}，余款 {{ fmt(Math.max(0, Math.round((effDue - take) * 100) / 100)) }} 可用现金 / 微信 / 支付宝另付</view>
           </view>
 
@@ -939,7 +1186,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         </template>
         <view v-else-if="picked" class="flex items-center justify-between px-1">
           <text class="text-[10px] text-[#E06478]">{{ (payPreview && payPreview.rejectReason) || '当前卡余额不足，无法扣款' }}</text>
-          <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
+          <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="cancelAmtPreviewTimer(); mode = 'manage'">先充值 ›</text>
         </view>
       </template>
 
@@ -1061,7 +1308,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
       </scroll-view>
 
       <view class="px-5 pt-3 pb-6 border-t border-white/[0.06] shrink-0 k64-safe-b">
-        <view v-if="paying" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
+        <view v-if="paying" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && !splitValidationError && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
         <view v-else-if="cardOnlyMode" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="fullPhone ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-open-card-confirm" @click="fullPhone && !live.busy && openCardOnly()">{{ fullPhone ? ('确认仅办卡（' + (canPickHighLevel ? openLevelCode : 'V0') + '）') : '请先在上方输入 11 位手机号' }}</view>
         <view v-else class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '请填写充值金额' }}</view>
       </view>

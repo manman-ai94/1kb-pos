@@ -17,9 +17,21 @@ import java.util.Map;
  */
 public interface BarMemberHook {
 
-    /** 1.0.5 Batch 4A：锁住会员卡并返回状态与本金/赠金余额（调用前订单已锁，严守 bar_order -> bar_member_card 全局锁序） */
-    record CardBalance(Long cardId, int status, int principal, int gift) {
-        public int total() { return principal + gift; }
+    /** 1.0.5 Batch 4A / 1.5.0 #3：锁住会员卡并返回状态、本金/赠金余额与等级扣款顺序（严守 bar_order -> bar_shift -> bar_member_level -> bar_member_card 全局锁序） */
+    record CardBalance(Long cardId, int status, int principal, int gift, int deductMode) {
+        public CardBalance(Long cardId, int status, int principal, int gift) {
+            this(cardId, status, principal, gift, 1);
+        }
+        public int total() { return (int) Math.min(Integer.MAX_VALUE, (long) Math.max(0, principal) + (long) Math.max(0, gift)); }
+    }
+
+    /** 1.5.0 #4（Helium P1-2）：会员卡退款分拆模式（等比差分 / 优先退本金 / 优先退赠金） */
+    enum GiveBackMode {
+        PROPORTIONAL, PRINCIPAL_FIRST, GIFT_FIRST
+    }
+
+    /** 1.5.0 #4（Carbon P0-2）：TYPE_BACK 实退明细，携带 refTxnId(=bar_refund.id) 精准 1:1 绑定 */
+    record MemberBack(Long refTxnId, int principal, int gift) {
     }
 
     /** 锁卡并读取实时余额（FOR UPDATE） */
@@ -37,9 +49,14 @@ public interface BarMemberHook {
     /** 退款原路退回卡里：payment 是当初扣卡的那一笔，amount 是这次退多少分（先退回赠送、再退回本金，各不超过当初扣的） */
     void giveBack(BarPaymentDO payment, int amount, Long shiftId, LocalDate bizDate);
 
-    /** 1.0.5 Batch 4A：结清前部分退卡可指定优先退本金或赠金，防止退 B1 品项时死锁 */
+    /** 1.0.5 Batch 4A：结清前部分退卡可指定优先退本金或等比退回，防止退 B1 品项时死锁 */
     default void giveBack(BarPaymentDO payment, int amount, boolean principalFirst, Long shiftId, LocalDate bizDate) {
-        giveBack(payment, amount, shiftId, bizDate);
+        giveBack(payment, amount, principalFirst ? GiveBackMode.PRINCIPAL_FIRST : GiveBackMode.PROPORTIONAL, null, shiftId, bizDate);
+    }
+
+    /** 1.5.0 #4（Helium P1-2 + Carbon P0-2）：支持三态退回模式（等比/优先本金/优先赠金），并将 bar_refund.id 写入 TYPE_BACK.ref_txn_id */
+    default void giveBack(BarPaymentDO payment, int amount, GiveBackMode mode, Long refundId, Long shiftId, LocalDate bizDate) {
+        giveBack(payment, amount, mode == GiveBackMode.PRINCIPAL_FIRST, shiftId, bizDate);
     }
 
     /** 这一班收的现金充值（撤回的减掉），单位：分。算进交班单的应有现金 */
@@ -67,9 +84,19 @@ public interface BarMemberHook {
         return new int[]{0, 0};
     }
 
-    /** 1.0.5 Batch 4A（Carbon P1-6）：查询指定几笔收款全部 TYPE_BACK 退款流水的 {退本金, 退赠金}（按 id 升序） */
-    default Map<Long, List<int[]>> memberRefundBacksOfPayments(Collection<Long> paymentIds) {
+    /** 1.0.5 Batch 4A / 1.5.0 #4（Carbon P0-2）：查询指定几笔收款全部 TYPE_BACK 退款流水的 {refTxnId, 退本金, 退赠金}（按 id 升序） */
+    default Map<Long, List<MemberBack>> memberRefundBacksOfPayments(Collection<Long> paymentIds) {
         return Map.of();
+    }
+
+    /** 1.5.0 #4：查询某笔会员扣卡收款的原始 TYPE_SPEND 实扣 {fromPrincipal, fromGift}（用于幂等重放指纹校验） */
+    default int[] originalSpendSplitOfPayment(Long paymentId) {
+        return null;
+    }
+
+    /** 1.5.0 #4：按默认等比差分法预览某笔会员扣卡收款本次退 amount 分的 {toPrincipal, toGift} */
+    default int[] previewGiveBackSplit(Long paymentId, int amount) {
+        return null;
     }
 
     /**
@@ -85,6 +112,13 @@ public interface BarMemberHook {
      */
     default List<TableTopup> tableTopups(String tableNo, LocalDateTime from, LocalDateTime to) {
         return List.of();
+    }
+
+    /**
+     * 1.5.0 #6b：按在桌订单强绑定 ID 查询该单关联的会员充值（含跨开台时间转单；仅当 includeLegacyTableNo=true 时合并 table_order_id IS NULL 老数据，防翻台/拼台串单）
+     */
+    default List<TableTopup> tableTopupsForOrder(Long orderId, String tableNo, boolean includeLegacyTableNo, LocalDateTime from, LocalDateTime to) {
+        return tableTopups(tableNo, from, to);
     }
 
     /** 0.9.3 订单详情"充值"那一栏的一笔。金额单位是分 */

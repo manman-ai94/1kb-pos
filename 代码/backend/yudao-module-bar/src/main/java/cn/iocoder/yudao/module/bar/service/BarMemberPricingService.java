@@ -84,8 +84,23 @@ public class BarMemberPricingService {
             int fromPrincipal,
             int fromGift,
             String rejectReason,
-            boolean balanceLow
-    ) {}
+            boolean balanceLow,
+            int minPrincipal,
+            int maxPrincipal
+    ) {
+        public CardPayPlan(
+                int maxPayable,
+                int capAll,
+                int capPrincipal,
+                int capGift,
+                boolean valid,
+                int fromPrincipal,
+                int fromGift,
+                String rejectReason,
+                boolean balanceLow) {
+            this(maxPayable, capAll, capPrincipal, capGift, valid, fromPrincipal, fromGift, rejectReason, balanceLow, 0, 0);
+        }
+    }
 
     /**
      * 3A 纯重算：在已锁订单事务内，根据 order.memberPriceCardId 重算全部单点明细的 memberPriceOff 及整单 memberPriceOff。
@@ -471,8 +486,14 @@ public class BarMemberPricingService {
         return new Buckets(weights[0], weights[1], weights[2], weights[3], hasForbidden, hasRestricted);
     }
 
-    /** 4A Step 2 & 3：Hall/多拟阵充要不等式闭式求解，默认“先扣本金再扣赠金”且绝不因顺序误拒 */
+    /** 4A Step 2 & 3：Hall/多拟阵充要不等式闭式求解，1.5.0 #3/#4 支持等级扣款顺序与手填拆扣校验 */
     public static CardPayPlan solveCardPay(Buckets b, int pUsed, int gUsed, int availP, int availG, int due, Integer requestedAmount) {
+        return solveCardPay(b, pUsed, gUsed, availP, availG, due, requestedAmount, 1, null, null);
+    }
+
+    public static CardPayPlan solveCardPay(
+            Buckets b, int pUsed, int gUsed, int availP, int availG, int due, Integer requestedAmount,
+            int deductMode, Integer reqFromPrincipal, Integer reqFromGift) {
         if (!checkBucketInvariants(b, pUsed, gUsed)) {
             return new CardPayPlan(0, 0, 0, 0, false, 0, 0,
                     "本单已扣会员卡金额超出当前可刷品项上限，请先退卡", false);
@@ -480,7 +501,8 @@ public class BarMemberPricingService {
         int capP = Math.max(0, b.maxP() - Math.max(0, pUsed));
         int capG = Math.max(0, b.maxG() - Math.max(0, gUsed));
         int capAll = Math.max(0, b.maxAll() - Math.max(0, pUsed) - Math.max(0, gUsed));
-        return solveWithCaps(capAll, capP, capG, b.hasForbidden(), availP, availG, due, requestedAmount);
+        return solveWithCaps(capAll, capP, capG, b.hasForbidden(), availP, availG, due, requestedAmount,
+                deductMode, reqFromPrincipal, reqFromGift);
     }
 
     /**
@@ -492,6 +514,15 @@ public class BarMemberPricingService {
             Buckets selB, int selPUsed, int selGUsed, int selNonCard,
             Buckets ordB, int ordPUsed, int ordGUsed,
             int availP, int availG, int due, Integer requestedAmount) {
+        return solveJointCardPay(selB, selPUsed, selGUsed, selNonCard, ordB, ordPUsed, ordGUsed,
+                availP, availG, due, requestedAmount, 1, null, null);
+    }
+
+    public static CardPayPlan solveJointCardPay(
+            Buckets selB, int selPUsed, int selGUsed, int selNonCard,
+            Buckets ordB, int ordPUsed, int ordGUsed,
+            int availP, int availG, int due, Integer requestedAmount,
+            int deductMode, Integer reqFromPrincipal, Integer reqFromGift) {
         if (!checkBucketInvariants(ordB, ordPUsed, ordGUsed) || !checkBucketInvariants(selB, selPUsed, selGUsed)) {
             return new CardPayPlan(0, 0, 0, 0, false, 0, 0,
                     "本单已扣会员卡金额超出当前可刷品项上限，请先退卡", false);
@@ -511,44 +542,136 @@ public class BarMemberPricingService {
         int capP = Math.min(selCapP, ordCapP);
         int capG = Math.min(selCapG, ordCapG);
         int capAll = Math.min(selCapAll, ordCapAll);
-        return solveWithCaps(capAll, capP, capG, selB.hasForbidden() || ordB.hasForbidden(), availP, availG, due, requestedAmount);
+        return solveWithCaps(capAll, capP, capG, selB.hasForbidden() || ordB.hasForbidden(), availP, availG, due, requestedAmount,
+                deductMode, reqFromPrincipal, reqFromGift);
+    }
+
+    /** 1.5.0 #3 无四桶限制场景（manualConsume）按等级扣款顺序求解 {fromPrincipal, fromGift} */
+    public static int[] solveSimpleSplit(int amount, int availP, int availG, int deductMode) {
+        CardPayPlan plan = solveWithCaps(amount, amount, amount, false, availP, availG, amount, amount, deductMode, null, null);
+        if (!plan.valid()) {
+            throw new IllegalStateException(plan.rejectReason() == null ? "余额不足" : plan.rejectReason());
+        }
+        return new int[]{plan.fromPrincipal(), plan.fromGift()};
+    }
+
+    /** 整数精确四舍五入乘除：round(a * b / den)，全程防 long 溢出（a>=0, b>=0, den>0） */
+    public static long roundMulDiv(long a, long b, long den) {
+        if (a <= 0L || b <= 0L || den <= 0L) {
+            return 0L;
+        }
+        if (b > Long.MAX_VALUE / a) {
+            java.math.BigInteger num = java.math.BigInteger.valueOf(a).multiply(java.math.BigInteger.valueOf(b));
+            java.math.BigInteger d = java.math.BigInteger.valueOf(den);
+            java.math.BigInteger[] qr = num.divideAndRemainder(d);
+            java.math.BigInteger half = d.add(java.math.BigInteger.ONE).shiftRight(1);
+            return qr[1].compareTo(half) >= 0 ? qr[0].add(java.math.BigInteger.ONE).longValueExact() : qr[0].longValueExact();
+        }
+        long num = a * b;
+        long q = num / den;
+        long r = num % den;
+        return r >= (den + 1L) / 2L ? q + 1L : q;
     }
 
     private static CardPayPlan solveWithCaps(
             int capAll, int capP, int capG, boolean hasForbidden,
-            int availP, int availG, int due, Integer requestedAmount) {
-        int safeDue = Math.max(0, due);
-        int safeP = Math.max(0, availP);
-        int safeG = Math.max(0, availG);
-        int maxPayable = Math.min(safeDue, Math.min(capAll, Math.min(safeP, capP) + Math.min(safeG, capG)));
+            int availP, int availG, int due, Integer requestedAmount,
+            int deductMode, Integer reqFromPrincipal, Integer reqFromGift) {
+        long safeDue = Math.max(0L, due);
+        long safeP = Math.max(0L, availP);
+        long safeG = Math.max(0L, availG);
+        long safeCapAll = Math.max(0L, capAll);
+        long safeCapP = Math.max(0L, capP);
+        long safeCapG = Math.max(0L, capG);
+        long maxPayLong = Math.min(safeDue, Math.min(safeCapAll, Math.min(safeP, safeCapP) + Math.min(safeG, safeCapG)));
+        int maxPayable = (int) Math.min(Integer.MAX_VALUE, maxPayLong);
 
-        int target = requestedAmount == null ? maxPayable : requestedAmount;
-        if (target <= 0) {
+        long target = requestedAmount == null ? maxPayLong : requestedAmount.longValue();
+        if (requestedAmount != null && target <= 0L) {
+            return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                    "扣款金额须大于 0", false);
+        }
+        if (target <= 0L) {
             return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
                     hasForbidden && capAll == 0 ? "本单商品全部禁止使用会员卡支付" : "当前无可用会员卡扣款额度", false);
         }
+        if (target > safeDue) {
+            return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                    "扣款金额不能超过本笔待付 ¥" + yuanLong(safeDue), false);
+        }
         if (safeP + safeG < target) {
             return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
-                    "卡里余额不够，还有 " + yuan(safeP + safeG) + " 元", true);
+                    "卡里余额不够，还有 " + yuanLong(safeP + safeG) + " 元", true);
         }
-        if (target > capAll) {
-            int allow = Math.min(safeDue, capAll);
-            String msg = allow <= 0
+        if (target > safeCapAll) {
+            long allow = Math.min(safeDue, safeCapAll);
+            String msg = allow <= 0L
                     ? "本单商品禁止使用会员卡支付，请改用微信/支付宝/现金"
-                    : "本单含禁会员卡商品，会员卡最多可付 ¥" + yuan(allow) + "，余款请用其他方式";
+                    : "本单含禁会员卡商品，会员卡最多可付 ¥" + yuanLong(allow) + "，余款请用其他方式";
             return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0, msg, false);
         }
-        int pMin = Math.max(0, Math.max(target - safeG, target - capG));
-        int pMax = Math.min(target, Math.min(safeP, capP));
-        if (pMin > pMax) {
-            String msg = safeP < target - Math.min(safeG, capG)
+        long pMinL = Math.max(0L, Math.max(target - safeG, target - safeCapG));
+        long pMaxL = Math.min(target, Math.min(safeP, safeCapP));
+        if (pMinL > pMaxL) {
+            String msg = safeP < target - Math.min(safeG, safeCapG)
                     ? "本单含仅限本金商品，卡内本金不足（本单最多可刷会员卡 ¥" + yuan(maxPayable) + "）"
                     : "本单含仅限赠金商品，卡内赠金不足（本单最多可刷会员卡 ¥" + yuan(maxPayable) + "）";
             return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0, msg, false);
         }
-        int fromP = pMax;
-        int fromG = target - pMax;
-        return new CardPayPlan(maxPayable, capAll, capP, capG, true, fromP, fromG, null, false);
+        int pMin = (int) pMinL;
+        int pMax = (int) pMaxL;
+
+        // 1.5.0 #4：手填本金/赠金拆分（支持双传或单传自动补全，强验合法区间 [pMin, pMax]）
+        if (reqFromPrincipal != null || reqFromGift != null) {
+            long fp;
+            long fg;
+            if (reqFromPrincipal != null && reqFromGift != null) {
+                fp = reqFromPrincipal.longValue();
+                fg = reqFromGift.longValue();
+            } else if (reqFromPrincipal != null) {
+                fp = reqFromPrincipal.longValue();
+                fg = target - fp;
+            } else {
+                fg = reqFromGift.longValue();
+                fp = target - fg;
+            }
+            if (fp < 0L || fg < 0L) {
+                return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                        "扣本金与扣赠金金额不能为负数", false, pMin, pMax);
+            }
+            if (fp + fg != target) {
+                return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                        "扣本金与扣赠金之和须等于本次扣款金额 ¥" + yuanLong(target), false, pMin, pMax);
+            }
+            if (fp > safeP) {
+                return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                        "扣本金超出卡内本金余额（可用 ¥" + yuanLong(safeP) + "）", false, pMin, pMax);
+            }
+            if (fg > safeG) {
+                return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                        "扣赠金超出卡内赠金余额（可用 ¥" + yuanLong(safeG) + "）", false, pMin, pMax);
+            }
+            if (fp < pMinL || fp > pMaxL) {
+                return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                        "按本单限卡规则，扣本金须在 ¥" + yuan(pMin) + " ~ ¥" + yuan(pMax) + " 之间", false, pMin, pMax);
+            }
+            return new CardPayPlan(maxPayable, capAll, capP, capG, true, (int) fp, (int) fg, null, false, pMin, pMax);
+        }
+
+        // 1.5.0 #3：按会员等级扣款顺序在多拟阵合法区间 [pMin, pMax] 内求解
+        long fromPL;
+        if (deductMode == 2) {
+            fromPL = pMinL;
+        } else if (deductMode == 3) {
+            long totalBal = safeP + safeG;
+            long idealP = totalBal > 0L ? roundMulDiv(target, safeP, totalBal) : pMaxL;
+            fromPL = Math.max(pMinL, Math.min(pMaxL, idealP));
+        } else {
+            fromPL = pMaxL;
+        }
+        int fromP = (int) fromPL;
+        int fromG = (int) (target - fromPL);
+        return new CardPayPlan(maxPayable, capAll, capP, capG, true, fromP, fromG, null, false, pMin, pMax);
     }
 
     /** 4A Step 4：校验历史已扣 (pUsed, gUsed) 是否仍严格满足当前订单 4 桶的 3 条充要不等式（防退品/改价击穿限卡红线） */
@@ -640,6 +763,10 @@ public class BarMemberPricingService {
     }
 
     private static String yuan(int fen) {
-        return fen % 100 == 0 ? String.valueOf(fen / 100) : String.format("%.2f", fen / 100.0);
+        return yuanLong(fen);
+    }
+
+    private static String yuanLong(long fen) {
+        return fen % 100L == 0L ? String.valueOf(fen / 100L) : String.format("%.2f", fen / 100.0);
     }
 }

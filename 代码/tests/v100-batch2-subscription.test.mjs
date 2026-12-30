@@ -273,9 +273,9 @@ test('5A & 4C 闭环：独立 H5 自助续期（平台主商户 config_key=platf
   const chTxnNo = String(sql(`SELECT channel_txn_no FROM bar_member_txn WHERE id = ${topupRow.id}`)).trim()
   assert.equal(chTxnNo, memCo.payNo, '扫码储值必须记录 channel_txn_no')
 
-  // v1.1.3 #11（2A）：扫码储值成功后同样严禁撤回历史充值流水
-  assert.notEqual((await post(A, '/bar/member/topup-undo', { txnId: topupRow.id, reason: '客人充错原路退回', requestId: rid() })).code, 0, '2A：历史充值流水禁止撤回')
-  assert.equal(ok(await get(A, '/bar/member/find', { phone: '13900139999' }), '余额不变').balance, 33000)
+  // 1.5.0 #6a：恢复当营业日安全撤充，扫码储值撤销触发通道原路退回并清空余额
+  ok(await post(A, '/bar/member/topup-undo', { txnId: topupRow.id, reason: '客人充错原路退回', requestId: rid() }), '同营业日扫码储值撤充触发通道原路退回')
+  assert.equal(ok(await get(A, '/bar/member/find', { phone: '13900139999' }), '余额归零').balance, 0)
 
   // 3. 平台人工补录年费买断方案（ANNUAL_BUYOUT）与最低年费 ¥2,000 校验
   const badBaseRenew = await post(platform, '/bar/sub/platform/manual-renew', {

@@ -21,6 +21,11 @@ public class BarMemberLevelDO extends BaseDO {
     public static final int PRICE_RETAIL = 0;
     public static final int PRICE_MEMBER = 1;
 
+    /** 1.5.0 #3 消费扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
+    public static final int DEDUCT_PRINCIPAL_FIRST = 1;
+    public static final int DEDUCT_GIFT_FIRST = 2;
+    public static final int DEDUCT_PROPORTIONAL = 3;
+
     @TableId
     private Long id;
     private String levelCode;
@@ -33,5 +38,7 @@ public class BarMemberLevelDO extends BaseDO {
     private Integer priceType;
     /** 100=无折，90=9折，最低 10 */
     private Integer discountRate;
+    /** 1.5.0 #3 消费扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
+    private Integer deductMode;
     private Boolean enabled;
 }

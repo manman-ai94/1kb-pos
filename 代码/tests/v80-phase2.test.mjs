@@ -83,13 +83,18 @@ test('#5 全退并手动全额退款后，撤台清台畅通不卡死', async ()
   ok(await post(A, '/bar/order/cancel', { id: orderId }), '全退全退钱后顺利撤台')
 })
 
-test('#4 v1.1.3（2A）会员储值流水全面禁止撤回，扣卡消费正常扣除余额', async () => {
+test('#4 1.5.0 #6a 恢复当营业日安全撤充（未消费可撤，已消费余额不足拦截）', async () => {
   const t = nextTable()
   const phone = '13900139001'
+  const txn0 = ok(await post(cashier, '/bar/member/topup', {
+    phone, name: '测试会员', principal: 20000, gift: 2000, payMethod: 3, tableNo: t.no, requestId: rid(),
+  }), '先充200送20测未消费可撤')
+  ok(await post(cashier, '/bar/member/topup-undo', { txnId: txn0, reason: '充错了', requestId: rid() }), '未消费余额充足可撤回')
+  assert.equal(ok(await get(cashier, '/bar/member/find', { phone }), '撤后查卡').balance, 0)
+
   const txn1 = ok(await post(cashier, '/bar/member/topup', {
     phone, name: '测试会员', principal: 50000, gift: 5000, payMethod: 3, tableNo: t.no, requestId: rid(),
-  }), '充值500送50')
-  assert.notEqual((await post(cashier, '/bar/member/topup-undo', { txnId: txn1, reason: '充错了', requestId: rid() })).code, 0, '2A：未消费也禁止撤回充值')
+  }), '再充500送50')
   const card = ok(await get(cashier, '/bar/member/find', { phone }), '查卡')
   assert.equal(card.balance, 55000)
 
@@ -98,7 +103,7 @@ test('#4 v1.1.3（2A）会员储值流水全面禁止撤回，扣卡消费正常
   const sms = ok(await post(cashier, '/bar/member/sms-send', { scene: 'member_pay', phone }), '发码')
   ok(await post(cashier, '/bar/member/pay', { orderId, cardId: card.id, amount: 10000, smsCode: sms.mockCode, clearTable: true, requestId: rid() }), '扣卡100')
   const failUndo = await post(cashier, '/bar/member/topup-undo', { txnId: txn1, reason: '想撤', requestId: rid() })
-  assert.notEqual(failUndo.code, 0, '2A：历史充值流水禁止撤销')
+  assert.notEqual(failUndo.code, 0, '消费掉一部分本金后，剩余本金不足禁止撤销该笔充值')
 })
 
 test('#11 批量存酒：从酒水单多选商品单事务入柜（默认整支）', async () => {

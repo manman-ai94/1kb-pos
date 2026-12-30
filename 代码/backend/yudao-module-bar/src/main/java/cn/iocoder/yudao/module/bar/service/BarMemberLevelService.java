@@ -35,8 +35,59 @@ public class BarMemberLevelService {
             int upgradeThreshold,
             int priceType,
             int discountRate,
+            int deductMode,
             boolean enabled
-    ) {}
+    ) {
+        public LevelItem(Long id, String levelCode, String name, int sort, int upgradeMode,
+                         int upgradeThreshold, int priceType, int discountRate, boolean enabled) {
+            this(id, levelCode, name, sort, upgradeMode, upgradeThreshold, priceType, discountRate,
+                    BarMemberLevelDO.DEDUCT_PRINCIPAL_FIRST, enabled);
+        }
+    }
+
+    public static int normalizeDeductMode(Integer v) {
+        if (v != null && v >= BarMemberLevelDO.DEDUCT_PRINCIPAL_FIRST && v <= BarMemberLevelDO.DEDUCT_PROPORTIONAL) {
+            return v;
+        }
+        return BarMemberLevelDO.DEDUCT_PRINCIPAL_FIRST;
+    }
+
+    public static int resolveDeductMode(String levelCode, Map<String, Integer> modeByCode) {
+        if (modeByCode == null || modeByCode.isEmpty()) {
+            return BarMemberLevelDO.DEDUCT_PRINCIPAL_FIRST;
+        }
+        String norm = (levelCode == null || levelCode.isBlank()) ? "V0" : levelCode.trim().toUpperCase(Locale.ROOT);
+        Integer mode = modeByCode.get(norm);
+        return normalizeDeductMode(mode);
+    }
+
+    /** 1.5.0 #3（K3 锁序 bar_member_level -> bar_member_card）：事务内共享锁当前读全店等级扣款顺序 */
+    public Map<String, Integer> lockAllDeductModes() {
+        List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId)
+                .last("FOR SHARE"));
+        return toDeductModeMap(persisted);
+    }
+
+    /** 1.5.0 #3 只读查询全店等级扣款顺序（用于结账预览） */
+    public Map<String, Integer> readAllDeductModes() {
+        List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId));
+        return toDeductModeMap(persisted);
+    }
+
+    private static Map<String, Integer> toDeductModeMap(List<BarMemberLevelDO> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> map = new HashMap<>(rows.size() * 2);
+        for (BarMemberLevelDO r : rows) {
+            if (r.getLevelCode() != null && !r.getLevelCode().isBlank()) {
+                map.put(r.getLevelCode().trim().toUpperCase(Locale.ROOT), normalizeDeductMode(r.getDeductMode()));
+            }
+        }
+        return map;
+    }
 
     public List<LevelItem> list() {
         List<BarMemberLevelDO> rows = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
@@ -57,6 +108,7 @@ public class BarMemberLevelService {
                 r.getUpgradeThreshold() == null ? 0 : r.getUpgradeThreshold(),
                 r.getPriceType() == null ? 0 : r.getPriceType(),
                 r.getDiscountRate() == null ? 100 : r.getDiscountRate(),
+                normalizeDeductMode(r.getDeductMode()),
                 r.getEnabled() == null || r.getEnabled()
         )).toList();
     }
@@ -100,7 +152,11 @@ public class BarMemberLevelService {
                 throw invalidParamException("折扣须填 10~100（如 8.5 折请填 85）");
             }
             int dRate = it.discountRate();
-            clean.add(new LevelItem(null, code, nm, sort, uMode, threshold, pType, dRate, it.enabled()));
+            int dMode = it.deductMode();
+            if (dMode < BarMemberLevelDO.DEDUCT_PRINCIPAL_FIRST || dMode > BarMemberLevelDO.DEDUCT_PROPORTIONAL) {
+                throw invalidParamException("扣款顺序仅支持 1=优先本金 2=优先赠金 3=按余额比例");
+            }
+            clean.add(new LevelItem(null, code, nm, sort, uMode, threshold, pType, dRate, dMode, it.enabled()));
         }
         clean.sort(Comparator.comparingInt(LevelItem::sort));
         if (!seen.contains("V0")) {
@@ -129,6 +185,7 @@ public class BarMemberLevelService {
             row.setUpgradeThreshold(it.upgradeThreshold());
             row.setPriceType(it.priceType());
             row.setDiscountRate(it.discountRate());
+            row.setDeductMode(it.deductMode());
             row.setEnabled(it.enabled());
             levelMapper.insert(row);
         }
@@ -229,8 +286,10 @@ public class BarMemberLevelService {
         if (cardId == null) {
             return;
         }
+        // 1.5.0 Carbon P1-1：共享锁当前读(FOR SHARE)，与并发 deleteLevel(FOR UPDATE) 严格互斥防悬空等级 Write Skew
         List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
-                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId));
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId)
+                .last("FOR SHARE"));
         if (persisted.isEmpty()) {
             return;
         }

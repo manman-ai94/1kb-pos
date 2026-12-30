@@ -152,9 +152,10 @@ test('#13 #15 #17 #18：会员本金、赠送拆开，收款总额两式恒等�
   // 送一杯：应收 300
   const beer = (await itemsOf(id)).find((i) => i.productId === p.beer).id
   ok(await post(bar, '/bar/order/gift-item', { itemId: beer, quantity: 1, reason: '熟客' }), '送一杯')
-  // 桌上充卡：本金 100 送 20（店主充）；v1.1.3 2A 禁止撤回充值
+  // 桌上充卡：本金 100 送 20（有效）+ 再充 50 后撤回（验证撤回扣掉充值净额且在订单详情留痕 undone=true）
   const topTxn = ok(await post(A, '/bar/member/topup', { phone: '13800009393', name: '桌上卡', principal: 10000, gift: 2000, payMethod: WX, tableNo: t.no, requestId: rid() }), '桌上充卡')
-  assert.notEqual((await post(A, '/bar/member/topup-undo', { txnId: topTxn, reason: '充错了', requestId: rid() })).code, 0, '2A：历史充值流水禁止撤回')
+  const undoTxn = ok(await post(A, '/bar/member/topup', { phone: '13800009393', name: '桌上卡', principal: 5000, gift: 0, payMethod: WX, tableNo: t.no, requestId: rid() }), '桌上多充50准备撤')
+  ok(await post(A, '/bar/member/topup-undo', { txnId: undoTxn, reason: '充错了', requestId: rid() }), '1.5.0 #6a：撤回多充的50')
   const c = ok(await get(bar, '/bar/member/find', { phone: '13800009393' }), '找卡')
   // 300 = 扣卡 120（本金 100 + 赠送 20）+ 微信 80 + 现金 100
   const cardPay = ok(await post(bar, '/bar/member/pay', { orderId: id, cardId: c.id, amount: 12000, requestId: rid() }), '扣卡 120')
@@ -175,10 +176,10 @@ test('#13 #15 #17 #18：会员本金、赠送拆开，收款总额两式恒等�
     assert.equal(x.turnover, x.rev + (w[MEMBER] || 0))
   }
   identities(ps)
-  // 结清后退回卡里 30：先退赠送 20、再退本金 10
+  // 1.5.0 #4 结清后退回卡里 30：按原笔实扣 100:20 (5:1) 等比退本金 25 + 赠送 5，剩本金 75 + 赠送 15
   ok(await post(bar, '/bar/pay/refund', { paymentId: cardPay, amount: 3000, reason: '退回卡里', prorate: true, requestId: rid() }), '退回卡里 30')
   ps = await pulse()
-  assert.deepEqual([d(ps, 'memberPrincipalSpend'), d(ps, 'memberGiftSpend')], [9000, 0], '按退款后净值：本金 90、赠送 0')
+  assert.deepEqual([d(ps, 'memberPrincipalSpend'), d(ps, 'memberGiftSpend')], [7500, 1500], '按等比退款后净值：本金 75、赠送 15')
   identities(ps)
   // #15 营业时段文案：一天是"MM-DD 06:00–次日06:00"，按营业日；一周是"MM-DD–MM-DD"
   // from、to 回的是日期（可能是 "2026-12-16"、[2026, 12, 16] 或时间戳），统一成 MM-DD
@@ -195,11 +196,11 @@ test('#13 #15 #17 #18：会员本金、赠送拆开，收款总额两式恒等�
   // #13 订单详情：充值、赠送
   const od = ok(await get(bar, '/bar/order/get', { id }), '订单详情')
   assert.deepEqual(od.topups.map((x) => [x.txnId, x.principal, x.gift, x.payMethod, x.undone, x.cardName]),
-    [[topTxn, 10000, 2000, WX, false, '桌上卡']])
+    [[topTxn, 10000, 2000, WX, false, '桌上卡'], [undoTxn, 5000, 0, WX, true, '桌上卡']])
   assert.equal(od.topupAmount, 10000)
   assert.deepEqual(od.gifts.map((g) => [g.itemId, g.name, g.quantity, g.amount, g.voided, g.openGift]), [[beer, '精酿', 1, 10000, false, false]])
   assert.equal(od.giftAmount, 10000)
-  assert.deepEqual(od.topups.map((x) => x.id), [topTxn], 'id 同 txnId')
+  assert.deepEqual(od.topups.map((x) => x.id), [topTxn, undoTxn], 'id 同 txnId')
   // B 店看不到
   assert.notEqual((await get(B, '/bar/order/get', { id })).code, 0)
 })

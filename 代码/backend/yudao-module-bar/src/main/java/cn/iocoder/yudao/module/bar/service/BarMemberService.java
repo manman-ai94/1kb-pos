@@ -108,6 +108,12 @@ public class BarMemberService implements BarMemberHook {
     private BarStaffNameService staffNameService;
     @Resource
     private BarPayMethodService payMethodService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarDailyCloseMapper dailyCloseMapper;
+    @Resource
+    private BarStaffService staffService;
+    @Resource
+    private BarStaffOpLogService opLogService;
 
     public BarMemberCardDO find(String phone) {
         return phone == null ? null : cardMapper.selectOne(BarMemberCardDO::getPhone, phone.trim());
@@ -144,14 +150,26 @@ public class BarMemberService implements BarMemberHook {
                 .eq(BarMemberTxnDO::getCardId, cardId).orderByDesc(BarMemberTxnDO::getId).last("LIMIT 200"));
     }
 
-    /** 0.7.1 #15 / 0.9.0 #1 当营业日充值单（含已撤销单以灰杠留痕展示；统计金额时仅计 !undone） */
+    /** 0.7.1 #15 / 0.9.0 #1 / 1.5.0 #6a-b（Helium P1-3 + Carbon P1-3）：当营业日充值单 + 全店未结案 undo_status=1（跨日续退解阻日结）+ 当前在桌订单关联充值单（跨 06:00 通宵在桌单） */
     public List<BarMemberTxnDO> todayTopups(String tableNo) {
         LocalDate day = bizDayService.today();
         String tno = tableNo == null || tableNo.isBlank() ? null : tableNo.trim();
+        List<Long> onTableIds = orderMapper.selectList(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                        .isNotNull(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getOpenKey)
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getStatus,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_OPEN,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_PAID))
+                .stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId).toList();
         return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
-                .eq(BarMemberTxnDO::getBizDate, day)
                 .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
                 .eqIfPresent(BarMemberTxnDO::getTableNo, tno)
+                .and(w -> {
+                    w.eq(BarMemberTxnDO::getBizDate, day)
+                            .or().eq(BarMemberTxnDO::getUndoStatus, 1);
+                    if (!onTableIds.isEmpty()) {
+                        w.or().in(BarMemberTxnDO::getTableOrderId, onTableIds);
+                    }
+                })
                 .orderByDesc(BarMemberTxnDO::getId)
                 .last("LIMIT 200"));
     }
@@ -165,21 +183,23 @@ public class BarMemberService implements BarMemberHook {
     }
 
     /** 1.0.9 #22 支持传 cardId 或 phone 充值（非店主列表页无完整 11 位号时可按 cardId 服务端解析充值） */
-    @Transactional(rollbackFor = Exception.class)
     public Long topupByCardOrPhone(Long cardId, String phone, String name, Integer principal, Integer gift, Integer payMethod,
                                    Long staffId, String tableNo, String requestId) {
         return topupByCardOrPhone(cardId, phone, name, principal, gift, payMethod, staffId, tableNo, requestId, null);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public Long topupByCardOrPhone(Long cardId, String phone, String name, Integer principal, Integer gift, Integer payMethod,
                                    Long staffId, String tableNo, String requestId, Long presetId) {
         return topupByCardOrPhone(cardId, phone, name, principal, gift, payMethod, null, staffId, tableNo, requestId, presetId);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public Long topupByCardOrPhone(Long cardId, String phone, String name, Integer principal, Integer gift, Integer payMethod,
                                    Long payMethodId, Long staffId, String tableNo, String requestId, Long presetId) {
+        return topupByCardOrPhone(cardId, phone, name, principal, gift, payMethod, payMethodId, staffId, tableNo, null, requestId, presetId);
+    }
+
+    public Long topupByCardOrPhone(Long cardId, String phone, String name, Integer principal, Integer gift, Integer payMethod,
+                                   Long payMethodId, Long staffId, String tableNo, Long tableOrderId, String requestId, Long presetId) {
         String ph = phone == null ? "" : phone.trim();
         if (ph.isEmpty() && cardId != null) {
             BarMemberCardDO card = cardMapper.selectById(cardId);
@@ -188,113 +208,171 @@ public class BarMemberService implements BarMemberHook {
             }
             ph = card.getPhone();
         }
-        return topup(ph, name, principal, gift, payMethod, payMethodId, staffId, tableNo, requestId, presetId);
+        return topup(ph, name, principal, gift, payMethod, payMethodId, staffId, tableNo, tableOrderId, requestId, presetId);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, Long staffId, String tableNo,
                       String requestId) {
-        return topup(phone, name, principal, gift, payMethod, null, staffId, tableNo, requestId, null);
+        return topup(phone, name, principal, gift, payMethod, null, staffId, tableNo, null, requestId, null);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, Long staffId, String tableNo,
                       String requestId, Long presetId) {
-        return topup(phone, name, principal, gift, payMethod, null, staffId, tableNo, requestId, presetId);
+        return topup(phone, name, principal, gift, payMethod, null, staffId, tableNo, null, requestId, presetId);
+    }
+
+    public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, Long payMethodId, Long staffId, String tableNo,
+                      String requestId, Long presetId) {
+        return topup(phone, name, principal, gift, payMethod, payMethodId, staffId, tableNo, null, requestId, presetId);
     }
 
     /**
-     * 充值（没有卡就建卡）。1.3.0 Slice 3：解除 payMethod∈[1,3] 硬编码，通过 BarPayMethodService.resolveForPosTopup 校验启用与 posTopupOn 开关。
+     * 充值（没有卡就建卡）。1.3.0 Slice 3：解除 payMethod∈[1,3] 硬编码，通过 BarPayMethodService.resolveForPosTopup 校验启用与 posTopupOn 开关；
+     * 1.5.0 #6b（Carbon P1-1/P1-4 + Helium P1-5）：预检与 ensureCard 在事务外完成，写事务首句严格按
+     * bar_order(FOR SHARE) -> bar_shift -> bar_member_level(FOR SHARE) -> bar_member_card(FOR UPDATE) 加锁后再查幂等重放，
+     * 并在事务外捕获 DuplicateKeyException 二次复核重放，彻底消除 InnoDB REPEATABLE READ 旧快照误杀与拼台重放误报。
      */
-    @Transactional(rollbackFor = Exception.class)
     public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, Long payMethodId, Long staffId, String tableNo,
-                      String requestId, Long presetId) {
-        String ph = phone == null ? "" : phone.trim();
+                      Long tableOrderId, String requestId, Long presetId) {
+        final String ph = phone == null ? "" : phone.trim();
         if (!ph.matches("1\\d{10}")) {
             throw exception(MEMBER_PHONE_INVALID);
         }
-        String nm = name == null ? "" : name.trim();
+        final String nm = name == null ? "" : name.trim();
         if (nm.length() > 32) {
             throw exception(MEMBER_NAME_TOO_LONG);
         }
         if (principal == null || principal < 100 || principal > MAX || (gift != null && (gift < 0 || gift > MAX))) {
             throw exception(MEMBER_AMOUNT_INVALID);
         }
-        cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO pm = payMethodService.resolveForPosTopup(payMethod, payMethodId);
-        int resolvedPayMethod = pm.getLegacyMethod() == null ? BarPaymentDO.METHOD_CUSTOM : pm.getLegacyMethod();
-        String table = tableNo == null || tableNo.isBlank() ? null : tableNo.trim();
+        final cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO pm = payMethodService.resolveForPosTopup(payMethod, payMethodId);
+        final int resolvedPayMethod = pm.getLegacyMethod() == null ? BarPaymentDO.METHOD_CUSTOM : pm.getLegacyMethod();
+        final String table = tableNo == null || tableNo.isBlank() ? null : tableNo.trim();
         if (table != null && table.length() > 32) {
             throw exception(MEMBER_TABLE_INVALID);
         }
         // 业绩归谁：不传就是经手人；传了要是这家店的员工（员工表里的人，或者现在登录的这个人——店主不一定在员工表里）
-        Long me = SecurityFrameworkUtils.getLoginUserId();
-        Long staff = staffId == null ? me : staffId;
+        final Long me = SecurityFrameworkUtils.getLoginUserId();
+        final Long staff = staffId == null ? me : staffId;
         if (staffId != null && !staffId.equals(me) && staffMapper.selectCount(BarStaffDO::getUserId, staffId) == 0) {
             throw exception(ORDER_STAFF_INVALID);
         }
-        String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
-        // Helium R2 P2-1：先按只读方案算出权威赠金 g，再用 (reqGift || g) 查重放，避免比例方案省略 gift 重试误报冲突或改方案后误拦重放
-        int reqGift = gift == null ? 0 : gift;
-        BarMemberPresetService.MatchResult matched = presetService.matchForTopup(principal, gift, "cashier", presetId);
-        int g = (reqGift == 0 && matched != null && matched.expectedGift() > 0) ? matched.expectedGift() : reqGift;
-        Long replay = replayOfTopup(rid, ph, principal, reqGift, g, staff, table);
-        if (replay != null) {
-            return replay;
-        }
+        final String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
+        // Helium R2 P2-1：先按只读方案算出权威赠金 g，校验赠金比例上限
+        final int reqGift = gift == null ? 0 : gift;
+        final BarMemberPresetService.MatchResult matched = presetService.matchForTopup(principal, gift, "cashier", presetId);
+        final int g = (reqGift == 0 && matched != null && matched.expectedGift() > 0) ? matched.expectedGift() : reqGift;
         if (g > 0 && !permService.current().isOwner()) {
             if (matched == null && g * 100L > principal * 30L) {
                 throw exception(MEMBER_GIFT_EXCEED_CAP);
             }
         }
-        // 没有卡先建一张空的。单独一个小事务里做（先普通读、没有就插、撞了唯一键就是别人刚建好）：
-        // 不能"先加锁查这个手机号、查不到再插"——加锁查一个不存在的号会给手机号索引加间隙锁，两个人同时给新号充值就互相卡死（跟 BarShiftLock 里说的是一回事）。
-        // 建好以后下面再锁，锁到的一定是已经在的那一行，只有行锁
+        // 没有卡先建一张空的（独立 REQUIRES_NEW 短事务在任何外层行锁之前提交，杜绝间隙锁与双连接占池死锁）
         ensureCard(ph, nm);
-        // 加锁的先后全系统一个顺序：订单 → 班次 → 会员卡（扣卡结账、退款退回卡里都是先按住班次再锁卡）。
-        // 充值、撤回充值没有订单，也是先按住班次再锁卡，不会跟它们互相卡死
-        BarShiftLock.Held held = shiftLock.hold("会员充值");
-        BarMemberCardDO card = lockByPhone(ph);
-        if (card == null) {
-            throw exception(MEMBER_CARD_NOT_EXISTS);
-        }
-        // 两次同时到的同一个编号：按住班次时已经做过普通读，这里再查看不到对方刚提交的那一笔；
-        // 靠流水表上操作编号的唯一键兜底——后到的那一次插流水时撞键、整个回滚、报"操作编号用过了"，钱只充一次
-        if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
-            throw exception(MEMBER_CARD_OFF);
-        }
-        int awardPoints = matched == null ? 0 : Math.max(0, matched.expectedPoints());
-        int curPoints = card.getPoints() == null ? 0 : card.getPoints();
-        LambdaUpdateWrapper<BarMemberCardDO> upd = new LambdaUpdateWrapper<BarMemberCardDO>()
-                .eq(BarMemberCardDO::getId, card.getId())
-                .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() + principal)
-                .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() + g)
-                .set(BarMemberCardDO::getTotalTopup, card.getTotalTopup() + principal)
-                .set(BarMemberCardDO::getPoints, curPoints + awardPoints);
-        if (!nm.isEmpty()) {
-            upd.set(BarMemberCardDO::getName, nm);
-        }
-        cardMapper.update(null, upd);
-        Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, resolvedPayMethod, pm.getId(), pm.getName(), null, null, null, held.id(), held.bizDate(), null, rid,
-                staff, table, null, SecurityFrameworkUtils.getLoginUserId(), awardPoints);
-        // 0.9.2 #3 & 1.0.6 #5h：命中附赠商品券/礼券模板的充值方案时，自动签发并绑定会员手机号
-        if (matched != null) {
-            if (matched.giftCoupons() != null && !matched.giftCoupons().isEmpty()) {
-                couponService.issueForTopup(card.getId(), txnId, ph, matched.giftCoupons(), held.bizDate());
+        final Long[] lastResolvedOid = new Long[1];
+        final String[] lastResolvedTable = new String[]{table};
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return tx.execute(st -> {
+                // 1.5.0 #6b（Helium P1-5 + Carbon P1-1/P1-4）：严格锁序 bar_order(FOR SHARE) -> bar_shift -> bar_member_level(FOR SHARE) -> bar_member_card(FOR UPDATE)
+                // 事务内零前序普通读，确保 InnoDB REPEATABLE READ Read View 在持卡锁后才创建
+                cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO lockedTargetOrder = null;
+                Long resolvedTableOrderId = null;
+                String resolvedTableNo = table;
+                if (tableOrderId != null) {
+                    lockedTargetOrder = orderMapper.selectOne(
+                            new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId, tableOrderId)
+                                    .last("FOR SHARE"));
+                    if (lockedTargetOrder != null) {
+                        resolvedTableOrderId = lockedTargetOrder.getId();
+                        resolvedTableNo = lockedTargetOrder.getTableNo();
+                    }
+                } else if (table != null) {
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO autoOrd = resolveOnTableOrderByLabelForShare(table);
+                    if (autoOrd != null) {
+                        resolvedTableOrderId = autoOrd.getId();
+                        resolvedTableNo = autoOrd.getTableNo();
+                    }
+                }
+                lastResolvedOid[0] = resolvedTableOrderId;
+                lastResolvedTable[0] = resolvedTableNo;
+                BarShiftLock.Held held = shiftLock.hold("会员充值");
+                levelService.lockAllDeductModes();
+                BarMemberCardDO card = lockByPhone(ph);
+                if (card == null) {
+                    throw exception(MEMBER_CARD_NOT_EXISTS);
+                }
+                // 1.5.0 Carbon P1-4 + Helium P1-5：持锁后首次普通读即基于归一化桌单与支付方式指纹查重放
+                Long replay = replayOfTopup(rid, ph, principal, reqGift, g, staff, resolvedPayMethod, pm.getId(),
+                        tableOrderId, resolvedTableOrderId, resolvedTableNo);
+                if (replay != null) {
+                    return replay;
+                }
+                if (tableOrderId != null && !isOnTableOrder(lockedTargetOrder)) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("所选桌台未开台或已清台，无法关联充值单");
+                }
+                if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
+                    throw exception(MEMBER_CARD_OFF);
+                }
+                int awardPoints = matched == null ? 0 : Math.max(0, matched.expectedPoints());
+                int curPoints = card.getPoints() == null ? 0 : card.getPoints();
+                int nextPrincipal = safeAddBalance(card.getPrincipalBalance(), principal);
+                int nextGift = safeAddBalance(card.getGiftBalance(), g);
+                int nextTotalTopup = safeAddCapped(card.getTotalTopup(), principal);
+                int nextPoints = safeAddCapped(curPoints, awardPoints);
+                LambdaUpdateWrapper<BarMemberCardDO> upd = new LambdaUpdateWrapper<BarMemberCardDO>()
+                        .eq(BarMemberCardDO::getId, card.getId())
+                        .set(BarMemberCardDO::getPrincipalBalance, nextPrincipal)
+                        .set(BarMemberCardDO::getGiftBalance, nextGift)
+                        .set(BarMemberCardDO::getTotalTopup, nextTotalTopup)
+                        .set(BarMemberCardDO::getPoints, nextPoints);
+                if (!nm.isEmpty()) {
+                    upd.set(BarMemberCardDO::getName, nm);
+                }
+                cardMapper.update(null, upd);
+                Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, resolvedPayMethod, pm.getId(), pm.getName(), null, null, null, held.id(), held.bizDate(), null, rid,
+                        staff, resolvedTableNo, resolvedTableOrderId, null, me, awardPoints);
+                // 0.9.2 #3 & 1.0.6 #5h：命中附赠商品券/礼券模板的充值方案时，自动签发并绑定会员手机号
+                if (matched != null) {
+                    if (matched.giftCoupons() != null && !matched.giftCoupons().isEmpty()) {
+                        couponService.issueForTopup(card.getId(), txnId, ph, matched.giftCoupons(), held.bizDate());
+                    }
+                    if (matched.giftTemplates() != null && !matched.giftTemplates().isEmpty()) {
+                        couponService.issueFromTemplates(card.getId(), txnId, ph, matched.giftTemplates(), held.bizDate());
+                    }
+                }
+                levelService.evaluateAutoUpgrade(card.getId(), nextTotalTopup, card.getTotalSpend(), card.getLevelCode());
+                smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_TOPUP, ph,
+                        "您已成功储值 ¥" + yuan(principal) + (g > 0 ? "（赠 ¥" + yuan(g) + "）" : "") + "，当前总余额 ¥" + yuan((long) nextPrincipal + (long) nextGift) + "。",
+                        txnId);
+                if (matched != null && ((matched.giftCoupons() != null && !matched.giftCoupons().isEmpty())
+                        || (matched.giftTemplates() != null && !matched.giftTemplates().isEmpty()))) {
+                    smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_TOPUP_COUPON, ph,
+                            "您的储值附赠礼券已到账，到店凭手机号即可核销。", txnId);
+                }
+                return txnId;
+            });
+        } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
+            if (rid != null && REQUEST_ID_REUSED.getCode().equals(se.getCode())) {
+                Long replay = replayOfTopup(rid, ph, principal, reqGift, g, staff, resolvedPayMethod, pm.getId(),
+                        tableOrderId, lastResolvedOid[0], lastResolvedTable[0]);
+                if (replay != null) {
+                    return replay;
+                }
             }
-            if (matched.giftTemplates() != null && !matched.giftTemplates().isEmpty()) {
-                couponService.issueFromTemplates(card.getId(), txnId, ph, matched.giftTemplates(), held.bizDate());
+            throw se;
+        } catch (DuplicateKeyException e) {
+            if (rid == null) {
+                throw e;
             }
+            Long replay = replayOfTopup(rid, ph, principal, reqGift, g, staff, resolvedPayMethod, pm.getId(),
+                    tableOrderId, lastResolvedOid[0], lastResolvedTable[0]);
+            if (replay != null) {
+                return replay;
+            }
+            throw exception(REQUEST_ID_REUSED);
         }
-        levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup() + principal, card.getTotalSpend(), card.getLevelCode());
-        smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_TOPUP, ph,
-                "您已成功储值 ¥" + yuan(principal) + (g > 0 ? "（赠 ¥" + yuan(g) + "）" : "") + "，当前总余额 ¥" + yuan(card.getPrincipalBalance() + principal + card.getGiftBalance() + g) + "。",
-                txnId);
-        if (matched != null && ((matched.giftCoupons() != null && !matched.giftCoupons().isEmpty())
-                || (matched.giftTemplates() != null && !matched.giftTemplates().isEmpty()))) {
-            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_TOPUP_COUPON, ph,
-                    "您的储值附赠礼券已到账，到店凭手机号即可核销。", txnId);
-        }
-        return txnId;
     }
 
     /**
@@ -313,6 +391,11 @@ public class BarMemberService implements BarMemberHook {
 
     public BarPayChannelService.OrderResult topupChannelCreate(Long cardId, String phone, String name, Integer principal, Integer gift,
                                                                Integer payMethod, Long staffId, String tableNo, String requestId, Long presetId) {
+        return topupChannelCreate(cardId, phone, name, principal, gift, payMethod, staffId, tableNo, null, requestId, presetId);
+    }
+
+    public BarPayChannelService.OrderResult topupChannelCreate(Long cardId, String phone, String name, Integer principal, Integer gift,
+                                                               Integer payMethod, Long staffId, String tableNo, Long tableOrderId, String requestId, Long presetId) {
         String ph = phone == null ? "" : phone.trim();
         if (ph.isEmpty() && cardId != null) {
             BarMemberCardDO card = cardMapper.selectById(cardId);
@@ -348,6 +431,18 @@ public class BarMemberService implements BarMemberHook {
         String table = tableNo == null || tableNo.isBlank() ? null : tableNo.trim();
         if (table != null && table.length() > 32) {
             throw exception(MEMBER_TABLE_INVALID);
+        }
+        Long resolvedTableOrderId = null;
+        if (tableOrderId != null) {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO targetOrder = readOnTableOrder(tableOrderId);
+            resolvedTableOrderId = targetOrder.getId();
+            table = targetOrder.getTableNo();
+        } else if (table != null) {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO autoOrd = resolveOnTableOrderByLabelReadOnly(table);
+            if (autoOrd != null) {
+                resolvedTableOrderId = autoOrd.getId();
+                table = autoOrd.getTableNo();
+            }
         }
         Long me = SecurityFrameworkUtils.getLoginUserId();
         Long staff = staffId == null ? me : staffId;
@@ -389,6 +484,7 @@ public class BarMemberService implements BarMemberHook {
         meta.put("staffId", staff);
         meta.put("operatorId", me);
         meta.put("tableNo", table);
+        if (resolvedTableOrderId != null) meta.put("tableOrderId", resolvedTableOrderId);
         if (presetId != null && presetId > 0) meta.put("presetId", presetId);
         return channelService.createMemberTopupOrder(principal, payMethod, null,
                 cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(meta), requestId);
@@ -402,12 +498,18 @@ public class BarMemberService implements BarMemberHook {
 
     public Long confirmChannelTopup(String phone, String name, int principal, int gift, int payMethod,
                                     Long staffId, Long operatorId, String tableNo, String channelTxnNo, Runnable afterInTx, Long presetId) {
-        return confirmChannelTopup(phone, name, principal, gift, payMethod, null, null, staffId, operatorId, tableNo, channelTxnNo, afterInTx, presetId);
+        return confirmChannelTopup(phone, name, principal, gift, payMethod, null, null, staffId, operatorId, tableNo, null, channelTxnNo, afterInTx, presetId);
     }
 
     public Long confirmChannelTopup(String phone, String name, int principal, int gift, int payMethod,
                                     Long payMethodId, String payMethodName,
                                     Long staffId, Long operatorId, String tableNo, String channelTxnNo, Runnable afterInTx, Long presetId) {
+        return confirmChannelTopup(phone, name, principal, gift, payMethod, payMethodId, payMethodName, staffId, operatorId, tableNo, null, channelTxnNo, afterInTx, presetId);
+    }
+
+    public Long confirmChannelTopup(String phone, String name, int principal, int gift, int payMethod,
+                                    Long payMethodId, String payMethodName,
+                                    Long staffId, Long operatorId, String tableNo, Long tableOrderId, String channelTxnNo, Runnable afterInTx, Long presetId) {
         if (channelTxnNo == null || channelTxnNo.isBlank()) {
             throw exception(PAY_CHANNEL_TXN_NOT_EXISTS);
         }
@@ -425,12 +527,72 @@ public class BarMemberService implements BarMemberHook {
             if (afterInTx != null) afterInTx.run();
             return done.getId();
         }
+        // 1.5.0 #6b（Carbon P1-3 + Helium P2-1）：扫码到账回调绝不因桌台换桌/并台/已结清而拒收真钱；
+        // 先建卡(REQUIRES_NEW)防持锁占双连接，再顺沿并台链（防环、最多 32 跳、首跳不存在立即清 null）并在 shiftLock 前对末端单加 FOR SHARE 锁消除并发并台 TOCTOU
         ensureCard(ph, nm);
+        Long finalTableOrderId = null;
+        String finalTableNo = tableNo;
+        if (tableOrderId != null) {
+            java.util.Set<Long> visited = new java.util.HashSet<>();
+            Long curOid = tableOrderId;
+            for (int hop = 0; hop < 32 && curOid != null && visited.add(curOid); hop++) {
+                cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO ord = orderMapper.selectById(curOid);
+                if (ord == null) {
+                    break;
+                }
+                finalTableOrderId = ord.getId();
+                if (ord.getTableNo() != null && !ord.getTableNo().isBlank()) {
+                    finalTableNo = ord.getTableNo();
+                }
+                if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_MERGED).equals(ord.getStatus())
+                        && ord.getMergedInto() != null) {
+                    curOid = ord.getMergedInto();
+                } else {
+                    break;
+                }
+            }
+            if (finalTableOrderId != null) {
+                long lastLockedId = Long.MIN_VALUE;
+                java.util.Set<Long> lockedVisited = new java.util.HashSet<>();
+                Long probeId = finalTableOrderId;
+                for (int hop = 0; hop < 32 && probeId != null && lockedVisited.add(probeId); hop++) {
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO ord = probeId > lastLockedId
+                            ? orderMapper.selectOne(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId, probeId)
+                                    .last("FOR SHARE"))
+                            : orderMapper.selectById(probeId);
+                    if (ord == null) {
+                        if (hop == 0) finalTableOrderId = null;
+                        break;
+                    }
+                    if (probeId > lastLockedId) {
+                        lastLockedId = probeId;
+                    }
+                    finalTableOrderId = ord.getId();
+                    if (ord.getTableNo() != null && !ord.getTableNo().isBlank()) {
+                        finalTableNo = ord.getTableNo();
+                    }
+                    if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_MERGED).equals(ord.getStatus())
+                            && ord.getMergedInto() != null) {
+                        probeId = ord.getMergedInto();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
         Long actor = operatorId != null ? operatorId : (staffId != null ? staffId : SecurityFrameworkUtils.getLoginUserId());
         BarShiftLock.Held held = shiftLock.hold("会员扫码充值", actor);
+        // 1.5.0 Carbon P1-1：严守全局锁序 bar_order -> bar_shift -> bar_member_level(FOR SHARE) -> bar_member_card(FOR UPDATE)
+        levelService.lockAllDeductModes();
         BarMemberCardDO card = lockByPhone(ph);
         if (card == null) {
             throw exception(MEMBER_CARD_NOT_EXISTS);
+        }
+        BarMemberTxnDO doneInLock = txnMapper.selectOne(BarMemberTxnDO::getRequestId, rid);
+        if (doneInLock != null) {
+            if (afterInTx != null) afterInTx.run();
+            return doneInLock.getId();
         }
         if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
             throw exception(MEMBER_CARD_OFF);
@@ -439,17 +601,21 @@ public class BarMemberService implements BarMemberHook {
         int actualGift = (gift == 0 && matched != null && matched.expectedGift() > 0) ? matched.expectedGift() : gift;
         int awardPoints = matched == null ? 0 : Math.max(0, matched.expectedPoints());
         int curPoints = card.getPoints() == null ? 0 : card.getPoints();
+        int nextPrincipal = safeAddBalance(card.getPrincipalBalance(), principal);
+        int nextGift = safeAddBalance(card.getGiftBalance(), actualGift);
+        int nextTotalTopup = safeAddCapped(card.getTotalTopup(), principal);
+        int nextPoints = safeAddCapped(curPoints, awardPoints);
         LambdaUpdateWrapper<BarMemberCardDO> upd = new LambdaUpdateWrapper<BarMemberCardDO>()
                 .eq(BarMemberCardDO::getId, card.getId())
-                .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() + principal)
-                .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() + actualGift)
-                .set(BarMemberCardDO::getTotalTopup, card.getTotalTopup() + principal)
-                .set(BarMemberCardDO::getPoints, curPoints + awardPoints);
+                .set(BarMemberCardDO::getPrincipalBalance, nextPrincipal)
+                .set(BarMemberCardDO::getGiftBalance, nextGift)
+                .set(BarMemberCardDO::getTotalTopup, nextTotalTopup)
+                .set(BarMemberCardDO::getPoints, nextPoints);
         if (!nm.isEmpty()) {
             upd.set(BarMemberCardDO::getName, nm);
         }
         cardMapper.update(null, upd);
-        // Helium P1-4 + Slice 3 (Helium P1-5 / Carbon P1-2)：显式写入 operatorId 与 payMethodId/payMethodName
+        // Helium P1-4 + Slice 3 (Helium P1-5 / Carbon P1-2) + 1.5.0 #6b：显式写入 operatorId、payMethodId/Name 与 tableOrderId
         cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO fallbackPm = payMethodId != null ? null : payMethodService.findByLegacy(payMethod, null);
         Long finalPmId = payMethodId != null ? payMethodId : (fallbackPm == null ? null : fallbackPm.getId());
         String finalPmName = (payMethodName != null && !payMethodName.isBlank())
@@ -457,7 +623,7 @@ public class BarMemberService implements BarMemberHook {
                 : BarPayMethodService.displayName(fallbackPm == null ? null : fallbackPm.getName(), payMethod, null);
         Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, actualGift, payMethod, finalPmId, finalPmName,
                 null, null, null,
-                held.id(), held.bizDate(), "扫码通道充值", rid, staffId != null ? staffId : actor, tableNo, channelTxnNo, actor, awardPoints);
+                held.id(), held.bizDate(), "扫码通道充值", rid, staffId != null ? staffId : actor, finalTableNo, finalTableOrderId, channelTxnNo, actor, awardPoints);
         if (matched != null) {
             if (matched.giftCoupons() != null && !matched.giftCoupons().isEmpty()) {
                 couponService.issueForTopup(card.getId(), txnId, ph, matched.giftCoupons(), held.bizDate());
@@ -476,7 +642,7 @@ public class BarMemberService implements BarMemberHook {
                 }
             }
         }
-        levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup() + principal, card.getTotalSpend(), card.getLevelCode());
+        levelService.evaluateAutoUpgrade(card.getId(), nextTotalTopup, card.getTotalSpend(), card.getLevelCode());
         if (afterInTx != null) {
             afterInTx.run();
         }
@@ -494,9 +660,11 @@ public class BarMemberService implements BarMemberHook {
      *    通道未知（UNKNOWN）→保持 undo_status=1 冻结态，再次重试沿用同一幂等号续退，绝不双花亦绝不双退！
      */
     public Long undoTopup(Long txnId, String reason, String requestId) {
-        // 1.1.3 #11（2A）+ Helium Red-Team P2-6：服务层兜底拦截，全面禁止撤回会员储值流水
-        if (true) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("会员储值历史流水不支持撤回");
+        // 1.5.0 #6a（K4 + P1-6）：恢复安全受控的当营业日桌台撤销充值，服务层与控制层双层强校权限
+        BarPermService.Perms perms = permService.current();
+        if (perms == null || perms.isReadOnly()
+                || (!perms.isOwner() && !(perms.isCanRefund() && perms.isCanCash()))) {
+            throw exception(PERM_DENIED, "撤回会员充值");
         }
         String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
         if (rid != null && rid.length() > 64) {
@@ -523,8 +691,8 @@ public class BarMemberService implements BarMemberHook {
                 final String candidateRid = rid != null ? rid : ("undo-" + txnId);
                 TransactionTemplate freshTx = new TransactionTemplate(transactionManager);
                 freshTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-                // 第 1 步（独立提交短事务）：锁内二次验 rid 与 undo_rid 跨单防重、临时冻结赠券、预扣卡余额并 CAS 锁定 undo_status=1 + undo_rid
-                BarMemberTxnDO frozen = freshTx.execute(st -> {
+                // 第 1 步（独立提交短事务 + 死锁重试）：锁内二次验 rid 与 undo_rid 跨单防重、临时冻结赠券、预扣卡余额并 CAS 锁定 undo_status=1 + undo_rid
+                BarMemberTxnDO frozen = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> freshTx.execute(st -> {
                     shiftLock.hold("撤回充值");
                     if (rid != null) {
                         BarMemberTxnDO doneInLock = txnMapper.selectOne(BarMemberTxnDO::getRequestId, rid);
@@ -558,6 +726,8 @@ public class BarMemberService implements BarMemberHook {
                         }
                         return topup;
                     }
+                    // 1.5.0 #6a（P1-6 硬锁）：先放行上面 undo_status==1 跨日续退分支，再对新发起撤充强校当营业日且未日结
+                    requireTopupMutableBizDay(topup, "撤销");
                     BarMemberCardDO card = lockById(topup.getCardId());
                     couponService.freezeForUndoTopup(txnId);
                     if (card.getPrincipalBalance() < topup.getPrincipalDelta() || card.getGiftBalance() < topup.getGiftDelta()) {
@@ -593,7 +763,7 @@ public class BarMemberService implements BarMemberHook {
                     topup.setUndoStatus(1);
                     topup.setUndoRid(candidateRid);
                     return topup;
-                });
+                }));
                 if (frozen != null && Integer.valueOf(BarMemberTxnDO.TYPE_UNDO).equals(frozen.getType())) {
                     return frozen.getId();
                 }
@@ -611,9 +781,10 @@ public class BarMemberService implements BarMemberHook {
                 } catch (RuntimeException e) {
                     throw e;
                 }
-                // 第 3 步（独立提交短事务）：强校验 undo_status=1 且 undo_rid=lockedRid CAS 转 2，正式作废冻结券并插 TYPE_UNDO
+                // 第 3 步（独立提交短事务 + 死锁重试；1.5.0 Carbon P0-1/P1-1 摆正全局锁序：shift -> txn -> level -> card -> coupon）：
+                // 强校验 undo_status=1 且 undo_rid=lockedRid CAS 转 2，再锁等级与卡，最后正式作废冻结券并重评等级与插 TYPE_UNDO
                 try {
-                    return freshTx.execute(st -> {
+                    return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> freshTx.execute(st -> {
                         BarShiftLock.Held held = shiftLock.hold("撤回充值");
                         BarMemberTxnDO topup = txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
                                 .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
@@ -634,20 +805,23 @@ public class BarMemberService implements BarMemberHook {
                         if (rows != 1) {
                             throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
                         }
-                        couponService.finalizeVoidForUndoTopup(txnId);
+                        levelService.lockAllDeductModes();
                         BarMemberCardDO cardAfter = lockById(topup.getCardId());
+                        couponService.finalizeVoidForUndoTopup(txnId);
                         levelService.reevaluateAfterUndo(cardAfter.getId(), cardAfter.getTotalTopup(), cardAfter.getTotalSpend(), cardAfter.getLevelCode());
                         String note = reason == null || reason.isBlank() ? null : reason.trim().substring(0, Math.min(64, reason.trim().length()));
                         int ptsUndo = topup.getPointsDelta() == null ? 0 : Math.max(0, topup.getPointsDelta());
+                        // 1.5.0 #6a（P1-6 硬锁）：改调 20 参 insert() 完整保留 payMethodId / payMethodName / tableOrderId
                         Long undoId = insert(topup.getCardId(), BarMemberTxnDO.TYPE_UNDO, -topup.getPrincipalDelta(), -topup.getGiftDelta(), topup.getPayMethod(),
-                                null, null, txnId, held.id(), held.bizDate(), note, lockedRid,
-                                topup.getStaffId() != null ? topup.getStaffId() : topup.getOperatorId(), topup.getTableNo(), topup.getChannelTxnNo(),
+                                topup.getPayMethodId(), topup.getPayMethodName(), null, null, txnId, held.id(), held.bizDate(), note, lockedRid,
+                                topup.getStaffId() != null ? topup.getStaffId() : topup.getOperatorId(), topup.getTableNo(), topup.getTableOrderId(), topup.getChannelTxnNo(),
                                 SecurityFrameworkUtils.getLoginUserId(), -ptsUndo);
+                        recordUndoTopupOpLog(topup, held.id(), note);
                         if (ticket != null) {
                             channelService.afterRefundRecorded(ticket, undoId);
                         }
                         return undoId;
-                    });
+                    }));
                 } catch (RuntimeException e) {
                     channelService.refundNotRecorded(ticket, e);
                     throw e;
@@ -657,7 +831,7 @@ public class BarMemberService implements BarMemberHook {
             }
         }
         TransactionTemplate realTx = new TransactionTemplate(transactionManager);
-        return realTx.execute(st -> executeLocalUndo(txnId, reason, rid, null, null));
+        return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> realTx.execute(st -> executeLocalUndo(txnId, reason, rid, null, null)));
     }
 
     private String acquireUndoMutex(Long txnId) {
@@ -688,38 +862,41 @@ public class BarMemberService implements BarMemberHook {
         }
     }
 
-    /** 通道明确返回 PAY_CHANNEL_REFUND_FAILED 时，严格按 班次→流水→卡→券 锁序 CAS 解冻并恢复余额与冻结赠券 */
+    /** 通道明确返回 PAY_CHANNEL_REFUND_FAILED 时，严格按 班次→流水→卡→券 锁序 CAS 解冻并恢复余额与冻结赠券（带死锁重试） */
     private void unfreezeChannelUndo(TransactionTemplate freshTx, Long txnId, String expectedUndoRid) {
         try {
-            freshTx.executeWithoutResult(st -> {
-                shiftLock.hold("撤回充值解冻");
-                BarMemberTxnDO topup = txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
-                        .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
-                if (topup == null || !Integer.valueOf(1).equals(topup.getUndoStatus())
-                        || Boolean.TRUE.equals(topup.getUndone())
-                        || !Objects.equals(expectedUndoRid, topup.getUndoRid())) {
-                    return;
-                }
-                int rows = txnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
-                        .eq(BarMemberTxnDO::getId, txnId)
-                        .eq(BarMemberTxnDO::getUndoStatus, 1)
-                        .eq(BarMemberTxnDO::getUndone, false)
-                        .eq(BarMemberTxnDO::getUndoRid, expectedUndoRid)
-                        .set(BarMemberTxnDO::getUndoStatus, 0)
-                        .set(BarMemberTxnDO::getUndoRid, null));
-                if (rows != 1) {
-                    return;
-                }
-                BarMemberCardDO card = lockById(topup.getCardId());
-                int ptsRestore = topup.getPointsDelta() == null ? 0 : Math.max(0, topup.getPointsDelta());
-                int curPtsR = card.getPoints() == null ? 0 : card.getPoints();
-                cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
-                        .eq(BarMemberCardDO::getId, card.getId())
-                        .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() + topup.getPrincipalDelta())
-                        .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() + topup.getGiftDelta())
-                        .set(BarMemberCardDO::getTotalTopup, card.getTotalTopup() + topup.getPrincipalDelta())
-                        .set(BarMemberCardDO::getPoints, curPtsR + ptsRestore));
-                couponService.unfreezeForUndoTopup(txnId);
+            cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+                freshTx.executeWithoutResult(st -> {
+                    shiftLock.hold("撤回充值解冻");
+                    BarMemberTxnDO topup = txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                            .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
+                    if (topup == null || !Integer.valueOf(1).equals(topup.getUndoStatus())
+                            || Boolean.TRUE.equals(topup.getUndone())
+                            || !Objects.equals(expectedUndoRid, topup.getUndoRid())) {
+                        return;
+                    }
+                    int rows = txnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
+                            .eq(BarMemberTxnDO::getId, txnId)
+                            .eq(BarMemberTxnDO::getUndoStatus, 1)
+                            .eq(BarMemberTxnDO::getUndone, false)
+                            .eq(BarMemberTxnDO::getUndoRid, expectedUndoRid)
+                            .set(BarMemberTxnDO::getUndoStatus, 0)
+                            .set(BarMemberTxnDO::getUndoRid, null));
+                    if (rows != 1) {
+                        return;
+                    }
+                    BarMemberCardDO card = lockById(topup.getCardId());
+                    int ptsRestore = topup.getPointsDelta() == null ? 0 : Math.max(0, topup.getPointsDelta());
+                    int curPtsR = card.getPoints() == null ? 0 : card.getPoints();
+                    cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
+                            .eq(BarMemberCardDO::getId, card.getId())
+                            .set(BarMemberCardDO::getPrincipalBalance, safeAddBalance(card.getPrincipalBalance(), topup.getPrincipalDelta()))
+                            .set(BarMemberCardDO::getGiftBalance, safeAddBalance(card.getGiftBalance(), topup.getGiftDelta()))
+                            .set(BarMemberCardDO::getTotalTopup, safeAddCapped(card.getTotalTopup(), topup.getPrincipalDelta()))
+                            .set(BarMemberCardDO::getPoints, safeAddCapped(curPtsR, ptsRestore)));
+                    couponService.unfreezeForUndoTopup(txnId);
+                });
+                return true;
             });
         } catch (Exception e) {
             log.error("[会员扫码储值撤回] 解冻预扣余额失败 txnId={} undoRid={}，请人工核查", txnId, expectedUndoRid, e);
@@ -742,10 +919,14 @@ public class BarMemberService implements BarMemberHook {
         if (topup == null || topup.getType() != BarMemberTxnDO.TYPE_TOPUP) {
             throw exception(MEMBER_TOPUP_NOT_EXISTS);
         }
+        // 1.5.0 Carbon P1-1：严守全局锁序 bar_shift -> bar_member_txn -> bar_member_level(FOR SHARE) -> bar_member_card(FOR UPDATE)
+        levelService.lockAllDeductModes();
         BarMemberCardDO card = lockById(topup.getCardId());
-        if (Boolean.TRUE.equals(topup.getUndone())) {
+        if (Boolean.TRUE.equals(topup.getUndone()) || Integer.valueOf(2).equals(topup.getUndoStatus())) {
             throw exception(MEMBER_TOPUP_UNDONE);
         }
+        // 1.5.0 #6a（K4 + P1-6）：离线撤充同样在行锁内强校当营业日且未日结
+        requireTopupMutableBizDay(topup, "撤销");
         if (ticket == null) {
             payMethodService.requireRefundAllowedByMethod(topup.getPayMethodId(), topup.getPayMethod(), topup.getPayMethodName());
         }
@@ -773,20 +954,248 @@ public class BarMemberService implements BarMemberHook {
         String note = reason == null || reason.isBlank() ? null : reason.trim().substring(0, Math.min(64, reason.trim().length()));
         Long undoId = insert(card.getId(), BarMemberTxnDO.TYPE_UNDO, -topup.getPrincipalDelta(), -topup.getGiftDelta(), topup.getPayMethod(),
                 topup.getPayMethodId(), topup.getPayMethodName(), null, null, txnId, held.id(), held.bizDate(), note, rid,
-                topup.getStaffId() != null ? topup.getStaffId() : topup.getOperatorId(), topup.getTableNo(), channelTxnNo,
+                topup.getStaffId() != null ? topup.getStaffId() : topup.getOperatorId(), topup.getTableNo(), topup.getTableOrderId(), channelTxnNo,
                 SecurityFrameworkUtils.getLoginUserId(), -ptsRollback);
+        recordUndoTopupOpLog(topup, held.id(), note);
         if (ticket != null) {
             channelService.afterRefundRecorded(ticket, undoId);
         }
         return undoId;
     }
 
+    /**
+     * 1.5.0 #6b（K4 + P1-7）：充值单转单至本店其他在桌订单（STATUS_OPEN 或 STATUS_PAID && open_key != null）。
+     * 严守全仓锁序：bar_order(id ASC FOR SHARE) -> bar_shift(holdIfOpen) -> bar_member_txn(FOR UPDATE)。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void transferTopupTable(Long txnId, Long targetOrderId) {
+        BarPermService.Perms perms = permService.current();
+        if (perms == null || perms.isReadOnly() || (!perms.isOwner() && !perms.isCanCash())) {
+            throw exception(PERM_DENIED, "充值转单");
+        }
+        if (txnId == null) {
+            throw exception(MEMBER_TOPUP_NOT_EXISTS);
+        }
+        if (targetOrderId == null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请选择转单目标桌台");
+        }
+        BarMemberTxnDO seen = txnMapper.selectById(txnId);
+        if (seen == null || !Integer.valueOf(BarMemberTxnDO.TYPE_TOPUP).equals(seen.getType())) {
+            throw exception(MEMBER_TOPUP_NOT_EXISTS);
+        }
+        java.util.TreeSet<Long> lockOrderIds = new java.util.TreeSet<>();
+        lockOrderIds.add(targetOrderId);
+        if (seen.getTableOrderId() != null) {
+            lockOrderIds.add(seen.getTableOrderId());
+        }
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> lockedOrders = orderMapper.selectList(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId, lockOrderIds)
+                        .orderByAsc(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId)
+                        .last("FOR SHARE"));
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO targetOrder = lockedOrders.stream()
+                .filter(o -> targetOrderId.equals(o.getId())).findFirst().orElse(null);
+        if (targetOrder == null || !isOnTableOrder(targetOrder)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("目标桌台未开台或已清台，无法转入充值单");
+        }
+        shiftLock.holdIfOpen();
+        BarMemberTxnDO topup = txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
+        if (topup == null || !Integer.valueOf(BarMemberTxnDO.TYPE_TOPUP).equals(topup.getType())) {
+            throw exception(MEMBER_TOPUP_NOT_EXISTS);
+        }
+        if (Boolean.TRUE.equals(topup.getUndone()) || Integer.valueOf(1).equals(topup.getUndoStatus())
+                || Integer.valueOf(2).equals(topup.getUndoStatus())) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("已撤销或退款中的充值单不可转单");
+        }
+        requireTopupMutableBizDay(topup, "转单");
+        if (targetOrder.getId().equals(topup.getTableOrderId()) && Objects.equals(targetOrder.getTableNo(), topup.getTableNo())) {
+            return;
+        }
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO oldOrder = topup.getTableOrderId() == null ? null
+                : lockedOrders.stream().filter(o -> topup.getTableOrderId().equals(o.getId())).findFirst().orElse(null);
+        String oldTbl = formatOrderTableLabel(oldOrder, topup.getTableNo());
+        String newTbl = formatOrderTableLabel(targetOrder, targetOrder.getTableNo());
+        txnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getId, txnId)
+                .set(BarMemberTxnDO::getTableOrderId, targetOrder.getId())
+                .set(BarMemberTxnDO::getTableNo, targetOrder.getTableNo()));
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_OPEN, txnId,
+                "充值单#" + String.format("%05d", txnId % 100000) + "转单：" + oldTbl + " → " + newTbl
+                        + "（¥" + yuan(topup.getPrincipalDelta() == null ? 0 : topup.getPrincipalDelta()) + "）");
+    }
+
+    /**
+     * 1.5.0 #6c/#6d（K4）：修改充值单下单人（operatorId）和/或业绩归属（staffId）。
+     * - 改下单人需 owner || canAdmin || canCash；
+     * - 改业绩归属需 owner || canAdmin（防普通收银私自抢单）；
+     * - 仅允许当营业日未日结、未撤销未退款中的充值单；目标须为本店在职员工或店主；记 bar_staff_op_log。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateTopupStaff(Long txnId, Long operatorId, Long staffId) {
+        if (txnId == null) {
+            throw exception(MEMBER_TOPUP_NOT_EXISTS);
+        }
+        if (operatorId == null && staffId == null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请指定要修改的下单人或业绩归属");
+        }
+        BarPermService.Perms perms = permService.current();
+        if (perms == null || perms.isReadOnly()) {
+            throw exception(PERM_DENIED, "修改充值单人员");
+        }
+        if (operatorId != null && !perms.isOwner() && !perms.isCanAdmin() && !perms.isCanCash()) {
+            throw exception(PERM_DENIED, "修改充值下单人");
+        }
+        if (staffId != null && !perms.isOwner() && !perms.isCanAdmin()) {
+            throw exception(PERM_DENIED, "修改充值业绩归属");
+        }
+        if (operatorId != null) {
+            requireActiveTenantUser(operatorId);
+        }
+        if (staffId != null) {
+            requireActiveTenantUser(staffId);
+        }
+        shiftLock.holdIfOpen();
+        BarMemberTxnDO topup = txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
+        if (topup == null || !Integer.valueOf(BarMemberTxnDO.TYPE_TOPUP).equals(topup.getType())) {
+            throw exception(MEMBER_TOPUP_NOT_EXISTS);
+        }
+        if (Boolean.TRUE.equals(topup.getUndone()) || Integer.valueOf(1).equals(topup.getUndoStatus())
+                || Integer.valueOf(2).equals(topup.getUndoStatus())) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("已撤销或退款中的充值单不可修改人员");
+        }
+        requireTopupMutableBizDay(topup, "修改人员");
+        LambdaUpdateWrapper<BarMemberTxnDO> uw = new LambdaUpdateWrapper<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getId, txnId);
+        List<String> changes = new ArrayList<>();
+        if (operatorId != null && !Objects.equals(topup.getOperatorId(), operatorId)) {
+            String oldOp = topup.getOperatorId() == null ? "未指定" : staffNameService.getNickname(topup.getOperatorId());
+            String newOp = staffNameService.getNickname(operatorId);
+            uw.set(BarMemberTxnDO::getOperatorId, operatorId);
+            // 1.5.0 Helium P1-1 + Carbon P2-1：若原充值单 staff_id 为 NULL 且本次仅改下单人，同步将原 operatorId 锚定写入 staff_id，彻底杜绝借改下单人越权抢占业绩归属
+            if (staffId == null && topup.getStaffId() == null && topup.getOperatorId() != null) {
+                uw.set(BarMemberTxnDO::getStaffId, topup.getOperatorId());
+            }
+            changes.add("下单人 " + oldOp + " → " + newOp);
+        }
+        if (staffId != null && !Objects.equals(topup.getStaffId(), staffId)) {
+            String oldSt = topup.getStaffId() == null ? "未指定" : staffNameService.getNickname(topup.getStaffId());
+            String newSt = staffNameService.getNickname(staffId);
+            uw.set(BarMemberTxnDO::getStaffId, staffId);
+            changes.add("业绩归属 " + oldSt + " → " + newSt);
+        }
+        if (changes.isEmpty()) {
+            return;
+        }
+        txnMapper.update(null, uw);
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_OPEN, txnId,
+                "改充值单#" + String.format("%05d", txnId % 100000) + "（" + (topup.getTableNo() == null ? "散充" : topup.getTableNo())
+                        + "）：" + String.join("，", changes));
+    }
+
+    private void requireTopupMutableBizDay(BarMemberTxnDO topup, String actionLabel) {
+        LocalDate today = bizDayService.today();
+        if (topup.getBizDate() == null || !topup.getBizDate().equals(today)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .invalidParamException("仅支持" + actionLabel + "当前营业日内的充值单");
+        }
+        long closedCnt = dailyCloseMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarDailyCloseDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarDailyCloseDO::getBizDate, topup.getBizDate()));
+        if (closedCnt > 0) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .invalidParamException("该营业日已日结，不可" + actionLabel + "充值单");
+        }
+    }
+
+    private void recordUndoTopupOpLog(BarMemberTxnDO topup, Long undoShiftId, String note) {
+        boolean crossShift = topup.getShiftId() != null && undoShiftId != null && !topup.getShiftId().equals(undoShiftId);
+        String crossNote = crossShift ? "（跨班撤销：原班#" + topup.getShiftId() + "→当班#" + undoShiftId + "）" : "";
+        String tbl = (topup.getTableNo() == null || topup.getTableNo().isBlank()) ? "散充" : topup.getTableNo();
+        String rsn = (note == null || note.isBlank()) ? "" : "，原因：" + note;
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_REFUND, topup.getId(),
+                "撤销充值单#" + String.format("%05d", topup.getId() % 100000) + "（" + tbl
+                        + "，本金¥" + yuan(topup.getPrincipalDelta() == null ? 0 : topup.getPrincipalDelta())
+                        + "）" + crossNote + rsn);
+    }
+
+    private void requireActiveTenantUser(Long userId) {
+        cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO targetUser = staffService.getTenantUser(userId);
+        if (targetUser == null || !cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(targetUser.getStatus())) {
+            throw exception(ORDER_STAFF_INVALID);
+        }
+    }
+
+    private static boolean isOnTableOrder(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o) {
+        if (o == null || o.isQuickOrder() || o.getOpenKey() == null) {
+            return false;
+        }
+        return Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_OPEN).equals(o.getStatus())
+                || Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_PAID).equals(o.getStatus());
+    }
+
+    private cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO lockOnTableOrderForShare(Long orderId) {
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO ord = orderMapper.selectOne(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId, orderId)
+                        .last("FOR SHARE"));
+        if (!isOnTableOrder(ord)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("所选桌台未开台或已清台，无法关联充值单");
+        }
+        return ord;
+    }
+
+    private cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO readOnTableOrder(Long orderId) {
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO ord = orderMapper.selectById(orderId);
+        if (!isOnTableOrder(ord)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("所选桌台未开台或已清台，无法关联充值单");
+        }
+        return ord;
+    }
+
+    private cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO resolveOnTableOrderByLabelForShare(String label) {
+        return resolveOnTableOrderByLabel(label, true);
+    }
+
+    private cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO resolveOnTableOrderByLabelReadOnly(String label) {
+        return resolveOnTableOrderByLabel(label, false);
+    }
+
+    private cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO resolveOnTableOrderByLabel(String label, boolean forShare) {
+        if (label == null || label.isBlank()) {
+            return null;
+        }
+        String raw = label.trim();
+        String baseNo = raw;
+        int subNo = 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(.+)-拼(\\d+)$").matcher(raw);
+        if (m.matches()) {
+            baseNo = m.group(1);
+            subNo = Integer.parseInt(m.group(2));
+        }
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> q =
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getTableNo, baseNo)
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getSubNo, subNo)
+                        .isNotNull(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getOpenKey)
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getStatus,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_OPEN,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.STATUS_PAID)
+                        .orderByDesc(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId)
+                        .last(forShare ? "LIMIT 1 FOR SHARE" : "LIMIT 1");
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO hit = orderMapper.selectOne(q);
+        return isOnTableOrder(hit) ? hit : null;
+    }
+
     // ========== 核心那边调过来的（BarMemberHook） ==========
 
     @Override
     public CardBalance lockCardBalance(Long cardId) {
+        // 1.5.0 #3（K3 锁序）：严守 bar_member_level(FOR SHARE) -> bar_member_card(FOR UPDATE)
+        Map<String, Integer> modes = levelService.lockAllDeductModes();
         BarMemberCardDO card = lockById(cardId);
-        return new CardBalance(card.getId(), card.getStatus(), card.getPrincipalBalance(), card.getGiftBalance());
+        int deductMode = BarMemberLevelService.resolveDeductMode(card.getLevelCode(), modes);
+        return new CardBalance(card.getId(), card.getStatus(), card.getPrincipalBalance(), card.getGiftBalance(), deductMode);
     }
 
     @Override
@@ -795,7 +1204,9 @@ public class BarMemberService implements BarMemberHook {
         if (card == null) {
             throw exception(MEMBER_CARD_NOT_EXISTS);
         }
-        return new CardBalance(card.getId(), card.getStatus(), card.getPrincipalBalance(), card.getGiftBalance());
+        Map<String, Integer> modes = levelService.readAllDeductModes();
+        int deductMode = BarMemberLevelService.resolveDeductMode(card.getLevelCode(), modes);
+        return new CardBalance(card.getId(), card.getStatus(), card.getPrincipalBalance(), card.getGiftBalance(), deductMode);
     }
 
     @Override
@@ -805,18 +1216,19 @@ public class BarMemberService implements BarMemberHook {
             throw exception(MEMBER_CARD_OFF);
         }
         int amount = Math.addExact(fromPrincipal, fromGift);
-        int have = card.getPrincipalBalance() + card.getGiftBalance();
-        if (fromPrincipal < 0 || fromGift < 0 || amount <= 0 || have < amount
+        long have = (long) card.getPrincipalBalance() + (long) card.getGiftBalance();
+        if (fromPrincipal < 0 || fromGift < 0 || amount <= 0 || have < (long) amount
                 || card.getPrincipalBalance() < fromPrincipal || card.getGiftBalance() < fromGift) {
             throw exception(MEMBER_BALANCE_LOW, yuan(have));
         }
+        int nextTotalSpend = safeAddCapped(card.getTotalSpend(), amount);
         int rows = cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
                 .eq(BarMemberCardDO::getId, cardId)
                 .ge(BarMemberCardDO::getPrincipalBalance, fromPrincipal)
                 .ge(BarMemberCardDO::getGiftBalance, fromGift)
                 .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() - fromPrincipal)
                 .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() - fromGift)
-                .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() + amount));
+                .set(BarMemberCardDO::getTotalSpend, nextTotalSpend));
         if (rows != 1) {
             throw exception(MEMBER_BALANCE_LOW, yuan(have));
         }
@@ -829,9 +1241,9 @@ public class BarMemberService implements BarMemberHook {
         }
         insert(cardId, BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
                 null, spendTableNo);
-        levelService.evaluateAutoUpgrade(cardId, card.getTotalTopup(), card.getTotalSpend() + amount, card.getLevelCode());
+        levelService.evaluateAutoUpgrade(cardId, card.getTotalTopup(), nextTotalSpend, card.getLevelCode());
         smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_SPEND, card.getPhone(),
-                "您的会员卡消费 ¥" + yuan(amount) + "，剩余总余额 ¥" + yuan(Math.max(0, card.getPrincipalBalance() + card.getGiftBalance() - amount)) + "。",
+                "您的会员卡消费 ¥" + yuan(amount) + "，剩余总余额 ¥" + yuan(Math.max(0L, have - amount)) + "。",
                 payment.getId());
     }
 
@@ -1401,6 +1813,8 @@ public class BarMemberService implements BarMemberHook {
         try {
             return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> tx.execute(st -> {
                 BarShiftLock.Held held = shiftLock.holdIfOpen();
+                // 1.5.0 #3（K3 + P1-5 硬锁）：严守全局锁序 bar_shift -> bar_member_level(FOR SHARE) -> bar_member_card(FOR UPDATE)
+                Map<String, Integer> levelModes = levelService.lockAllDeductModes();
                 BarMemberCardDO card = lockById(cardId);
                 // 锁卡后首次普通读（InnoDB REPEATABLE READ 下能立即读到前序并发提交的同 rid 流水）
                 if (rid != null) {
@@ -1412,28 +1826,31 @@ public class BarMemberService implements BarMemberHook {
                 if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
                     throw exception(MEMBER_CARD_OFF);
                 }
-                int have = card.getPrincipalBalance() + card.getGiftBalance();
-                if (have < amount) {
+                long have = (long) card.getPrincipalBalance() + (long) card.getGiftBalance();
+                if (have < (long) amount) {
                     throw exception(MEMBER_BALANCE_LOW, yuan(have));
                 }
-                int fromPrincipal = Math.min(card.getPrincipalBalance(), amount);
-                int fromGift = amount - fromPrincipal;
+                int deductMode = BarMemberLevelService.resolveDeductMode(card.getLevelCode(), levelModes);
+                int[] split = BarMemberPricingService.solveSimpleSplit(amount, card.getPrincipalBalance(), card.getGiftBalance(), deductMode);
+                int fromPrincipal = split[0];
+                int fromGift = split[1];
+                int nextTotalSpend = safeAddCapped(card.getTotalSpend(), amount);
                 int rows = cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
                         .eq(BarMemberCardDO::getId, card.getId())
                         .ge(BarMemberCardDO::getPrincipalBalance, fromPrincipal)
                         .ge(BarMemberCardDO::getGiftBalance, fromGift)
                         .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() - fromPrincipal)
                         .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() - fromGift)
-                        .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() + amount));
+                        .set(BarMemberCardDO::getTotalSpend, nextTotalSpend));
                 if (rows != 1) {
                     throw exception(MEMBER_BALANCE_LOW, yuan(have));
                 }
                 LocalDate bd = held != null ? held.bizDate() : bizDayService.today();
                 Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, null, null, null,
                         held == null ? null : held.id(), bd, note, rid, me, null, null, me, 0);
-                levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup(), card.getTotalSpend() + amount, card.getLevelCode());
+                levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup(), nextTotalSpend, card.getLevelCode());
                 smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_ADMIN_ADJUST, card.getPhone(),
-                        "您的会员卡后台消费扣减 ¥" + yuan(amount) + "，当前总余额 ¥" + yuan(Math.max(0, have - amount)) + "。", txnId);
+                        "您的会员卡后台消费扣减 ¥" + yuan(amount) + "，当前总余额 ¥" + yuan(Math.max(0L, have - amount)) + "。", txnId);
                 return txnId;
             }));
         } catch (DuplicateKeyException e) {
@@ -1466,61 +1883,138 @@ public class BarMemberService implements BarMemberHook {
 
     @Override
     public void deduct(Long cardId, int amount, BarPaymentDO payment, Long shiftId, LocalDate bizDate) {
+        Map<String, Integer> modes = levelService.lockAllDeductModes();
         BarMemberCardDO card = lockById(cardId);
         if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
             throw exception(MEMBER_CARD_OFF);
         }
-        int have = card.getPrincipalBalance() + card.getGiftBalance();
-        if (amount <= 0 || have < amount) {
+        long have = (long) card.getPrincipalBalance() + (long) card.getGiftBalance();
+        if (amount <= 0 || have < (long) amount) {
             throw exception(MEMBER_BALANCE_LOW, yuan(have));
         }
-        // 先扣本金，再扣赠送
-        int fromPrincipal = Math.min(card.getPrincipalBalance(), amount);
-        int fromGift = amount - fromPrincipal;
-        deductSplit(cardId, fromPrincipal, fromGift, payment, shiftId, bizDate);
+        int deductMode = BarMemberLevelService.resolveDeductMode(card.getLevelCode(), modes);
+        int[] split = BarMemberPricingService.solveSimpleSplit(amount, card.getPrincipalBalance(), card.getGiftBalance(), deductMode);
+        deductSplit(cardId, split[0], split[1], payment, shiftId, bizDate);
     }
 
     @Override
     public void giveBack(BarPaymentDO payment, int amount, Long shiftId, LocalDate bizDate) {
-        giveBack(payment, amount, false, shiftId, bizDate);
+        giveBack(payment, amount, GiveBackMode.PROPORTIONAL, null, shiftId, bizDate);
     }
 
     @Override
     public void giveBack(BarPaymentDO payment, int amount, boolean principalFirst, Long shiftId, LocalDate bizDate) {
+        giveBack(payment, amount, principalFirst ? GiveBackMode.PRINCIPAL_FIRST : GiveBackMode.PROPORTIONAL, null, shiftId, bizDate);
+    }
+
+    @Override
+    public void giveBack(BarPaymentDO payment, int amount, GiveBackMode mode, Long refundId, Long shiftId, LocalDate bizDate) {
         if (payment.getMemberCardId() == null || amount <= 0) {
             return;
         }
+        GiveBackMode resolvedMode = mode == null ? GiveBackMode.PROPORTIONAL : mode;
         BarMemberCardDO card = lockById(payment.getMemberCardId());
         // 这一笔当初扣了多少本金、多少赠送，已经退回过多少
         List<BarMemberTxnDO> rows = txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>().eq(BarMemberTxnDO::getPaymentId, payment.getId()));
         int principalLeft = 0, giftLeft = 0;
         for (BarMemberTxnDO t : rows) {
             // 扣卡是负数、退回是正数：加起来取反，就是还没退回的
-            principalLeft -= t.getPrincipalDelta();
-            giftLeft -= t.getGiftDelta();
+            principalLeft -= t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta();
+            giftLeft -= t.getGiftDelta() == null ? 0 : t.getGiftDelta();
         }
         int toGift;
         int toPrincipal;
-        if (principalFirst) {
-            // 结清前为解除 B1 桶约束可优先退本金，再退赠送
+        if (resolvedMode == GiveBackMode.PRINCIPAL_FIRST) {
+            // 结清前为解除 B1 桶约束保留优先退本金，再退赠送（K3 + P1-4）
             toPrincipal = Math.min(Math.max(0, principalLeft), amount);
             toGift = Math.min(Math.max(0, giftLeft), amount - toPrincipal);
-        } else {
-            // 默认倒着来：先退回赠送，再退回本金
+        } else if (resolvedMode == GiveBackMode.GIFT_FIRST) {
+            // 1.5.0 Helium P1-2：结清前为解除 B2 桶约束保留优先退赠金，再退本金
             toGift = Math.min(Math.max(0, giftLeft), amount);
             toPrincipal = Math.min(Math.max(0, principalLeft), amount - toGift);
+        } else {
+            // 1.5.0 #4（K3 + P1-4）：累计目标等比差分法按原笔实扣 (origP, origG) 等比退回，多次部分退款全退 0 分尾差
+            int[] split = computeProportionalGiveBack(rows, amount);
+            if (split[0] < 0) {
+                throw exception(MEMBER_BALANCE_LOW, yuan((long) principalLeft + (long) giftLeft));
+            }
+            toPrincipal = split[0];
+            toGift = split[1];
         }
         if (toGift + toPrincipal != amount) {
             // 退的比当初扣的还多：不该发生（上面按这一笔收款的金额拦过），宁可报错也不多退
-            throw exception(MEMBER_BALANCE_LOW, yuan(principalLeft + giftLeft));
+            throw exception(MEMBER_BALANCE_LOW, yuan((long) principalLeft + (long) giftLeft));
         }
         cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
                 .eq(BarMemberCardDO::getId, card.getId())
-                .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() + toPrincipal)
-                .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() + toGift)
-                .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() - amount));
-        insert(card.getId(), BarMemberTxnDO.TYPE_BACK, toPrincipal, toGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
+                .set(BarMemberCardDO::getPrincipalBalance, safeAddBalance(card.getPrincipalBalance(), toPrincipal))
+                .set(BarMemberCardDO::getGiftBalance, safeAddBalance(card.getGiftBalance(), toGift))
+                .set(BarMemberCardDO::getTotalSpend, Math.max(0, card.getTotalSpend() - amount)));
+        // 1.5.0 Carbon P0-2：将 bar_refund.id 写入 TYPE_BACK.ref_txn_id，保障反结账重结后 BarShareService 1:1 精准回放
+        insert(card.getId(), BarMemberTxnDO.TYPE_BACK, toPrincipal, toGift, null, payment.getOrderId(), payment.getId(), refundId, shiftId, bizDate, null, null,
                 null, null);
+    }
+
+    private static int[] computeProportionalGiveBack(List<BarMemberTxnDO> rows, int amount) {
+        int origP = 0, origG = 0, backedP = 0, backedG = 0;
+        for (BarMemberTxnDO t : rows) {
+            int p = t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta();
+            int g = t.getGiftDelta() == null ? 0 : t.getGiftDelta();
+            if (Integer.valueOf(BarMemberTxnDO.TYPE_SPEND).equals(t.getType())) {
+                origP += Math.max(0, -p);
+                origG += Math.max(0, -g);
+            } else if (Integer.valueOf(BarMemberTxnDO.TYPE_BACK).equals(t.getType())) {
+                backedP += Math.max(0, p);
+                backedG += Math.max(0, g);
+            }
+        }
+        int principalLeft = Math.max(0, origP - backedP);
+        int giftLeft = Math.max(0, origG - backedG);
+        long origTotal = (long) origP + (long) origG;
+        if (amount <= 0 || (long) principalLeft + (long) giftLeft < (long) amount) {
+            return new int[]{-1, -1};
+        }
+        if (principalLeft + giftLeft == amount) {
+            return new int[]{principalLeft, giftLeft};
+        }
+        int minToP = Math.max(0, amount - giftLeft);
+        int maxToP = Math.min(amount, principalLeft);
+        long totalBackedAfter = (long) backedP + (long) backedG + (long) amount;
+        long cumTargetP = origTotal > 0L ? BarMemberPricingService.roundMulDiv(totalBackedAfter, origP, origTotal) : 0L;
+        long rawToP = cumTargetP - backedP;
+        int toPrincipal = (int) Math.max(minToP, Math.min(maxToP, rawToP));
+        int toGift = amount - toPrincipal;
+        return new int[]{toPrincipal, toGift};
+    }
+
+    @Override
+    public int[] originalSpendSplitOfPayment(Long paymentId) {
+        if (paymentId == null) {
+            return null;
+        }
+        List<BarMemberTxnDO> rows = txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getPaymentId, paymentId)
+                .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND));
+        if (rows.isEmpty()) {
+            return null;
+        }
+        int p = 0, g = 0;
+        for (BarMemberTxnDO t : rows) {
+            p += Math.max(0, -(t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta()));
+            g += Math.max(0, -(t.getGiftDelta() == null ? 0 : t.getGiftDelta()));
+        }
+        return new int[]{p, g};
+    }
+
+    @Override
+    public int[] previewGiveBackSplit(Long paymentId, int amount) {
+        if (paymentId == null || amount <= 0) {
+            return null;
+        }
+        List<BarMemberTxnDO> rows = txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getPaymentId, paymentId));
+        int[] split = computeProportionalGiveBack(rows, amount);
+        return split[0] >= 0 ? split : null;
     }
 
     @Override
@@ -1617,8 +2111,8 @@ public class BarMemberService implements BarMemberHook {
     }
 
     @Override
-    public Map<Long, List<int[]>> memberRefundBacksOfPayments(java.util.Collection<Long> paymentIds) {
-        Map<Long, List<int[]>> out = new HashMap<>();
+    public Map<Long, List<MemberBack>> memberRefundBacksOfPayments(java.util.Collection<Long> paymentIds) {
+        Map<Long, List<MemberBack>> out = new HashMap<>();
         if (paymentIds == null || paymentIds.isEmpty()) {
             return out;
         }
@@ -1629,7 +2123,7 @@ public class BarMemberService implements BarMemberHook {
             if (t.getPaymentId() == null) continue;
             int p = Math.max(0, t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta());
             int g = Math.max(0, t.getGiftDelta() == null ? 0 : t.getGiftDelta());
-            out.computeIfAbsent(t.getPaymentId(), k -> new ArrayList<>()).add(new int[]{p, g});
+            out.computeIfAbsent(t.getPaymentId(), k -> new ArrayList<>()).add(new MemberBack(t.getRefTxnId(), p, g));
         }
         return out;
     }
@@ -1646,24 +2140,48 @@ public class BarMemberService implements BarMemberHook {
 
     @Override
     public List<TableTopup> tableTopups(String tableNo, LocalDateTime from, LocalDateTime to) {
-        List<TableTopup> out = new ArrayList<>();
-        if (tableNo == null || tableNo.isBlank() || from == null) {
-            return out;
+        return tableTopupsForOrder(null, tableNo, true, from, to);
+    }
+
+    @Override
+    public List<TableTopup> tableTopupsForOrder(Long orderId, String tableNo, boolean includeLegacyTableNo, LocalDateTime from, LocalDateTime to) {
+        List<BarMemberTxnDO> rows = new ArrayList<>();
+        Set<Long> seenIds = new java.util.HashSet<>();
+        if (orderId != null) {
+            for (BarMemberTxnDO t : txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                    .eq(BarMemberTxnDO::getTableOrderId, orderId)
+                    .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
+                    .orderByAsc(BarMemberTxnDO::getId)
+                    .last("LIMIT 50"))) {
+                if (seenIds.add(t.getId())) {
+                    rows.add(t);
+                }
+            }
         }
-        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BarMemberTxnDO> q = new LambdaQueryWrapperX<BarMemberTxnDO>()
-                .eq(BarMemberTxnDO::getTableNo, tableNo).eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
-                .ge(BarMemberTxnDO::getOperatedAt, from);
-        if (to != null) {
-            q.le(BarMemberTxnDO::getOperatedAt, to);
+        if (includeLegacyTableNo && tableNo != null && !tableNo.isBlank() && from != null) {
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BarMemberTxnDO> q = new LambdaQueryWrapperX<BarMemberTxnDO>()
+                    .isNull(BarMemberTxnDO::getTableOrderId)
+                    .eq(BarMemberTxnDO::getTableNo, tableNo)
+                    .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
+                    .ge(BarMemberTxnDO::getOperatedAt, from);
+            if (to != null) {
+                q.le(BarMemberTxnDO::getOperatedAt, to);
+            }
+            for (BarMemberTxnDO t : txnMapper.selectList(q.orderByAsc(BarMemberTxnDO::getId).last("LIMIT 50"))) {
+                if (seenIds.add(t.getId())) {
+                    rows.add(t);
+                }
+            }
         }
-        List<BarMemberTxnDO> rows = txnMapper.selectList(q.orderByAsc(BarMemberTxnDO::getId).last("LIMIT 50"));
         if (rows.isEmpty()) {
-            return out;
+            return List.of();
         }
+        rows.sort(java.util.Comparator.comparingLong(BarMemberTxnDO::getId));
         Map<Long, BarMemberCardDO> cards = new HashMap<>();
         cardMapper.selectList(new LambdaQueryWrapperX<BarMemberCardDO>()
                         .in(BarMemberCardDO::getId, rows.stream().map(BarMemberTxnDO::getCardId).collect(Collectors.toSet())))
                 .forEach(c -> cards.put(c.getId(), c));
+        List<TableTopup> out = new ArrayList<>(rows.size());
         for (BarMemberTxnDO t : rows) {
             BarMemberCardDO card = cards.get(t.getCardId());
             out.add(new TableTopup(t.getId(), t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta(),
@@ -1686,8 +2204,9 @@ public class BarMemberService implements BarMemberHook {
 
     // ========== 小工具 ==========
 
-    /** 这个编号是不是已经充过这一笔：是就回那一笔流水的编号，编号用在别的事上报错，没用过回空 */
-    private Long replayOfTopup(String requestId, String phone, int principal, int reqGift, int matchedGift, Long staffId, String tableNo) {
+    /** 这个编号是不是已经充过这一笔：是就回那一笔流水的编号，编号用在别的事上报错，没用过回空（1.5.0 Helium P1-5 + Carbon P1-4：持锁后基于归一化桌单与支付方式精确核对） */
+    private Long replayOfTopup(String requestId, String phone, int principal, int reqGift, int matchedGift, Long staffId,
+                               int resolvedPayMethod, Long resolvedPayMethodId, Long reqTableOrderId, Long resolvedTableOrderId, String resolvedTableNo) {
         if (requestId == null) {
             return null;
         }
@@ -1696,11 +2215,22 @@ public class BarMemberService implements BarMemberHook {
             return null;
         }
         BarMemberCardDO card = cardMapper.selectById(done.getCardId());
+        boolean tableMatch;
+        if (reqTableOrderId != null) {
+            tableMatch = Objects.equals(done.getTableOrderId(), reqTableOrderId);
+        } else if (resolvedTableOrderId != null) {
+            tableMatch = Objects.equals(done.getTableOrderId(), resolvedTableOrderId)
+                    && Objects.equals(done.getTableNo(), resolvedTableNo);
+        } else {
+            tableMatch = done.getTableOrderId() == null && Objects.equals(done.getTableNo(), resolvedTableNo);
+        }
+        boolean payMatch = Objects.equals(done.getPayMethod(), resolvedPayMethod)
+                && (done.getPayMethodId() == null || resolvedPayMethodId == null || Objects.equals(done.getPayMethodId(), resolvedPayMethodId));
         if (card != null && phone.equals(card.getPhone()) && done.getType() == BarMemberTxnDO.TYPE_TOPUP
                 && done.getPrincipalDelta() == principal
                 && (done.getGiftDelta() == reqGift || done.getGiftDelta() == matchedGift)
-                // 0.6.4：业绩归谁、在哪一桌充的也要一样，不一样就是编号用在了别的事上
-                && Objects.equals(done.getStaffId(), staffId) && Objects.equals(done.getTableNo(), tableNo)) {
+                // 0.6.4 / 1.5.0 #6b：业绩归谁、支付方式、在哪一桌/哪张在桌单充的也要一样，不一样就是编号用在了别的事上
+                && Objects.equals(done.getStaffId(), staffId) && payMatch && tableMatch) {
             return done.getId();
         }
         throw exception(REQUEST_ID_REUSED);
@@ -1776,12 +2306,18 @@ public class BarMemberService implements BarMemberHook {
 
     private Long insert(Long cardId, int type, int principalDelta, int giftDelta, Integer payMethod, Long orderId, Long paymentId,
                         Long refTxnId, Long shiftId, LocalDate bizDate, String note, String requestId, Long staffId, String tableNo, String channelTxnNo, Long operatorId, int pointsDelta) {
-        return insert(cardId, type, principalDelta, giftDelta, payMethod, null, null, orderId, paymentId, refTxnId, shiftId, bizDate, note, requestId, staffId, tableNo, channelTxnNo, operatorId, pointsDelta);
+        return insert(cardId, type, principalDelta, giftDelta, payMethod, null, null, orderId, paymentId, refTxnId, shiftId, bizDate, note, requestId, staffId, tableNo, null, channelTxnNo, operatorId, pointsDelta);
     }
 
     private Long insert(Long cardId, int type, int principalDelta, int giftDelta, Integer payMethod, Long payMethodId, String payMethodName,
                         Long orderId, Long paymentId, Long refTxnId, Long shiftId, LocalDate bizDate, String note, String requestId,
                         Long staffId, String tableNo, String channelTxnNo, Long operatorId, int pointsDelta) {
+        return insert(cardId, type, principalDelta, giftDelta, payMethod, payMethodId, payMethodName, orderId, paymentId, refTxnId, shiftId, bizDate, note, requestId, staffId, tableNo, null, channelTxnNo, operatorId, pointsDelta);
+    }
+
+    private Long insert(Long cardId, int type, int principalDelta, int giftDelta, Integer payMethod, Long payMethodId, String payMethodName,
+                        Long orderId, Long paymentId, Long refTxnId, Long shiftId, LocalDate bizDate, String note, String requestId,
+                        Long staffId, String tableNo, Long tableOrderId, String channelTxnNo, Long operatorId, int pointsDelta) {
         BarMemberTxnDO t = new BarMemberTxnDO();
         t.setCardId(cardId);
         t.setType(type);
@@ -1809,6 +2345,7 @@ public class BarMemberService implements BarMemberHook {
         t.setOperatorId(operatorId != null ? operatorId : SecurityFrameworkUtils.getLoginUserId());
         t.setStaffId(staffId);
         t.setTableNo(tableNo);
+        t.setTableOrderId(tableOrderId);
         t.setOperatedAt(LocalDateTime.now());
         t.setNote(note);
         t.setRequestId(requestId);
@@ -1821,8 +2358,36 @@ public class BarMemberService implements BarMemberHook {
         return t.getId();
     }
 
+    private static int safeAddBalance(Integer current, int delta) {
+        long sum = (long) (current == null ? 0 : current) + (long) delta;
+        if (sum < 0L || sum > Integer.MAX_VALUE) {
+            throw exception(MEMBER_AMOUNT_INVALID);
+        }
+        return (int) sum;
+    }
+
+    private static int safeAddCapped(Integer current, int delta) {
+        long sum = (long) (current == null ? 0 : current) + (long) delta;
+        if (sum <= 0L) return 0;
+        return (int) Math.min(Integer.MAX_VALUE, sum);
+    }
+
+    private static String formatOrderTableLabel(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO ord, String fallbackTableNo) {
+        String base = (ord != null && ord.getTableNo() != null && !ord.getTableNo().isBlank())
+                ? ord.getTableNo().trim()
+                : ((fallbackTableNo == null || fallbackTableNo.isBlank()) ? "吧台散充" : fallbackTableNo.trim());
+        if (ord != null && ord.getSubNo() != null && ord.getSubNo() > 0 && !base.contains("-拼")) {
+            return base + "-拼" + ord.getSubNo();
+        }
+        return base;
+    }
+
     private static String yuan(int fen) {
-        return fen % 100 == 0 ? String.valueOf(fen / 100) : String.format("%.2f", fen / 100.0);
+        return yuan((long) fen);
+    }
+
+    private static String yuan(long fen) {
+        return fen % 100L == 0L ? String.valueOf(fen / 100L) : String.format("%.2f", fen / 100.0);
     }
 
 }

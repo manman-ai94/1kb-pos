@@ -56,6 +56,8 @@ public class BarMemberTxnDO extends BaseDO {
     private Long staffId;
     /** 0.6.4 充值、撤回：在哪一桌充的（桌台内充卡）。无桌散充是空 */
     private String tableNo;
+    /** 1.5.0 #6b 充值、撤回：强绑定的在桌订单 ID（防翻台/拼台串单与跨开台时间转单丢失） */
+    private Long tableOrderId;
     private LocalDateTime operatedAt;
     private String note;
     private String requestId;

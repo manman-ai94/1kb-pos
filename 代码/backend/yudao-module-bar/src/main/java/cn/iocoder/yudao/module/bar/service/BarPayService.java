@@ -953,10 +953,17 @@ public class BarPayService {
     /** 0.7.4 P1-5：带防重后验码钩子的会员扣卡（同 requestId 网络重试直接原样返回，不会因验证码已消费而误报错） */
     @Transactional(rollbackFor = Exception.class)
     public Long payMember(Long orderId, Long cardId, Integer amount, boolean clearTable, String requestId, Runnable verifyBeforeNewPay) {
+        return payMember(orderId, cardId, amount, clearTable, requestId, verifyBeforeNewPay, null, null);
+    }
+
+    /** 1.5.0 #3/#4：会员扣卡支持手填 (fromPrincipal, fromGift) 并在幂等重放时同步核对拆扣指纹 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payMember(Long orderId, Long cardId, Integer amount, boolean clearTable, String requestId, Runnable verifyBeforeNewPay,
+                          Integer fromPrincipal, Integer fromGift) {
         if (cardId == null) {
             throw exception(PAY_METHOD_INVALID);
         }
-        return pay(orderId, BarPaymentDO.METHOD_MEMBER, null, amount, null, clearTable, requestId, cardId, verifyBeforeNewPay);
+        return pay(orderId, BarPaymentDO.METHOD_MEMBER, null, amount, null, clearTable, requestId, cardId, verifyBeforeNewPay, fromPrincipal, fromGift);
     }
 
     /**
@@ -965,6 +972,12 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long payMemberItems(Long orderId, Long cardId, Integer amount, List<Long> itemIds, String requestId, Runnable verifyBeforeNewPay) {
+        return payMemberItems(orderId, cardId, amount, itemIds, requestId, verifyBeforeNewPay, null, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long payMemberItems(Long orderId, Long cardId, Integer amount, List<Long> itemIds, String requestId, Runnable verifyBeforeNewPay,
+                               Integer fromPrincipal, Integer fromGift) {
         if (cardId == null) {
             throw exception(PAY_METHOD_INVALID);
         }
@@ -978,6 +991,7 @@ public class BarPayService {
         }
         String mark = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
         String rid = normRid(requestId);
+        BarMemberHook hook = memberHook();
         if (rid != null) {
             BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
             if (done != null) {
@@ -985,7 +999,8 @@ public class BarPayService {
                         && Objects.equals(done.getMethod(), BarPaymentDO.METHOD_MEMBER)
                         && Objects.equals(done.getMemberCardId(), cardId)
                         && mark.equals(done.getMarkItems())
-                        && (amount == null || Objects.equals(done.getAmount(), amount))) {
+                        && (amount == null || Objects.equals(done.getAmount(), amount))
+                        && matchesMemberSplitReplay(done, fromPrincipal, fromGift, hook)) {
                     return done.getId();
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -993,7 +1008,6 @@ public class BarPayService {
         }
         requireOpen(order);
         requireItemsNotPending(orderId, ids);
-        BarMemberHook hook = memberHook();
         if (hook == null) {
             throw exception(PAY_METHOD_INVALID);
         }
@@ -1055,7 +1069,8 @@ public class BarPayService {
         BarMemberPricingService.CardPayPlan selPlan = BarMemberPricingService.solveJointCardPay(
                 selBuckets, batchMemUsed[0], batchMemUsed[1], selNonCard,
                 orderBuckets, usedOrder[0], usedOrder[1],
-                bal.principal(), bal.gift(), dueCap, payAmt);
+                bal.principal(), bal.gift(), dueCap, payAmt,
+                bal.deductMode(), fromPrincipal, fromGift);
         if (!selPlan.valid()) {
             throw selPlan.balanceLow()
                     ? exception(MEMBER_BALANCE_LOW, yuan(bal.total()))
@@ -1098,6 +1113,11 @@ public class BarPayService {
     }
 
     private Long pay(Long orderId, Integer method, Long payMethodId, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId, Runnable verifyBeforeNewPay) {
+        return pay(orderId, method, payMethodId, amount, remark, clearTable, requestId, memberCardId, verifyBeforeNewPay, null, null);
+    }
+
+    private Long pay(Long orderId, Integer method, Long payMethodId, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId, Runnable verifyBeforeNewPay,
+                     Integer reqFromPrincipal, Integer reqFromGift) {
         String rid = normRid(requestId);
         // 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
         BarOrderDO order = lockOrder(orderId);
@@ -1105,7 +1125,8 @@ public class BarPayService {
             BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
             if (done != null) {
                 boolean cardOk = !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(done.getMethod())
-                        || Objects.equals(done.getMemberCardId(), memberCardId);
+                        || (Objects.equals(done.getMemberCardId(), memberCardId)
+                        && matchesMemberSplitReplay(done, reqFromPrincipal, reqFromGift, memberHook()));
                 boolean pmOk = (payMethodId != null || Integer.valueOf(BarPaymentDO.METHOD_CUSTOM).equals(done.getMethod()))
                         ? Objects.equals(done.getPayMethodId(), payMethodId)
                         : sameMethod(done.getMethod(), method);
@@ -1183,7 +1204,8 @@ public class BarPayService {
                 BarMemberPricingService.Buckets buckets = memberPricingService.computeOrderBuckets(order, q);
                 int[] used = memberHook.spendSplitOf(orderId);
                 BarMemberPricingService.CardPayPlan plan = BarMemberPricingService.solveCardPay(
-                        buckets, used[0], used[1], bal.principal(), bal.gift(), q.getNormalDue(), amount);
+                        buckets, used[0], used[1], bal.principal(), bal.gift(), q.getNormalDue(), amount,
+                        bal.deductMode(), reqFromPrincipal, reqFromGift);
                 if (!plan.valid()) {
                     throw plan.balanceLow()
                             ? exception(MEMBER_BALANCE_LOW, yuan(bal.total()))
@@ -1784,31 +1806,54 @@ public class BarPayService {
                 if (channelTicket != null) {
                     channelHook().afterRefundRecorded(channelTicket, refund.getId());
                 }
-                // 0.6.0 & 1.0.5 Batch 4A（Carbon P1-1 + Helium P1-7）：扣卡退款原路退回卡里；
-                // 结清前支持显式 principalFirst 或自动破局选择先退本金，彻底消除退 B1 品项时的退卡死锁
+                // 0.6.0 & 1.0.5 Batch 4A & 1.5.0 #4（Helium P1-2 + Carbon P0-2）：扣卡退款原路退回卡里；
+                // 结清前支持显式 principalFirst 或在等比/优先本金/优先赠金三候选间自动破局，彻底消除退 B1/B2 品项时的退卡死锁，并写入 refTxnId=refund.id
                 if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(payment.getMethod())) {
                     BarMemberHook memberHook = memberHook();
                     if (memberHook != null) {
-                        boolean pFirst = false;
+                        BarMemberHook.GiveBackMode gbMode = BarMemberHook.GiveBackMode.PROPORTIONAL;
                         if (!settled) {
                             if (Boolean.TRUE.equals(principalFirst)) {
-                                pFirst = true;
+                                gbMode = BarMemberHook.GiveBackMode.PRINCIPAL_FIRST;
                             } else if (principalFirst == null) {
                                 int[] used = memberHook.spendSplitOf(orderId);
                                 int[] payLeft = memberHook.spendSplitOfPayments(List.of(payment.getId()));
                                 BarMemberPricingService.Buckets curB = memberPricingService.computeOrderBuckets(order, quote(order));
-                                int gDef = Math.min(Math.max(0, payLeft[1]), amount);
-                                int pDef = amount - gDef;
+                                int[] defSplit = memberHook.previewGiveBackSplit(payment.getId(), amount);
+                                int pDef;
+                                int gDef;
+                                if (defSplit != null && defSplit.length >= 2 && defSplit[0] >= 0 && defSplit[1] >= 0) {
+                                    pDef = defSplit[0];
+                                    gDef = defSplit[1];
+                                } else {
+                                    gDef = Math.min(Math.max(0, payLeft[1]), amount);
+                                    pDef = amount - gDef;
+                                }
                                 int pAlt = Math.min(Math.max(0, payLeft[0]), amount);
-                                int gAlt = amount - pAlt;
+                                int gAltP = amount - pAlt;
+                                int gAlt = Math.min(Math.max(0, payLeft[1]), amount);
+                                int pAltG = amount - gAlt;
                                 boolean defOk = BarMemberPricingService.checkBucketInvariants(curB, used[0] - pDef, used[1] - gDef);
-                                boolean altOk = BarMemberPricingService.checkBucketInvariants(curB, used[0] - pAlt, used[1] - gAlt);
-                                if ((!defOk && altOk) || (used[0] > curB.maxP() && pAlt > pDef)) {
-                                    pFirst = true;
+                                boolean pOk = BarMemberPricingService.checkBucketInvariants(curB, used[0] - pAlt, used[1] - gAltP);
+                                boolean gOk = BarMemberPricingService.checkBucketInvariants(curB, used[0] - pAltG, used[1] - gAlt);
+                                if (!defOk) {
+                                    if (pOk && !gOk) {
+                                        gbMode = BarMemberHook.GiveBackMode.PRINCIPAL_FIRST;
+                                    } else if (gOk && !pOk) {
+                                        gbMode = BarMemberHook.GiveBackMode.GIFT_FIRST;
+                                    } else if (pOk && gOk) {
+                                        gbMode = used[1] > curB.maxG() && used[0] <= curB.maxP()
+                                                ? BarMemberHook.GiveBackMode.GIFT_FIRST
+                                                : BarMemberHook.GiveBackMode.PRINCIPAL_FIRST;
+                                    } else if (used[0] > curB.maxP() && pAlt > pDef) {
+                                        gbMode = BarMemberHook.GiveBackMode.PRINCIPAL_FIRST;
+                                    } else if (used[1] > curB.maxG() && gAlt > gDef) {
+                                        gbMode = BarMemberHook.GiveBackMode.GIFT_FIRST;
+                                    }
                                 }
                             }
                         }
-                        memberHook.giveBack(payment, amount, pFirst, held.id(), held.bizDate());
+                        memberHook.giveBack(payment, amount, gbMode, refund.getId(), held.id(), held.bizDate());
                     }
                 }
                 // 按杯退：退款金额按勾的这几样各自的值摊开（上面算好的 parts），每样酒记一条，记下点单人（扣谁的业绩）
@@ -2429,21 +2474,26 @@ public class BarPayService {
         return q;
     }
 
-    /** 1.0.5 Batch 4A（3A + 4A 只读预览）：与 pay / payMemberItems 共享同一套多拟阵联合求解与拦截口径 */
+    /** 1.0.5 Batch 4A / 1.5.0 #3/#4（3A + 4A 只读预览）：与 pay / payMemberItems 共享同一套多拟阵联合求解、等级扣款顺序与拦截口径 */
     public MemberPayPreview previewMemberPay(Long orderId, Long cardId, List<Long> itemIds) {
+        return previewMemberPay(orderId, cardId, itemIds, null);
+    }
+
+    public MemberPayPreview previewMemberPay(Long orderId, Long cardId, List<Long> itemIds, Integer amount) {
         BarOrderDO order = orderMapper.selectById(orderId);
         if (order == null) {
             throw exception(ORDER_NOT_EXISTS);
         }
         Quote q = quote(order);
         BarMemberHook hook = memberHook();
-        int availP = 0, availG = 0;
+        int availP = 0, availG = 0, deductMode = 1;
         boolean cardOff = false;
         if (cardId != null && hook != null) {
             BarMemberHook.CardBalance bal = hook.readCardBalance(cardId);
             cardOff = bal.status() != cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO.STATUS_ON;
             availP = bal.principal();
             availG = bal.gift();
+            deductMode = bal.deductMode();
         }
         boolean cardConflict = cardId != null && order.getMemberPriceCardId() != null
                 && !order.getMemberPriceCardId().equals(cardId);
@@ -2485,19 +2535,23 @@ public class BarPayService {
                 int selNonCard = Math.max(0, already - batchMemUsed[0] - batchMemUsed[1]);
                 plan = BarMemberPricingService.solveJointCardPay(
                         displayBuckets, batchMemUsed[0], batchMemUsed[1], selNonCard,
-                        orderBuckets, used[0], used[1], availP, availG, due, null);
+                        orderBuckets, used[0], used[1], availP, availG, due, amount,
+                        deductMode, null, null);
             }
         } else {
             displayBuckets = orderBuckets;
             due = Math.max(0, q.getNormalDue());
             plan = BarMemberPricingService.solveCardPay(
-                    orderBuckets, used[0], used[1], availP, availG, due, null);
+                    orderBuckets, used[0], used[1], availP, availG, due, amount,
+                    deductMode, null, null);
         }
         int maxPay = (cardOff || cardConflict || overrideReject != null) ? 0 : plan.maxPayable();
-        int defP = 0, defG = 0;
+        int defP = 0, defG = 0, minP = 0, maxP = 0;
         if (maxPay > 0 && plan.valid()) {
             defP = plan.fromPrincipal();
             defG = plan.fromGift();
+            minP = plan.minPrincipal();
+            maxP = plan.maxPrincipal();
         }
         int potentialOff = order.getMemberPriceCardId() != null
                 ? nz(order.getMemberPriceOff())
@@ -2505,7 +2559,7 @@ public class BarPayService {
         String rejectReason = cardOff ? "这张会员卡已停用"
                 : cardConflict ? "本单已绑定其他会员卡享会员价，请使用同一张卡扣款或先取消会员价"
                 : overrideReject != null ? overrideReject
-                : (maxPay <= 0 ? plan.rejectReason() : null);
+                : (!plan.valid() ? plan.rejectReason() : null);
         MemberPayPreview out = new MemberPayPreview();
         out.setOrderId(orderId);
         out.setDue(due);
@@ -2519,6 +2573,9 @@ public class BarPayService {
         out.setB3(displayBuckets.b3());
         out.setPUsed(used[0]);
         out.setGUsed(used[1]);
+        out.setDeductMode(deductMode);
+        out.setMinPrincipal(minP);
+        out.setMaxPrincipal(maxP);
         out.setDefaultFromPrincipal(defP);
         out.setDefaultFromGift(defG);
         out.setHasForbidden(displayBuckets.hasForbidden());
@@ -2528,6 +2585,28 @@ public class BarPayService {
         out.setPotentialMemberPriceOff(potentialOff);
         out.setRejectReason(rejectReason);
         return out;
+    }
+
+    /** 1.5.0 #4（P1-5 硬锁）：会员卡支付幂等重放时校验本次请求的手填拆扣与原笔 TYPE_SPEND 一致 */
+    private boolean matchesMemberSplitReplay(BarPaymentDO done, Integer reqFromP, Integer reqFromG, BarMemberHook hook) {
+        if (!Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(done.getMethod())) {
+            return true;
+        }
+        if (reqFromP == null && reqFromG == null) {
+            return true;
+        }
+        if (hook == null) {
+            return false;
+        }
+        int[] actual = hook.originalSpendSplitOfPayment(done.getId());
+        if (actual == null || actual.length < 2) {
+            return false;
+        }
+        long doneAmt = done.getAmount() == null ? 0L : done.getAmount().longValue();
+        long expP = reqFromP != null ? reqFromP.longValue() : (doneAmt - reqFromG.longValue());
+        long expG = reqFromG != null ? reqFromG.longValue() : (doneAmt - reqFromP.longValue());
+        return expP >= 0L && expG >= 0L && expP + expG == doneAmt
+                && (long) actual[0] == expP && (long) actual[1] == expG;
     }
 
     /**
@@ -5173,6 +5252,11 @@ public class BarPayService {
         private int b3;
         private int pUsed;
         private int gUsed;
+        /** 1.5.0 #3 卡所属等级扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
+        private int deductMode;
+        /** 1.5.0 #4 本次扣款在多拟阵合法区间内允许扣本金的下限与上限（分） */
+        private int minPrincipal;
+        private int maxPrincipal;
         private int defaultFromPrincipal;
         private int defaultFromGift;
         private boolean hasForbidden;

@@ -117,14 +117,14 @@ test('#3+#4 全闭环：配赠券充值档位 -> 充值自动发券 -> 桌台验
   assert.equal(coupons2.length, 2, '核销商品被退品后，对应系统商品券必须自动恢复可用')
   assert.ok(coupons2.some((c) => c.code === code1), '被退品释放的原券码重新可用')
 
-  // 6. 退品释放券后，v1.1.3 2A 同样禁止撤销该笔充值，余额与券保持不变
-  const undoBlocked2 = await post(cashier, '/bar/member/topup-undo', {
+  // 6. 退品释放券后，1.5.0 #6a 允许安全撤回当营业日充值，同步清空余额并作废未核销附赠券
+  ok(await post(cashier, '/bar/member/topup-undo', {
     txnId,
-    reason: '券已退回，尝试撤充',
+    reason: '券已退回，成功撤充',
     requestId: rid(),
-  })
-  assert.notEqual(undoBlocked2.code, 0, '2A：退品释券后同样禁止撤销充值流水')
+  }), '退品释券后可撤回当营业日充值')
   const cards = ok(await get(cashier, '/bar/member/list', { q: phone }), '查会员卡余额')
-  assert.equal(cards[0].principalBalance, 100000)
-  assert.equal(cards[0].giftBalance, 15000)
+  assert.equal(cards[0].principalBalance, 0)
+  assert.equal(cards[0].giftBalance, 0)
+  assert.equal(ok(await get(cashier, '/bar/member/coupons', { phone }), '撤充后附赠券同步作废').length, 0)
 })

@@ -664,7 +664,7 @@ public class BarReportService {
             }
             Map<Long, List<BarRefundItemDO>> refundLines = allAfterRefunds.isEmpty() ? Map.of() : shareService.linesOf(allAfterRefunds);
             Map<Long, BarPaymentDO> refundPayments = allAfterRefunds.isEmpty() ? Map.of() : shareService.paymentsOf(allAfterRefunds);
-            Map<Long, List<int[]>> memberBacks = allAfterRefunds.isEmpty() ? Map.of() : shareService.memberRefundBacksOf(allAfterRefunds);
+            Map<Long, List<BarMemberHook.MemberBack>> memberBacks = allAfterRefunds.isEmpty() ? Map.of() : shareService.memberRefundBacksOf(allAfterRefunds);
 
             Set<Long> orphanOrderIds = allAfterRefunds.stream()
                     .filter(r -> r.getSettleId() == null)

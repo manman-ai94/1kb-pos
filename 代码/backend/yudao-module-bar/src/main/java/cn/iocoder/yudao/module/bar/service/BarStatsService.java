@@ -217,7 +217,7 @@ public class BarStatsService {
         }
         Map<Long, List<BarRefundItemDO>> lines = shareService.linesOf(history);
         Map<Long, BarPaymentDO> payments = shareService.paymentsOf(history);
-        Map<Long, List<int[]>> memberBacks = shareService.memberRefundBacksOf(history);
+        Map<Long, List<BarMemberHook.MemberBack>> memberBacks = shareService.memberRefundBacksOf(history);
         Map<Long, BarShareService.Replay> replays = new HashMap<>();
         List<BarRefundDO> sorted = new ArrayList<>(refunds);
         sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));

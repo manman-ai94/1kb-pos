@@ -26,7 +26,7 @@ before(async () => {
 })
 after(async () => { await ctx.cleanup() })
 
-test('#1 v1.1.3（2A）today-topups 返回充值记录且严禁撤回', async () => {
+test('#1 1.5.0 #6a today-topups 返回充值记录且撤回后留痕标 undone=true', async () => {
   const txnId = ok(await post(A, '/bar/member/topup', {
     phone: '13988881111', name: '林先生', principal: 50000, gift: 5000,
     payMethod: 1, tableNo: 'P1', requestId: rid(),
@@ -36,11 +36,11 @@ test('#1 v1.1.3（2A）today-topups 返回充值记录且严禁撤回', async ()
   assert.equal(beforeUndo.length, 1)
   assert.equal(beforeUndo[0].undone, false)
 
-  assert.notEqual((await post(A, '/bar/member/topup-undo', { txnId, reason: '充错了', requestId: rid() })).code, 0, '2A：历史充值流水禁止撤回')
-  const afterUndo = ok(await get(A, '/bar/member/today-topups', { tableNo: 'P1' }), '查尝试撤销后')
+  ok(await post(A, '/bar/member/topup-undo', { txnId, reason: '充错了', requestId: rid() }), '店主撤回当营业日充值')
+  const afterUndo = ok(await get(A, '/bar/member/today-topups', { tableNo: 'P1' }), '查撤销后')
   assert.equal(afterUndo.length, 1)
   assert.equal(afterUndo[0].id, txnId)
-  assert.equal(afterUndo[0].undone, false)
+  assert.equal(afterUndo[0].undone, true)
 })
 
 test('#2 赠品退品走审批：同意后 voidGiftQuantity=1 留在赠送页签灰杠，且自动退回员工本班赠送额度', async () => {

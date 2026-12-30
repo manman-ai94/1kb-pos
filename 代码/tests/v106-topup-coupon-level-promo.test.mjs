@@ -112,10 +112,11 @@ test('Batch 3：不限数量充值方案(固定+比例) + 赠积分 + 礼品券�
   const card2 = ok(await get(A, '/bar/member/find', { phone: phone2 }), '查卡2')
   assert.equal(card2.points, 3000, '按比例档 1元1分 赠 3000 积分')
 
-  // v1.1.3 #11（2A）：按比例充值后同样禁止撤充，积分与余额保持不变
-  fail(await post(A, '/bar/member/topup-undo', { txnId: txn2, reason: '测试撤充拦截', requestId: rid() }), '2A：历史充值流水禁止撤回')
+  // 1.5.0 #6a：恢复当营业日安全撤充，按比例充值撤充同步回滚余额与积分
+  ok(await post(A, '/bar/member/topup-undo', { txnId: txn2, reason: '测试撤充回滚', requestId: rid() }), '同营业日按比例充值可撤充回滚')
   const card2After = ok(await get(A, '/bar/member/find', { phone: phone2 }), '查卡2')
-  assert.equal(card2After.points, 3000, '余额与积分保持不变')
+  assert.equal(card2After.points, 0, '撤充后积分同步回滚至 0')
+  assert.equal(card2After.balance, 0, '撤充后余额同步回滚至 0')
 })
 
 test('Batch 4：会员等级 V0-V9 自动升级 + 手工积分调整 + 限时折扣 Boss 2A 防亏本互斥', async () => {
