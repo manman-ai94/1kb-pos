@@ -477,10 +477,54 @@ async function openDetail(r: MemberTxnQueryRow) {
   }
 }
 
+// 1.5.0 #5：关联消费桌单明细仅展示含有效消费的批次与消费商品行（剔除套餐子杯、赠品、例送、会员券、邻桌赠酒、全退品；按品刷卡仅展示对应商品）
+function itemChargedQty(it: any): number {
+  if (!it) return 0
+  if (Number(it.kind || 0) !== 0) return 0
+  if (it.openGift || it.memberCoupon) return 0
+  if (it.crossFrom && String(it.crossFrom).trim()) return 0
+  const qty = Number(it.quantity) || 0
+  const voidQty = Number(it.voidQuantity) || 0
+  const left = Math.max(0, qty - voidQty)
+  if (left <= 0) return 0
+  const giftQty = Math.min(Number(it.giftQuantity) || 0, left)
+  return Math.max(0, left - giftQty)
+}
+
+function itemConsumeNetFen(it: any): number {
+  const charged = itemChargedQty(it)
+  if (charged <= 0) return 0
+  const gross = it.amount != null ? Number(it.amount) : (Number(it.unitPrice) || 0) * charged
+  return Math.max(0, gross - (Number(it.promoOff) || 0) - (Number(it.memberPriceOff) || 0))
+}
+
 const detailBatches = computed<any[]>(() => {
   const d = detailOrder.value
+  const row = detailRow.value
   if (!d || !Array.isArray(d.batches)) return []
-  return d.batches.filter((b: any) => !b.prepayCanceled)
+  const paidIds = row && (row.type === 2 || row.type === 3) && Array.isArray(row.paidItemIds)
+    ? new Set(row.paidItemIds.map((x: any) => Number(x)))
+    : null
+  const out: any[] = []
+  for (const b of d.batches) {
+    if (!b || b.prepayCanceled) continue
+    const consumeItems = (b.items || [])
+      .map((it: any) => {
+        const cq = itemChargedQty(it)
+        if (cq <= 0) return null
+        if (paidIds && !paidIds.has(Number(it.id))) return null
+        return {
+          ...it,
+          _chargedQty: cq,
+          _consumeAmount: itemConsumeNetFen(it),
+        }
+      })
+      .filter(Boolean)
+    if (consumeItems.length > 0) {
+      out.push({ ...b, _consumeItems: consumeItems })
+    }
+  }
+  return out
 })
 
 onLoad((opts: any) => {
@@ -680,13 +724,17 @@ onShow(() => {
             >
               <view class="mt-card-top">
                 <view class="mt-card-tl">
+                  <text class="mt-tno-big mt-mono" :class="r.tableNo ? '' : 'mt-tno-muted'" :data-qa="'member-txn-card-table-' + r.id">{{ r.tableNo ? (r.tableNo + ' 桌') : '后台' }}</text>
                   <text class="mt-badge" :class="isNeg(r) ? 'mt-badge-red' : 'mt-badge-hi'">{{ txnTypeLabel(r.type) }}</text>
                   <text v-if="isUndoing(r)" class="mt-badge mt-badge-undoing" :data-qa="'member-txn-undoing-' + r.id">撤回退款中</text>
                   <text v-else-if="isUndone(r)" class="mt-badge mt-badge-muted">已撤回</text>
-                  <text class="mt-name">{{ r.customerName || '会员' }}</text>
-                  <text class="mt-phone mt-mono">{{ r.phoneDisplay || '' }}</text>
                 </view>
                 <text class="mt-delta mt-mono" :class="isNeg(r) ? 'mt-val-red' : 'mt-val-hi'">{{ deltaText(r) }}</text>
+              </view>
+
+              <view class="mt-card-who">
+                <text class="mt-name">{{ r.customerName || '会员' }}</text>
+                <text class="mt-phone mt-mono">{{ r.phoneDisplay || '' }}</text>
               </view>
 
               <!-- #9b：充值卡片直接显本金、赠金与积分 -->
@@ -697,11 +745,11 @@ onShow(() => {
               </view>
 
               <view class="mt-card-meta">
-                <text class="mt-meta-txt">{{ [r.tableNo ? (r.tableNo + '桌') : '后台', r.marketingName ? ('营销:' + r.marketingName) : '', r.waiterName ? ('经手:' + r.waiterName) : '', payMethodLabel(r.payMethod, r.payMethodName)].filter(Boolean).join(' · ') }}</text>
+                <text class="mt-meta-txt">{{ [r.marketingName ? ('营销:' + r.marketingName) : '', r.waiterName ? ('经手:' + r.waiterName) : '', payMethodLabel(r.payMethod, r.payMethodName)].filter(Boolean).join(' · ') || '—' }}</text>
                 <text class="mt-time mt-mono">{{ fmtTime(r.operatedAt) }}</text>
               </view>
 
-              <view v-if="r.itemsSummary" class="mt-items-sum">消费：{{ r.itemsSummary }}</view>
+              <view v-if="r.type === 2 && r.itemsSummary" class="mt-items-sum" :data-qa="'member-txn-items-sum-' + r.id">消费：{{ r.itemsSummary }}</view>
 
               <view class="mt-card-foot mt-mono">
                 <text class="mt-foot-l">{{ isRowBalanceMasked(r) ? '交易后余额 --' : (r.afterBalance != null ? ('交易后余额 ' + money(r.afterBalance)) : (r.note || '')) }}</text>
@@ -721,6 +769,7 @@ onShow(() => {
         <view class="mt-sheet-head">
           <view class="mt-sheet-hl">
             <view class="mt-sheet-title-row">
+              <text v-if="detailRow.tableNo" class="mt-detail-tno mt-mono" data-qa="member-txn-detail-table">{{ detailRow.tableNo }} 桌</text>
               <text class="mt-badge" :class="isNeg(detailRow) ? 'mt-badge-red' : 'mt-badge-hi'">{{ txnTypeLabel(detailRow.type) }}</text>
               <text class="mt-sheet-title">{{ detailRow.customerName || '会员' }}</text>
               <text v-if="isUndoing(detailRow)" class="mt-badge mt-badge-undoing">撤回退款中</text>
@@ -803,11 +852,11 @@ onShow(() => {
               </view>
             </view>
 
-            <!-- 关联历史桌单明细（消费/退回卡带 orderId 时展示） -->
-            <view v-if="detailRow.orderId" class="mt-box">
+            <!-- 关联消费桌单明细（1.5.0 #5：仅展示含有效消费商品的消费批次，彻底屏蔽赠品/例送/会员券/退品） -->
+            <view v-if="detailRow.orderId && (detailRow.type === 2 || detailRow.type === 3)" class="mt-box" data-qa="member-txn-order-box">
               <view class="mt-box-head">
-                <text class="mt-box-t">关联消费桌单明细</text>
-                <text class="mt-kv-k mt-mono">{{ (detailOrder && detailOrder.tableNo ? detailOrder.tableNo + ' 桌' : '') }}</text>
+                <text class="mt-box-t">关联消费订单明细</text>
+                <text v-if="detailOrder && detailOrder.tableNo" class="mt-ord-tno mt-mono">{{ detailOrder.tableNo }} 桌</text>
               </view>
               <view v-if="detailOrderLoading" class="mt-ord-empty">加载订单明细中…</view>
               <view v-else-if="detailOrderErr" class="mt-ord-err" @click="openDetail(detailRow!)">{{ detailOrderErr }} · 点击重试</view>
@@ -827,24 +876,21 @@ onShow(() => {
                     <text class="mt-ord-sv">{{ detailOrder.status === 1 ? '已结清' : detailOrder.status === 2 ? '已撤台' : detailOrder.status === 3 ? '已并台' : '进行中' }}</text>
                   </view>
                 </view>
+                <view v-if="!detailBatches.length" class="mt-ord-empty">暂无有效消费商品明细</view>
                 <view v-for="b in detailBatches" :key="b.id" class="mt-batch">
                   <view class="mt-batch-h mt-mono">
-                    <text>第 {{ b.batchNo }} 轮 · {{ b.orderedByName || '吧台' }}</text>
+                    <text>第 {{ b.batchNo }} 轮 · {{ b.selfOrder ? '客人扫码' : (b.orderedByName || '吧台') }}</text>
                     <text>{{ fmtTime(b.orderedAt) }}</text>
                   </view>
                   <view
-                    v-for="it in (b.items || [])"
+                    v-for="it in b._consumeItems"
                     :key="it.id"
                     class="mt-bitem"
-                    :class="it.kind === 2 ? 'mt-bitem-sub' : ''"
                   >
                     <view class="mt-bitem-l">
-                      <text class="mt-bitem-n" :class="it.voidQuantity >= it.quantity ? 'mt-strike' : ''">{{ it.kind === 2 ? ('└ ' + it.productName) : it.productName }}</text>
-                      <text v-if="it.giftQuantity > 0 && it.kind !== 2" class="mt-tag-mini mt-tag-red">赠</text>
-                      <text v-if="it.voidQuantity >= it.quantity" class="mt-tag-mini">退</text>
+                      <text class="mt-bitem-n">{{ it.productName }}</text>
                     </view>
-                    <text v-if="it.kind === 2" class="mt-bitem-r mt-mono">×{{ it.quantity }}（套餐含）</text>
-                    <text v-else class="mt-bitem-r mt-mono">×{{ it.quantity }} · {{ isDetailOrderMasked() ? '--' : money(it.amount || 0) }}</text>
+                    <text class="mt-bitem-r mt-mono">×{{ it._chargedQty }} · {{ isDetailOrderMasked() ? '--' : money(it._consumeAmount) }}</text>
                   </view>
                 </view>
               </template>
@@ -1563,5 +1609,37 @@ onShow(() => {
   color: #F08093;
   font-size: 12px;
   text-align: center;
+}
+.mt-tno-big {
+  font-size: 19px;
+  font-weight: 700;
+  color: #F4F6FA;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+.mt-tno-muted {
+  font-size: 14px;
+  font-weight: 600;
+  color: #8E95A8;
+}
+.mt-card-who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.mt-detail-tno {
+  font-size: 21px;
+  font-weight: 700;
+  color: #F4F6FA;
+  line-height: 1.05;
+  flex-shrink: 0;
+}
+.mt-ord-tno {
+  font-size: 18px;
+  font-weight: 700;
+  color: #F4F6FA;
+  line-height: 1.1;
 }
 </style>

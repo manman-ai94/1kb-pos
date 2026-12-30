@@ -1555,18 +1555,41 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         if (orderId == null) {
             return List.of();
         }
-        List<BarMemberCouponDO> list = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
-                .eq(BarMemberCouponDO::getUsedOrderId, orderId)
-                .eq(BarMemberCouponDO::getCouponType, BarCouponTemplateDO.TYPE_VOUCHER)
-                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
-                .orderByAsc(BarMemberCouponDO::getId));
-        return list.stream().map(c -> new VoucherRedeemResult(
-                c.getId(),
-                c.getCode(),
-                c.getProductName(),
-                c.getFaceValue() == null ? 0 : c.getFaceValue(),
-                c.getUsedDiscountAmount() == null ? 0 : c.getUsedDiscountAmount()
-        )).toList();
+        return listUsedVouchersByOrderIds(List.of(orderId)).getOrDefault(orderId, List.of());
+    }
+
+    /** 1.5.0 #1/#2：批量按订单 ID 查询已核销门店代金券（500 分片，0 N+1；严守纯优惠不计实收红线） */
+    public java.util.Map<Long, List<VoucherRedeemResult>> listUsedVouchersByOrderIds(java.util.Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        List<Long> clean = orderIds.stream().filter(id -> id != null && id > 0).distinct().toList();
+        if (clean.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<Long, List<VoucherRedeemResult>> out = new java.util.HashMap<>();
+        final int step = 500;
+        for (int i = 0; i < clean.size(); i += step) {
+            List<Long> chunk = clean.subList(i, Math.min(clean.size(), i + step));
+            List<BarMemberCouponDO> list = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                    .in(BarMemberCouponDO::getUsedOrderId, chunk)
+                    .eq(BarMemberCouponDO::getCouponType, BarCouponTemplateDO.TYPE_VOUCHER)
+                    .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                    .orderByAsc(BarMemberCouponDO::getId));
+            for (BarMemberCouponDO c : list) {
+                if (c.getUsedOrderId() == null) {
+                    continue;
+                }
+                out.computeIfAbsent(c.getUsedOrderId(), k -> new ArrayList<>()).add(new VoucherRedeemResult(
+                        c.getId(),
+                        c.getCode(),
+                        c.getProductName(),
+                        c.getFaceValue() == null ? 0 : c.getFaceValue(),
+                        c.getUsedDiscountAmount() == null ? 0 : c.getUsedDiscountAmount()
+                ));
+            }
+        }
+        return out;
     }
 
     private void validateTemplateRules(BarOrderDO order, BarMemberCouponDO coupon, String channel, int couponType) {

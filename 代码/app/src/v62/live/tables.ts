@@ -147,6 +147,8 @@ export function itemsOf(detail: any) {
         _batchPaidAmt: (b as any).paidAmount != null ? yuan((b as any).paidAmount) : null,
         _batchUnpaidAmt: (b as any).unpaidAmount != null ? yuan((b as any).unpaidAmount) : null,
         _batchPaidMethod: (b as any).paidMethodSummary || '',
+        _batchPayDetails: Array.isArray((b as any).payDetails) ? (b as any).payDetails : [],
+        _batchWholeOrderPay: !!(b as any).wholeOrderPay,
         _batchSettled: !!(b as any).settledMark,
         memberCoupon: !!(it as any).memberCoupon,
         memberCouponCode: (it as any).memberCouponCode || '',
@@ -427,6 +429,9 @@ export async function refreshTables(): Promise<void> {
         _hasMinDiff: !!(o as any).hasMinDiff,
         _hasPaid: !!(o as any).hasPaid,
         _amountMasked: !!(o as any).amountMasked,
+        _voucherOff: yuan((h.d && (h.d as any).voucherOff) || 0),
+        _paySummary: (h.d && (h.d as any).paySummary) || '',
+        _payDetails: Array.isArray(h.d && (h.d as any).payDetails) ? (h.d as any).payDetails : [],
       }
       builtTables.push({
         ...base,

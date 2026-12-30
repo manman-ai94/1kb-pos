@@ -84,6 +84,11 @@ public interface BarMemberHook {
         return new int[]{0, 0};
     }
 
+    /** 1.5.0 #1/#2：批量按 paymentId 查询每笔会员扣卡收款的净扣 {本金, 赠金}（分，已扣除对应 TYPE_BACK 回卡，0 N+1） */
+    default Map<Long, int[]> netSplitByPaymentIds(Collection<Long> paymentIds) {
+        return Map.of();
+    }
+
     /** 1.0.5 Batch 4A / 1.5.0 #4（Carbon P0-2）：查询指定几笔收款全部 TYPE_BACK 退款流水的 {refTxnId, 退本金, 退赠金}（按 id 升序） */
     default Map<Long, List<MemberBack>> memberRefundBacksOfPayments(Collection<Long> paymentIds) {
         return Map.of();

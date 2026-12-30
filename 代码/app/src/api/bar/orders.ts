@@ -1,6 +1,7 @@
 // 【接口 · 今日订单】订单列表和明细。
 import { request } from '@/utils/request'
 import type { AdjustLog, RefundLog } from './pay'
+import type { PayDetailLine } from './base'
 
 // ---------- 今日订单 ----------
 /**
@@ -66,6 +67,11 @@ export interface ClosedOrder {
     credit?: boolean
     countInRev?: boolean
   }[] | null
+  /** 1.5.0 #1：门店代金券抵扣总额（分，纯优惠不计实收）、结构化支付明细与脱敏/全退标记 */
+  voucherOff?: number
+  payDetails?: PayDetailLine[] | null
+  fullReversed?: boolean
+  amountMasked?: boolean
 }
 /** 0.9.3 #13 订单详情「充值」栏的一行 */
 export interface OrderTopupRow { id?: number; cardName?: string | null; phoneTail?: string | null; principal?: number | null; gift?: number | null; amount?: number | null; payMethod?: number | null; staffName?: string | null; at?: number | null; undone?: boolean | null }

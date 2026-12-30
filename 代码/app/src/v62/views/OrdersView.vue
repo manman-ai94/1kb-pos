@@ -36,6 +36,7 @@ const PAY_OPTIONS = [
   { key: 'cash', label: '现金' },
   { key: 'member', label: '会员卡' },
   { key: 'group', label: '团购' },
+  { key: 'voucher', label: '代金券' },
   { key: 'credit', label: '签单' },
   { key: 'mix', label: '混合支付' },
 ]
@@ -303,7 +304,10 @@ const filteredOrders = computed<any[]>(() => {
       } else if (o.isUnpaid) {
         return false
       } else if (py === 'mix') {
-        if (o.channel !== 'mix') return false
+        const isVoucherMix = (Number(o.voucherOff) || 0) > 0 && Array.isArray(o.methods) && o.methods.length > 0
+        if (o.channel !== 'mix' && !isVoucherMix) return false
+      } else if (py === 'voucher') {
+        if (o.channel !== 'voucher' && !(Number(o.voucherOff) > 0) && !String(o.pay || '').includes('代金券')) return false
       } else if (o.channel !== py) {
         // 混合支付中若含对应支付方式也支持按细分方式检索
         const mMap: Record<string, number> = { wx: 1, ali: 2, cash: 3, group: 4, member: 5, credit: 6 }

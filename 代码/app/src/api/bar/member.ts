@@ -303,6 +303,7 @@ export interface MemberTxnQueryRow {
   marketingName: string | null
   waiterName: string | null
   itemsSummary: string | null
+  paidItemIds?: number[] | null
   undone: boolean
   undoStatus?: number
   afterPrincipal?: number | null

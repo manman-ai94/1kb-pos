@@ -1163,10 +1163,26 @@ export async function refreshOrders() {
   state.orders = list.filter((r) => r.kind === 'settle' && !r.reopened).map((r) => {
     const ms = [...(r.methods || [])]
     const voided = r.voidedCredit || 0
-    const reversed = r.payAmount > 0 && (r.refundAmount + voided) >= r.payAmount
+    const reversed = Boolean((r as any).fullReversed) || (r.payAmount > 0 && (r.refundAmount + voided) >= r.payAmount)
     const credit = r.credit || 0
     if (credit || voided) ms.push(6)
     const forfeit = r.reserveKind === 2
+    const mNames = Array.isArray(r.methodNames) ? r.methodNames.filter(Boolean) : []
+    const hasVoucher = (r.voucherOff || 0) > 0 || mNames.includes('代金券')
+    const realMethodNames = mNames.filter((n) => n !== '代金券')
+    const payLabel = (() => {
+      if (hasVoucher && mNames.length > 0) return mNames.join('+')
+      if (hasVoucher) return '代金券'
+      if (realMethodNames.length > 1 || ms.length > 1) return '混合支付'
+      if (ms[0] === 6) return '签单挂账'
+      return realMethodNames[0] || LABEL[ms[0]] || '未收款'
+    })()
+    const channel = (realMethodNames.length > 1 || ms.length > 1)
+      ? 'mix'
+      : (ms.length === 0 && hasVoucher)
+        ? 'voucher'
+        : (CH[ms[0]] || '')
+    const realPayLabel = realMethodNames[0] || LABEL[ms[0]] || ''
     return {
       id: 's' + r.settleId,
       _orderId: r.id,
@@ -1183,13 +1199,13 @@ export async function refreshOrders() {
       reversed,
       _got: reversed ? 0 : yuan(r.amount - credit),
       total: yuan(reversed ? r.payAmount : r.amount),
-      pay: ((Array.isArray(r.methodNames) && r.methodNames.length > 1) || ms.length > 1)
-        ? '混合支付'
-        : ms[0] === 6
-          ? '签单挂账'
-          : (Array.isArray(r.methodNames) && r.methodNames[0]) || LABEL[ms[0]] || '未收款',
-      channel: ((Array.isArray(r.methodNames) && r.methodNames.length > 1) || ms.length > 1) ? 'mix' : CH[ms[0]] || '',
+      pay: payLabel,
+      realPayLabel,
+      channel,
       methods: ms,
+      amountMasked: !!(r as any).amountMasked,
+      voucherOff: yuan(r.voucherOff || 0),
+      payDetails: Array.isArray(r.payDetails) ? r.payDetails : [],
       canReopenTable: !!r.canReopenTable,
       reopenBlockReason: r.reopenBlockReason || '',
       hasActiveWine: !!r.hasActiveWine,
@@ -1361,6 +1377,11 @@ export async function loadOrderDetailExtra(oid: string) {
     ;(state as any).orderExtra = {
       oid, loading: false,
       giftMasked: !!(d && d.giftMasked),
+      amountMasked: !!(d && d.amountMasked),
+      topupMasked: !!(d && d.topupMasked),
+      voucherOff: yuan((d && d.voucherOff) || 0),
+      paySummary: (d && d.paySummary) || '',
+      payDetails: Array.isArray(d && d.payDetails) ? d.payDetails : [],
       topups: o._topups || (Array.isArray(d && d.topups) ? d.topups.map(topupRowOf) : []),
       // 1.1.2 P2-5：优先从 d.batches 构造完整 gifts（保留 batchId 与 setChildren，杜绝跨批/异选套餐券误合并；已遵守 giftMasked 脱敏）
       gifts: (Array.isArray(d && d.batches) && d.batches.length)
@@ -1441,7 +1462,7 @@ export async function reverseOrderInPlace(oid: string) {
     await refreshOrders()
     ;(tmp as any)._tdReturnState = null
     closeOverlay()
-    showToast(`已原位冲回 ${fmt(yuan(back))} · 渠道实收已扣减`, true)
+    showToast(back > 0 ? `已原位冲回 ${fmt(yuan(back))} · 渠道实收已扣减` : '已原位冲回 · 代金券/签单已释放', true)
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) reverseRid.done()
     fail(e)

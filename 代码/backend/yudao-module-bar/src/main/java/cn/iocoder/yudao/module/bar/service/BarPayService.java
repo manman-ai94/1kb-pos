@@ -3213,6 +3213,7 @@ public class BarPayService {
                     .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                     .orderByAsc(BarPaymentDO::getId));
             boolean hasWork = nz(order.getCreditAmount()) > 0
+                    || nz(order.getVoucherDiscountAmount()) > 0
                     || list.stream().anyMatch(p -> p.getAmount() - nz(p.getRefundedAmount()) > 0);
             if (hasWork) {
                 if (channelAlreadyRefunded) {
@@ -4924,15 +4925,19 @@ public class BarPayService {
                 .orderByDesc(BarPaymentDO::getId));
     }
 
-    /** 几张单各自还有多少签单没回款 */
+    /** 几张单各自还有多少签单没回款（500 分片防超大 IN） */
     public Map<Long, Integer> creditOf(Collection<Long> orderIds) {
         Map<Long, Integer> out = new HashMap<>();
         if (orderIds == null || orderIds.isEmpty()) {
             return out;
         }
-        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
-                        .in(BarCreditTabDO::getOrderId, orderIds).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID))
-                .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        List<Long> clean = orderIds.stream().filter(id -> id != null && id > 0).distinct().toList();
+        for (int i = 0; i < clean.size(); i += 500) {
+            List<Long> chunk = clean.subList(i, Math.min(clean.size(), i + 500));
+            creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                            .in(BarCreditTabDO::getOrderId, chunk).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID))
+                    .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        }
         return out;
     }
 
@@ -4942,10 +4947,14 @@ public class BarPayService {
         if (orderIds == null || orderIds.isEmpty()) {
             return out;
         }
-        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
-                        .in(BarCreditTabDO::getOrderId, orderIds)
-                        .in(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID, BarCreditTabDO.STATUS_REPAID))
-                .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        List<Long> clean = orderIds.stream().filter(id -> id != null && id > 0).distinct().toList();
+        for (int i = 0; i < clean.size(); i += 500) {
+            List<Long> chunk = clean.subList(i, Math.min(clean.size(), i + 500));
+            creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                            .in(BarCreditTabDO::getOrderId, chunk)
+                            .in(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID, BarCreditTabDO.STATUS_REPAID))
+                    .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        }
         return out;
     }
 
@@ -4955,45 +4964,187 @@ public class BarPayService {
         if (orderIds == null || orderIds.isEmpty()) {
             return out;
         }
-        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
-                        .in(BarCreditTabDO::getOrderId, orderIds).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID))
-                .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        List<Long> clean = orderIds.stream().filter(id -> id != null && id > 0).distinct().toList();
+        for (int i = 0; i < clean.size(); i += 500) {
+            List<Long> chunk = clean.subList(i, Math.min(clean.size(), i + 500));
+            creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                            .in(BarCreditTabDO::getOrderId, chunk).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID))
+                    .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        }
         return out;
     }
 
-    /** 几张单各自收到的钱是哪几种方式（收到了、没退完的；钱多的在前）。今日订单列表用 */
+    /**
+     * 几张单各自收到的钱是哪几种方式（1.5.0 Helium P1-3 + Carbon P1-5：严格按净实收 amount - refundedAmount > 0 聚合排序；
+     * 仅当整单所有流水净额均为 0 即全退冲回单时，回退毛收款保留冲回前渠道展示）。
+     */
     public Map<Long, List<Integer>> methodsOf(Collection<Long> orderIds) {
         Map<Long, List<Integer>> out = new HashMap<>();
         if (orderIds == null || orderIds.isEmpty()) {
             return out;
         }
-        List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                .in(BarPaymentDO::getOrderId, orderIds).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
-        Map<Long, Map<Integer, Integer>> sums = new HashMap<>();
-        for (BarPaymentDO p : list) {
-            sums.computeIfAbsent(p.getOrderId(), k -> new HashMap<>()).merge(p.getMethod(), p.getAmount(), Integer::sum);
-        }
-        sums.forEach((orderId, byMethod) -> out.put(orderId, byMethod.entrySet().stream()
-                .sorted((a, b) -> b.getValue() - a.getValue()).map(Map.Entry::getKey).toList()));
+        Map<Long, List<BarPaymentDO>> byOrder = receivedPaymentsByOrderIds(orderIds);
+        byOrder.forEach((orderId, list) -> {
+            Map<Integer, Integer> netSums = new LinkedHashMap<>();
+            Map<Integer, Integer> grossSums = new LinkedHashMap<>();
+            for (BarPaymentDO p : list) {
+                if (p.getMethod() == null) continue;
+                int paid = Math.max(0, nz(p.getAmount()));
+                int net = Math.max(0, paid - nz(p.getRefundedAmount()));
+                if (net > 0) {
+                    netSums.merge(p.getMethod(), net, Integer::sum);
+                }
+                if (paid > 0) {
+                    grossSums.merge(p.getMethod(), paid, Integer::sum);
+                }
+            }
+            Map<Integer, Integer> use = netSums.isEmpty() ? grossSums : netSums;
+            out.put(orderId, use.entrySet().stream()
+                    .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+                    .map(Map.Entry::getKey).toList());
+        });
         return out;
     }
 
-    /** 1.3.0 Slice 3：几张单各自收到的支付方式名称列表（金额多的在前，区分美团券/抖音券/自定义方式） */
+    /**
+     * 1.3.0 Slice 3 & 1.5.0 Helium P1-3 + Carbon P1-5：几张单各自净实收支付方式名称列表（金额多的在前，区分美团券/抖音券/自定义方式；
+     * 过滤已全退渠道防与 payDetails 冲突；仅全退冲回单回退毛收款保留历史渠道名）。
+     */
     public Map<Long, List<String>> methodNamesOf(Collection<Long> orderIds) {
         Map<Long, List<String>> out = new HashMap<>();
         if (orderIds == null || orderIds.isEmpty()) {
             return out;
         }
-        List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                .in(BarPaymentDO::getOrderId, orderIds).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
-        Map<Long, Map<String, Integer>> sums = new HashMap<>();
-        for (BarPaymentDO p : list) {
-            String lbl = BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
-            sums.computeIfAbsent(p.getOrderId(), k -> new LinkedHashMap<>()).merge(lbl, nz(p.getAmount()), Integer::sum);
-        }
-        sums.forEach((orderId, byName) -> out.put(orderId, byName.entrySet().stream()
-                .sorted((a, b) -> b.getValue() - a.getValue()).map(Map.Entry::getKey).toList()));
+        Map<Long, List<BarPaymentDO>> byOrder = receivedPaymentsByOrderIds(orderIds);
+        byOrder.forEach((orderId, list) -> {
+            Map<String, Integer> netSums = new LinkedHashMap<>();
+            Map<String, Integer> grossSums = new LinkedHashMap<>();
+            for (BarPaymentDO p : list) {
+                String lbl = BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
+                int paid = Math.max(0, nz(p.getAmount()));
+                int net = Math.max(0, paid - nz(p.getRefundedAmount()));
+                if (net > 0) {
+                    netSums.merge(lbl, net, Integer::sum);
+                }
+                if (paid > 0) {
+                    grossSums.merge(lbl, paid, Integer::sum);
+                }
+            }
+            Map<String, Integer> use = netSums.isEmpty() ? grossSums : netSums;
+            out.put(orderId, use.entrySet().stream()
+                    .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+                    .map(Map.Entry::getKey).toList());
+        });
         return out;
+    }
+
+    /** 1.5.0 #1：批量按订单 ID 查询全部已到账支付流水（500 分片，按 id ASC，0 N+1） */
+    public Map<Long, List<BarPaymentDO>> receivedPaymentsByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> clean = orderIds.stream().filter(id -> id != null && id > 0).distinct().toList();
+        if (clean.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<BarPaymentDO>> out = new HashMap<>();
+        final int step = 500;
+        for (int i = 0; i < clean.size(); i += step) {
+            List<Long> chunk = clean.subList(i, Math.min(clean.size(), i + step));
+            List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .in(BarPaymentDO::getOrderId, chunk)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                    .orderByAsc(BarPaymentDO::getId));
+            for (BarPaymentDO p : list) {
+                if (p.getOrderId() != null) {
+                    out.computeIfAbsent(p.getOrderId(), k -> new ArrayList<>()).add(p);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 1.5.0 #1/#2：批量查询多笔会员卡收款的净扣 {本金, 赠金}（分，已扣除对应 TYPE_BACK，0 N+1） */
+    public Map<Long, int[]> memberNetSplitByPaymentIds(Collection<Long> memberPaymentIds) {
+        if (memberPaymentIds == null || memberPaymentIds.isEmpty()) {
+            return Map.of();
+        }
+        BarMemberHook hook = memberHook();
+        return hook == null ? Map.of() : hook.netSplitByPaymentIds(memberPaymentIds);
+    }
+
+    /** 1.5.0 #1/#2：将单笔会员卡净扣 {本金, 赠金} 与该笔收款净实付 netPay 对齐，严保 netP + netG === netPay（0 分尾差） */
+    public static int[] alignMemberSplit(int netPay, int[] rawSplit) {
+        if (netPay <= 0) {
+            return new int[]{0, 0};
+        }
+        if (rawSplit != null && rawSplit.length >= 2) {
+            int sp = Math.max(0, rawSplit[0]);
+            int sg = Math.max(0, rawSplit[1]);
+            long sum = (long) sp + (long) sg;
+            if (sum == (long) netPay) {
+                return new int[]{sp, sg};
+            }
+            if (sum > 0L) {
+                int p = (int) Math.min(netPay, Math.max(0L, BarMemberPricingService.roundMulDiv(netPay, sp, sum)));
+                return new int[]{p, netPay - p};
+            }
+        }
+        return new int[]{netPay, 0};
+    }
+
+    /** 1.5.0 #1/#2/#5：解析 bar_payment.mark_items 逗号串为有序去重商品 ID 列表 */
+    public static List<Long> parseMarkItemIdList(String markItems) {
+        if (markItems == null || markItems.isBlank()) {
+            return List.of();
+        }
+        List<Long> ids = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        for (String s : markItems.split(",")) {
+            if (s == null || s.isBlank()) {
+                continue;
+            }
+            try {
+                long id = Long.parseLong(s.trim());
+                if (id > 0 && seen.add(id)) {
+                    ids.add(id);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * 1.5.0 Helium P1-1 + Carbon P1-2：跨批次按品付份额分摊纯函数（整数分，全 long 安全）：
+     * 当一笔收款 markItems 覆盖多个批次商品时，按本批次命中商品折后净额占该笔 markItems 全部商品折后净额比例分摊本批净额；
+     * 若未跨批（全部 marks 落于本批）则原样返回 net。
+     */
+    public static int allocateCrossBatchMarkPay(int net, List<Long> marks, Set<Long> batchItemIds, Map<Long, Long> itemNetMap) {
+        if (net <= 0 || marks == null || marks.isEmpty() || batchItemIds == null || batchItemIds.isEmpty()) {
+            return 0;
+        }
+        int hitCount = 0;
+        long batchWeight = 0L;
+        long totalWeight = 0L;
+        for (Long mid : marks) {
+            long w = itemNetMap == null ? 0L : Math.max(0L, itemNetMap.getOrDefault(mid, 0L));
+            totalWeight += w;
+            if (batchItemIds.contains(mid)) {
+                hitCount++;
+                batchWeight += w;
+            }
+        }
+        if (hitCount <= 0) {
+            return 0;
+        }
+        if (hitCount == marks.size()) {
+            return net;
+        }
+        if (totalWeight > 0L && batchWeight > 0L) {
+            return (int) Math.min(net, Math.max(0L, BarMemberPricingService.roundMulDiv(net, batchWeight, totalWeight)));
+        }
+        return (int) Math.min(net, Math.max(0L, BarMemberPricingService.roundMulDiv(net, hitCount, marks.size())));
     }
 
     /** 1.0.2 #6 → 1.3.0 Slice 3：订单各支付方式可退明细（单位：分，精准按 payMethodId/平台区分自定义方式与美团/抖音券） */

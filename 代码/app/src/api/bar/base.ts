@@ -189,6 +189,23 @@ export const KIND_NORMAL = 0
 export const KIND_SET = 1
 /** 套餐里的一杯：出品用，金额 0，跟着套餐退 */
 export const KIND_IN_SET = 2
+/** 1.5.0 #1：结构化支付方式与代金券详情行（金额单位均为整数分） */
+export interface PayDetailLine {
+  method: number
+  payMethodId?: number | null
+  label: string
+  amount: number
+  paidAmount?: number
+  refundedAmount?: number
+  voucher?: boolean
+  groupon?: boolean
+  credit?: boolean
+  memberCard?: boolean
+  memberPrincipal?: number | null
+  memberGift?: number | null
+  codes?: string[] | null
+  voucherNames?: string | null
+}
 /** 一轮下单 */
 export interface Batch {
   id: number
@@ -201,6 +218,12 @@ export interface Batch {
   /** 这一轮几份（退掉的不算）。团购套餐按里面的杯数算 */
   itemCount: number
   amount: number
+  paidAmount?: number
+  unpaidAmount?: number
+  paidMethodSummary?: string | null
+  /** 1.5.0 #1：本批次结构化支付方式详情及是否随整单合付 */
+  payDetails?: PayDetailLine[]
+  wholeOrderPay?: boolean
   /** 出品了没有。2026-12-09 起下单就算出品（交给吧台），新下的轮次都是真；12-09 以前下的、没点过"出品"的是假 */
   made: boolean
   /** 反结账时从结账页"补单"下的这一轮：补记账，酒早就上过了，直接算已出品 */
@@ -213,6 +236,9 @@ export interface Batch {
 /** 一张单的详情（get）：每一轮点了什么。已收、应收、结清时间这几样只在桌台列表（Order）里有 */
 export interface OrderDetail extends Omit<Order, 'payAmount' | 'paid' | 'closedAt'> {
   batches: Batch[]
+  voucherOff?: number
+  paySummary?: string | null
+  payDetails?: PayDetailLine[]
 }
 export interface Category {
   id: number

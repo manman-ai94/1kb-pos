@@ -231,6 +231,59 @@ export interface TableStatusOrderRow {
   items: TableStatusOrderItemRow[]
 }
 
+export interface TableStatusBatchRow {
+  batchId: number
+  orderId: number
+  orderNo: string
+  batchNo: number
+  orderedAt: number | string | null
+  orderedByName: string
+  selfOrder: boolean
+  prepayPending: boolean
+  amount: number
+  payMode: 'item_paid' | 'whole_order' | 'unpaid' | 'gift_only' | 'voided' | string
+  payText: string
+  payChannels: PaidBreakdownRow[]
+  items: TableStatusOrderItemRow[]
+}
+
+export interface TableStatusBillRow {
+  billKey: string
+  primaryOrderId: number
+  orderIds: number[]
+  orderNo: string
+  turnNo: number
+  tableNo: string
+  subNo: number
+  subBill: boolean
+  openedAt: number | string | null
+  clearedAt: number | string | null
+  onTable: boolean
+  settled: boolean
+  statusText: string
+  staffNames: string[]
+  waiterNames: string[]
+  guests: number
+  consumeAmount: number
+  paidAmount: number
+  pendingPayAmount: number
+  postpayAmount: number
+  prepayPendingAmount: number
+  creditAmount: number
+  refundedAmount: number
+  wechatAmount: number
+  alipayAmount: number
+  cashAmount: number
+  couponAmount: number
+  grouponAmount: number
+  voucherOffAmount: number
+  memberPrincipalAmount: number
+  memberGiftAmount: number
+  otherAmount: number
+  otherChannels: PaidBreakdownRow[]
+  batches: TableStatusBatchRow[]
+}
+
 export interface TableStatusRow {
   tableId: number
   tableNo: string
@@ -253,6 +306,9 @@ export interface TableStatusRow {
   paidBreakdown: PaidBreakdownRow[]
   hasOpenOrder?: boolean
   settled: boolean
+  hasCurrentOpen?: boolean
+  currentOpenConsumeAmount?: number
+  bills?: TableStatusBillRow[]
   orders: TableStatusOrderRow[]
 }
 
@@ -260,6 +316,7 @@ export interface TableStatusReportResp {
   today: string
   date: string
   bizPeriodLabel: string
+  amountMasked?: boolean
   summary: TableStatusSummary
   areas: TableStatusAreaRow[]
   tables: TableStatusRow[]

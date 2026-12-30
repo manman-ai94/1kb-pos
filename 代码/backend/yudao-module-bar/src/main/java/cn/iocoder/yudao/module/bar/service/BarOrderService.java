@@ -5042,6 +5042,12 @@ public class BarOrderService {
         if (settle == null) {
             throw exception(ORDER_NOT_SETTLED);
         }
+        // 1.5.0 Carbon P0-1：纯代金券 0 实收结清后原位全退释放代金券（settle.voucherOff > 0 但 order.voucherDiscountAmount == 0），严禁复台/反结账
+        if ((settle.getPayAmount() == null || settle.getPayAmount() <= 0)
+                && settle.getVoucherOff() != null && settle.getVoucherOff() > 0
+                && (order.getVoucherDiscountAmount() == null || order.getVoucherDiscountAmount() <= 0)) {
+            throw exception(REOPEN_HAS_REFUND);
+        }
         // 1.4.0 #20（Helium P2-7 + 并发对称锁）：order.creditAmount>0 与最新结清 creditPending=true 必须严格一致
         if (hasUnpaidCredit != Boolean.TRUE.equals(settle.getCreditPending())) {
             throw exception(CREDIT_NOT_UNPAID);

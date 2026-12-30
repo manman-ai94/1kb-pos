@@ -103,7 +103,11 @@ public class BarMemberService implements BarMemberHook {
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper orderMapper;
     @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper orderBatchMapper;
+    @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper orderItemMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper paymentMapper;
     @Resource
     private BarStaffNameService staffNameService;
     @Resource
@@ -1460,7 +1464,7 @@ public class BarMemberService implements BarMemberHook {
         return fresh.getId();
     }
 
-    /** 1.0.10 今日-10 & 1.4.0 #9：会员交易记录全维查询（限 31 天时间窗防拖库 + 0 N+1 + 非店主手机号脱敏 + 职位金额隐私遮罩 + 交易后余额快照与 undoStatus） */
+    /** 1.0.10 今日-10 & 1.4.0 #9 & 1.5.0 #5：会员交易记录全维查询（限 31 天时间窗防拖库 + 0 N+1 + 非店主手机号脱敏 + 职位金额隐私遮罩 + 交易后余额快照与 undoStatus + 按品刷卡商品集合） */
     public record MemberTxnQueryRow(
             Long id,
             Long cardId,
@@ -1480,6 +1484,7 @@ public class BarMemberService implements BarMemberHook {
             String marketingName,
             String waiterName,
             String itemsSummary,
+            List<Long> paidItemIds,
             Boolean undone,
             Integer undoStatus,
             Integer afterPrincipal,
@@ -1492,6 +1497,31 @@ public class BarMemberService implements BarMemberHook {
             String bizDate,
             String note
     ) {}
+
+    /** 1.5.0 #5 & Carbon P1-4：有效消费数量 = max(0, quantity - voidQuantity - min(giftQuantity, left))；严格仅保留 KIND_NORMAL，彻底剔除团购套餐(KIND_SET)、套餐子杯(KIND_IN_SET)、开台例送、邻桌赠酒、会员商品券与全退/纯赠行 */
+    private static int chargedQtyOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO it) {
+        if (it == null) {
+            return 0;
+        }
+        if (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.kindOf(it.getKind())
+                != cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_NORMAL) {
+            return 0;
+        }
+        if (Boolean.TRUE.equals(it.getOpenGift())) {
+            return 0;
+        }
+        if (it.getCrossFrom() != null && !it.getCrossFrom().isBlank()) {
+            return 0;
+        }
+        int qty = it.getQuantity() == null ? 0 : it.getQuantity();
+        int voidQty = it.getVoidQuantity() == null ? 0 : it.getVoidQuantity();
+        int left = Math.max(0, qty - voidQty);
+        if (left <= 0) {
+            return 0;
+        }
+        int giftQty = Math.min(it.getGiftQuantity() == null ? 0 : it.getGiftQuantity(), left);
+        return Math.max(0, left - giftQty);
+    }
 
     public List<MemberTxnQueryRow> queryTxns(LocalDate startDate, LocalDate endDate, String customerName, String phone,
                                              String tableNo, Long staffId, String waiterName, String productName, boolean isOwner) {
@@ -1650,6 +1680,8 @@ public class BarMemberService implements BarMemberHook {
             txnQ.apply("ABS(CAST(COALESCE(principal_delta, 0) AS SIGNED) + CAST(COALESCE(gift_delta, 0) AS SIGNED)) <= {0}", maxAmountFen);
         }
         if (preProdOrderIds != null) {
+            // 1.5.0 #5：按商品名筛选仅匹配消费扣卡记录（TYPE_SPEND），并将在内存按 chargedQty > 0 与 payment.markItems 精确复核
+            txnQ.eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND);
             if (preProdOrderIds.size() <= 2000) {
                 txnQ.in(BarMemberTxnDO::getOrderId, preProdOrderIds);
             } else {
@@ -1684,31 +1716,122 @@ public class BarMemberService implements BarMemberHook {
 
         Set<Long> cardIds = new java.util.HashSet<>();
         Set<Long> orderIds = new java.util.HashSet<>();
+        Set<Long> itemQueryOrderIds = new java.util.HashSet<>();
+        Set<Long> txnPaymentIds = new java.util.HashSet<>();
         Set<Long> userIds = new java.util.HashSet<>();
         for (BarMemberTxnDO tx : txns) {
             if (tx.getCardId() != null) cardIds.add(tx.getCardId());
-            if (tx.getOrderId() != null) orderIds.add(tx.getOrderId());
+            boolean isSpendOrBack = Integer.valueOf(BarMemberTxnDO.TYPE_SPEND).equals(tx.getType())
+                    || Integer.valueOf(BarMemberTxnDO.TYPE_BACK).equals(tx.getType());
+            if (tx.getOrderId() != null) {
+                orderIds.add(tx.getOrderId());
+                if (isSpendOrBack) {
+                    itemQueryOrderIds.add(tx.getOrderId());
+                }
+            }
+            if (isSpendOrBack && tx.getPaymentId() != null) {
+                txnPaymentIds.add(tx.getPaymentId());
+            }
             if (tx.getStaffId() != null) userIds.add(tx.getStaffId());
             if (tx.getOperatorId() != null) userIds.add(tx.getOperatorId());
         }
-        Map<Long, BarMemberCardDO> cardMap = cardIds.isEmpty() ? Map.of()
-                : cardMapper.selectBatchIds(cardIds).stream().collect(java.util.stream.Collectors.toMap(BarMemberCardDO::getId, x -> x, (a, b) -> a));
-        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> orderMap = orderIds.isEmpty() ? Map.of()
-                : orderMapper.selectBatchIds(orderIds).stream().collect(java.util.stream.Collectors.toMap(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId, x -> x, (a, b) -> a));
+        Map<Long, BarMemberCardDO> cardMap = new HashMap<>();
+        if (!cardIds.isEmpty()) {
+            List<Long> cList = new ArrayList<>(cardIds);
+            for (int i = 0; i < cList.size(); i += 500) {
+                for (BarMemberCardDO c : cardMapper.selectBatchIds(cList.subList(i, Math.min(cList.size(), i + 500)))) {
+                    if (c != null && c.getId() != null) cardMap.put(c.getId(), c);
+                }
+            }
+        }
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> orderMap = new HashMap<>();
+        if (!orderIds.isEmpty()) {
+            List<Long> oList = new ArrayList<>(orderIds);
+            for (int i = 0; i < oList.size(); i += 500) {
+                for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o : orderMapper.selectBatchIds(oList.subList(i, Math.min(oList.size(), i + 500)))) {
+                    if (o != null && o.getId() != null) orderMap.put(o.getId(), o);
+                }
+            }
+        }
         for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o : orderMap.values()) {
             if (o.getStaffId() != null) userIds.add(o.getStaffId());
             if (o.getOpenedBy() != null) userIds.add(o.getOpenedBy());
         }
+        // 1.5.0 #5 & Carbon P1-4：批量拉取消费/退回卡关联支付的 markItems + 同单其他净额>0按品收款的 markItems（0 N+1）
+        Map<Long, List<Long>> markItemIdsByPayment = new HashMap<>();
+        if (!txnPaymentIds.isEmpty()) {
+            List<Long> pList = new ArrayList<>(txnPaymentIds);
+            for (int i = 0; i < pList.size(); i += 500) {
+                List<Long> chunk = pList.subList(i, Math.min(pList.size(), i + 500));
+                for (BarPaymentDO p : paymentMapper.selectBatchIds(chunk)) {
+                    if (p != null && p.getId() != null && p.getMarkItems() != null && !p.getMarkItems().isBlank()) {
+                        List<Long> parsed = BarPayService.parseMarkItemIdList(p.getMarkItems());
+                        if (!parsed.isEmpty()) {
+                            markItemIdsByPayment.put(p.getId(), parsed);
+                        }
+                    }
+                }
+            }
+        }
+        Map<Long, Set<Long>> activeMarkedItemsByOrder = new HashMap<>();
+        if (!itemQueryOrderIds.isEmpty()) {
+            List<Long> oList = new ArrayList<>(itemQueryOrderIds);
+            for (int i = 0; i < oList.size(); i += 500) {
+                List<Long> chunk = oList.subList(i, Math.min(oList.size(), i + 500));
+                for (BarPaymentDO p : paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .in(BarPaymentDO::getOrderId, chunk)
+                        .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                        .isNotNull(BarPaymentDO::getMarkItems))) {
+                    int net = Math.max(0, (p.getAmount() == null ? 0 : p.getAmount()) - (p.getRefundedAmount() == null ? 0 : p.getRefundedAmount()));
+                    if (net <= 0 || p.getOrderId() == null) continue;
+                    List<Long> parsed = BarPayService.parseMarkItemIdList(p.getMarkItems());
+                    if (!parsed.isEmpty()) {
+                        activeMarkedItemsByOrder.computeIfAbsent(p.getOrderId(), k -> new java.util.HashSet<>()).addAll(parsed);
+                    }
+                }
+            }
+        }
+        // 1.5.0 #5：批量预取有效消费商品（严格剔除 prepayCanceled、团购套餐、赠品、例送、商品券、退品）+ 店内套餐未退子杯名称（兼容按子杯名检索不漏单）
+        Set<Long> canceledBatchIds = new java.util.HashSet<>();
+        if (!itemQueryOrderIds.isEmpty()) {
+            List<Long> oList = new ArrayList<>(itemQueryOrderIds);
+            for (int i = 0; i < oList.size(); i += 500) {
+                List<Long> chunk = oList.subList(i, Math.min(oList.size(), i + 500));
+                for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO b : orderBatchMapper.selectList(
+                        new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
+                                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getOrderId, chunk)
+                                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getPrepayCanceled, true))) {
+                    if (b.getId() != null) {
+                        canceledBatchIds.add(b.getId());
+                    }
+                }
+            }
+        }
         Map<Long, List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>> itemsByOrder = new HashMap<>();
-        if (!orderIds.isEmpty()) {
-            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> allItems = orderItemMapper.selectList(
-                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>()
-                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId, orderIds));
-            for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO it : allItems) {
-                int q = it.getQuantity() == null ? 0 : it.getQuantity();
-                int vq = it.getVoidQuantity() == null ? 0 : it.getVoidQuantity();
-                if (q > vq) {
-                    itemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it);
+        Map<Long, List<String>> childNamesByParentItemId = new HashMap<>();
+        if (!itemQueryOrderIds.isEmpty()) {
+            List<Long> oList = new ArrayList<>(itemQueryOrderIds);
+            for (int i = 0; i < oList.size(); i += 500) {
+                List<Long> chunk = oList.subList(i, Math.min(oList.size(), i + 500));
+                List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> allItems = orderItemMapper.selectList(
+                        new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>()
+                                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId, chunk)
+                                .orderByAsc(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getId));
+                for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO it : allItems) {
+                    if (it.getBatchId() != null && canceledBatchIds.contains(it.getBatchId())) {
+                        continue;
+                    }
+                    int kind = cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.kindOf(it.getKind());
+                    if (kind == cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_IN_SET) {
+                        int left = Math.max(0, (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()));
+                        if (left > 0 && it.getParentId() != null && it.getProductName() != null && !it.getProductName().isBlank()) {
+                            childNamesByParentItemId.computeIfAbsent(it.getParentId(), k -> new ArrayList<>()).add(it.getProductName());
+                        }
+                        continue;
+                    }
+                    if (chargedQtyOf(it) > 0) {
+                        itemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it);
+                    }
                 }
             }
         }
@@ -1754,16 +1877,48 @@ public class BarMemberService implements BarMemberHook {
             if (!waiterKw.isEmpty() && (wName == null || !wName.toLowerCase(java.util.Locale.ROOT).contains(waiterKw))) {
                 continue;
             }
-            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> oItems = tx.getOrderId() == null ? List.of() : itemsByOrder.getOrDefault(tx.getOrderId(), List.of());
+            // 1.5.0 #5 & Carbon P1-4：仅 TYPE_SPEND 拼 itemsSummary（严格仅含 KIND_NORMAL 且 chargedQty > 0；按品刷卡仅取 markItems；
+            // 整单余款刷卡排除同单已按品买断商品；TYPE_BACK 同步透传 paidItemIds 供前端详情精滤但不拼 itemsSummary）
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> spendItems = List.of();
+            List<Long> paidItemIds = null;
+            if ((tp == BarMemberTxnDO.TYPE_SPEND || tp == BarMemberTxnDO.TYPE_BACK) && tx.getOrderId() != null) {
+                List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> orderCharged = itemsByOrder.getOrDefault(tx.getOrderId(), List.of());
+                List<Long> rawMarks = tx.getPaymentId() == null ? null : markItemIdsByPayment.get(tx.getPaymentId());
+                if (rawMarks != null && !rawMarks.isEmpty()) {
+                    Set<Long> markSet = new java.util.HashSet<>(rawMarks);
+                    List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> matched = orderCharged.stream()
+                            .filter(it -> markSet.contains(it.getId())).toList();
+                    paidItemIds = matched.stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getId).toList();
+                    if (tp == BarMemberTxnDO.TYPE_SPEND) {
+                        spendItems = matched;
+                    }
+                } else {
+                    Set<Long> excl = activeMarkedItemsByOrder.get(tx.getOrderId());
+                    List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> resolved = orderCharged;
+                    if (excl != null && !excl.isEmpty()) {
+                        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> rem = orderCharged.stream()
+                                .filter(it -> !excl.contains(it.getId())).toList();
+                        resolved = rem;
+                        paidItemIds = rem.stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getId).toList();
+                    }
+                    if (tp == BarMemberTxnDO.TYPE_SPEND) {
+                        spendItems = resolved;
+                    }
+                }
+            }
             if (!prodKw.isEmpty()) {
-                boolean hitProd = oItems.stream().anyMatch(it -> it.getProductName() != null && it.getProductName().toLowerCase(java.util.Locale.ROOT).contains(prodKw));
+                boolean hitProd = spendItems.stream().anyMatch(it -> {
+                    if (it.getProductName() != null && it.getProductName().toLowerCase(java.util.Locale.ROOT).contains(prodKw)) {
+                        return true;
+                    }
+                    List<String> cNames = it.getId() == null ? null : childNamesByParentItemId.get(it.getId());
+                    return cNames != null && cNames.stream().anyMatch(cn -> cn.toLowerCase(java.util.Locale.ROOT).contains(prodKw));
+                });
                 if (!hitProd) continue;
             }
-            String summary = oItems.isEmpty() ? null : oItems.stream()
-                    .filter(it -> !Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_IN_SET).equals(it.getKind()))
-                    .filter(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) > (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()))
+            String summary = (tp != BarMemberTxnDO.TYPE_SPEND || spendItems.isEmpty()) ? null : spendItems.stream()
                     .limit(4)
-                    .map(it -> it.getProductName() + "×" + ((it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity())))
+                    .map(it -> it.getProductName() + "×" + chargedQtyOf(it))
                     .collect(java.util.stream.Collectors.joining("、"));
             String phoneDisp = isOwner ? card.getPhone()
                     : ("****" + (card.getPhoneTail() == null ? "" : card.getPhoneTail()));
@@ -1781,7 +1936,7 @@ public class BarMemberService implements BarMemberHook {
                     tx.getPayMethod(), tx.getPayMethodId(),
                     tx.getPayMethod() == null ? null : BarPayMethodService.displayName(tx.getPayMethodName(), tx.getPayMethod(), null),
                     tx.getOrderId(), resolvedTable, mktId, mktName, wName,
-                    summary, Boolean.TRUE.equals(tx.getUndone()), resolvedUndoStatus,
+                    summary, paidItemIds, Boolean.TRUE.equals(tx.getUndone()), resolvedUndoStatus,
                     ap, ag, ab, tx.getAfterPoints(), maskAmt, hideBalance, tx.getOperatedAt(),
                     tx.getBizDate() == null ? null : tx.getBizDate().toString(), tx.getNote()
             ));
@@ -2108,6 +2263,35 @@ public class BarMemberService implements BarMemberHook {
             gift -= t.getGiftDelta() == null ? 0 : t.getGiftDelta();
         }
         return new int[]{Math.max(0, principal), Math.max(0, gift)};
+    }
+
+    @Override
+    public Map<Long, int[]> netSplitByPaymentIds(java.util.Collection<Long> paymentIds) {
+        if (paymentIds == null || paymentIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> clean = paymentIds.stream().filter(id -> id != null && id > 0).distinct().toList();
+        if (clean.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, int[]> acc = new HashMap<>();
+        final int step = 500;
+        for (int i = 0; i < clean.size(); i += step) {
+            List<Long> chunk = clean.subList(i, Math.min(clean.size(), i + step));
+            for (BarMemberTxnDO t : txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                    .in(BarMemberTxnDO::getPaymentId, chunk)
+                    .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK))) {
+                if (t.getPaymentId() == null) {
+                    continue;
+                }
+                int[] pair = acc.computeIfAbsent(t.getPaymentId(), k -> new int[]{0, 0});
+                pair[0] -= t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta();
+                pair[1] -= t.getGiftDelta() == null ? 0 : t.getGiftDelta();
+            }
+        }
+        Map<Long, int[]> out = new HashMap<>(acc.size() * 2);
+        acc.forEach((pid, pair) -> out.put(pid, new int[]{Math.max(0, pair[0]), Math.max(0, pair[1])}));
+        return out;
     }
 
     @Override

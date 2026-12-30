@@ -14,6 +14,8 @@ import { changeOrderChannel, reverseOrderInPlace } from '../logic/orders'
 const props = defineProps<{ oid: string; prevOverlay?: { name: string; props?: any } | null }>()
 const state = coreState as any
 const hideGiftAmt = computed(() => !!(live.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideGiftAmount))
+const hideOrderAmt = computed(() => !!(live.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
+const hideTopupAmt = computed(() => !!(live.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideTopupAmount))
 
 function goBackPrev() {
   if (props.prevOverlay && props.prevOverlay.name) {
@@ -33,7 +35,7 @@ const canSwitchChannel = computed(() =>
 )
 const canRefundAll = computed(() =>
   (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
-  && (!live.on || totalRefundableYuan.value > 0 || hasCreditVoidLine.value),
+  && (!live.on || totalRefundableYuan.value > 0 || hasCreditVoidLine.value || hasVoucherReleaseLine.value),
 )
 const channels = ref<{ k: string; l: string; id?: number }[]>([
   { k: 'wx', l: '微信支付' },
@@ -116,37 +118,85 @@ const marketingName = computed<string>(() => {
   if (extra.value && extra.value.staff) return extra.value.staff
   return '自来客'
 })
+const isOrdMasked = computed<boolean>(() =>
+  hideOrderAmt.value || !!(o.value && o.value.amountMasked) || !!(extra.value && extra.value.amountMasked),
+)
+const isTopupMasked = computed<boolean>(() =>
+  hideTopupAmt.value || !!(extra.value && extra.value.topupMasked),
+)
+const voucherReleaseYuan = computed<number>(() => {
+  if (!o.value || o.value.reversed) return 0
+  return Math.max(0, Number(o.value.voucherOff) || 0)
+})
+const hasVoucherReleaseLine = computed<boolean>(() => voucherReleaseYuan.value > 0)
 const breakdownRows = computed<any[]>(() => {
   if (!o.value) return []
+  const rows: any[] = []
   if (Array.isArray(o.value.methodBreakdown) && o.value.methodBreakdown.length) {
-    return o.value.methodBreakdown.filter((b: any) => (Number(b.refundableAmount) || 0) > 0 || (Number(b.refundableYuan) || 0) > 0)
+    o.value.methodBreakdown.forEach((b: any) => {
+      if ((Number(b.refundableAmount) || 0) > 0 || (Number(b.refundableYuan) || 0) > 0) {
+        rows.push(b)
+      }
+    })
+  } else if (!live.on && Number(o.value.total) > 0) {
+    rows.push({
+      method: 0,
+      label: o.value.pay || '原支付方式',
+      refundableAmount: Math.round((Number(o.value.total) || 0) * 100),
+      refundableYuan: o.value.total || 0,
+      online: false,
+      groupon: o.value.channel === 'group',
+      credit: o.value.channel === 'credit',
+      voucher: false,
+    })
   }
-  return [{
-    method: 0,
-    label: o.value.pay || '原支付方式',
-    refundableAmount: Math.round((Number(o.value.total) || 0) * 100),
-    refundableYuan: o.value.total || 0,
-    online: false,
-    groupon: o.value.channel === 'group',
-    credit: o.value.channel === 'credit',
-  }]
+  if (voucherReleaseYuan.value > 0) {
+    rows.push({
+      method: 91,
+      label: '门店代金券（退回会员券包 · 不涉实收）',
+      refundableAmount: 0,
+      refundableYuan: voucherReleaseYuan.value,
+      online: false,
+      groupon: false,
+      credit: false,
+      voucher: true,
+    })
+  }
+  return rows
 })
 const totalRefundableYuan = computed<number>(() => {
   if (!o.value) return 0
   if (Array.isArray(o.value.methodBreakdown) && o.value.methodBreakdown.length) {
     const sumFen = o.value.methodBreakdown.reduce(
-      (s: number, b: any) => s + (b.credit ? 0 : Math.max(0, Number(b.refundableAmount) || 0)),
+      (s: number, b: any) => s + (b.credit || b.voucher ? 0 : Math.max(0, Number(b.refundableAmount) || 0)),
       0,
     )
     return Math.round(sumFen) / 100
   }
-  return o.value.tag === '签单' ? 0 : (Number(o.value.total) || 0)
+  return (o.value.tag === '签单' || o.value.channel === 'voucher') ? 0 : (Number(o.value.total) || 0)
 })
 const hasCreditVoidLine = computed<boolean>(() =>
   breakdownRows.value.some((b: any) => !!b.credit && Number(b.refundableYuan) > 0),
 )
 
+// 1.5.0 #1：订单结构化支付方式详情（优先取最新 /get 详情，兜底取 closed-list 列表；严守 hideOrderAmount 脱敏）
+const payDetailLines = computed<any[]>(() => {
+  if (isOrdMasked.value) return []
+  if (extra.value && Array.isArray(extra.value.payDetails) && extra.value.payDetails.length) {
+    return extra.value.payDetails
+  }
+  if (o.value && Array.isArray(o.value.payDetails) && o.value.payDetails.length) {
+    return o.value.payDetails
+  }
+  return []
+})
+
+function fmtFen(fen: number | null | undefined): string {
+  return fmt((Number(fen) || 0) / 100)
+}
+
 function channelModeHint(b: any): string {
+  if (b.voucher) return '释放已核销门店代金券并退回会员卡券包 · 不涉渠道实收'
   if (b.credit) return '作废挂账应收 · 不扣今日实收'
   if (b.groupon) return '系统退券 · 请同步去美团/抖音后台退券'
   if (b.method === 5) return '原比例退回客人会员卡余额'
@@ -269,7 +319,7 @@ async function confirmRefundAllFinal() {
         <view class="k63-td-seg-i" :class="segCls(0)" data-qa="od-tab-consume" @click="tab = 0">
           <view class="k63-td-wire k63-td-wire-red"></view>
           <view class="k63-td-seg-krow"><view class="k63-td-sdot k63-td-sdot-r"></view><text>消费</text></view>
-          <text class="k63-td-seg-v font-mono-num">{{ fmt(o.total) }}</text>
+          <text class="k63-td-seg-v font-mono-num">{{ isOrdMasked ? '--' : fmt(o.total) }}</text>
         </view>
         <view class="k63-td-seg-i" :class="segCls(1)" data-qa="od-tab-topup" @click="tab = 1">
           <view class="k63-td-wire k63-td-wire-gold"></view>
@@ -292,9 +342,9 @@ async function confirmRefundAllFinal() {
             <view v-for="(t, i) in topups" :key="'tp' + i" class="flex justify-between gap-2" :class="t.undone ? 'opacity-50' : ''">
               <view class="min-w-0">
                 <view class="truncate" :class="t.undone ? 'line-through' : ''">{{ t.who }}</view>
-                <view class="text-[10px] text-[#7D8498] font-mono-num">{{ [t.pay, t.staff, t.time].filter(Boolean).join(' · ') }}{{ t.gift ? ' · 送 ' + fmt(t.gift) : '' }}{{ t.undone ? ' · 已撤销' : '' }}</view>
+                <view class="text-[10px] text-[#7D8498] font-mono-num">{{ [t.pay, t.staff, t.time].filter(Boolean).join(' · ') }}{{ t.gift ? (isTopupMasked ? ' · 送 --' : ' · 送 ' + fmt(t.gift)) : '' }}{{ t.undone ? ' · 已撤销' : '' }}</view>
               </view>
-              <text class="font-mono-num shrink-0" :class="t.undone ? 'line-through' : ''">{{ fmt(t.amount) }}</text>
+              <text class="font-mono-num shrink-0" :class="t.undone ? 'line-through' : ''">{{ isTopupMasked ? '--' : fmt(t.amount) }}</text>
             </view>
           </view>
 
@@ -319,7 +369,7 @@ async function confirmRefundAllFinal() {
           <template v-if="tab === 0">
             <view class="p-3.5 rounded-2xl card-metal space-y-2 text-xs">
               <view v-for="(l, i) in o.lines" :key="i">
-                <view class="flex justify-between gap-2"><text class="truncate">{{ l.name }} {{ itemUnitQty(l) }}</text><text class="font-mono-num shrink-0">{{ fmt(l.price * l.qty) }}</text></view>
+                <view class="flex justify-between gap-2"><text class="truncate">{{ l.name }} {{ itemUnitQty(l) }}</text><text class="font-mono-num shrink-0">{{ isOrdMasked ? '--' : fmt(l.price * l.qty) }}</text></view>
                 <view v-if="l.recipeText" class="text-[10.5px] text-[#8E95A8]" style="white-space:normal;word-break:break-all;">做法：{{ l.recipeText }}</view>
                 <view v-if="consumeLineComboText(l, i)" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;">含：{{ consumeLineComboText(l, i) }}</view>
               </view>
@@ -327,17 +377,44 @@ async function confirmRefundAllFinal() {
                 <text class="shrink-0">团购已核券码</text>
                 <text class="font-mono-num truncate">{{ verifiedCouponCodes.join(' / ') }}</text>
               </view>
-              <view v-if="o._gap > 0" class="flex justify-between text-[#CFD6E6]"><text>优惠 / 抹零</text><text class="font-mono-num">−{{ fmt(o._gap) }}</text></view>
-              <view v-if="o._gap < 0" class="flex justify-between text-[#CFD6E6]"><text>低消补差</text><text class="font-mono-num">+{{ fmt(-o._gap) }}</text></view>
-              <view v-if="live.on && o._refunded > 0" class="flex justify-between text-[#E06478]"><text>已原路退回</text><text class="font-mono-num">−{{ fmt(o._refunded) }}</text></view>
-              <view class="pt-2 border-t border-white/[0.06] flex justify-between font-semibold"><text>实结金额</text><text class="font-mono-num">{{ fmt(o.total) }}</text></view>
+              <view v-if="!isOrdMasked && o._gap > 0" class="flex justify-between text-[#CFD6E6]"><text>优惠 / 抹零</text><text class="font-mono-num">−{{ fmt(o._gap) }}</text></view>
+              <view v-if="!isOrdMasked && o._gap < 0" class="flex justify-between text-[#CFD6E6]"><text>低消补差</text><text class="font-mono-num">+{{ fmt(-o._gap) }}</text></view>
+              <view v-if="!isOrdMasked && live.on && o._refunded > 0" class="flex justify-between text-[#E06478]"><text>已原路退回</text><text class="font-mono-num">−{{ fmt(o._refunded) }}</text></view>
+              <view class="pt-2 border-t border-white/[0.06] flex justify-between font-semibold"><text>实结金额</text><text class="font-mono-num">{{ isOrdMasked ? '--' : fmt(o.total) }}</text></view>
+            </view>
+
+            <!-- 1.5.0 #1：支付方式详情块（逐渠道净已付 + 会员本赠拆分 + 门店代金券实抵与券码；代金券严守不计实收） -->
+            <view v-if="payDetailLines.length" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-pay-details">
+              <view class="text-[11px] text-[#8E95A8] font-medium">支付方式详情</view>
+              <view v-for="(pd, idx) in payDetailLines" :key="'od-pd-' + idx" class="py-1 border-b border-white/[0.05] last:border-0 space-y-1">
+                <view class="flex items-center justify-between gap-2">
+                  <view class="flex items-center gap-1.5 min-w-0">
+                    <text class="text-[#F4F6FA] font-medium truncate">{{ pd.label }}</text>
+                    <text v-if="pd.voucher" class="od-pill-silver shrink-0">优惠抵扣 · 不计实收</text>
+                    <text v-else-if="pd.credit" class="od-pill-red shrink-0">挂账</text>
+                  </view>
+                  <text class="font-mono-num font-semibold shrink-0" :class="pd.voucher ? 'text-[#CFD6E6]' : 'text-[#F4F6FA]'">
+                    {{ (pd.voucher ? '−' : '') + fmtFen(pd.amount) }}
+                  </text>
+                </view>
+                <view v-if="pd.memberCard" class="text-[10.5px] text-[#9DA4B8] font-mono-num">
+                  本金 {{ fmtFen(pd.memberPrincipal) }} · 赠金 {{ fmtFen(pd.memberGift) }}
+                </view>
+                <view v-if="pd.voucher && pd.voucherNames" class="text-[10px] text-[#8E95A8]">券名：{{ pd.voucherNames }}</view>
+                <view v-if="pd.codes && pd.codes.length" class="text-[10px] text-[#9DA4B8] font-mono-num" style="white-space:normal;word-break:break-all;">
+                  券码：{{ pd.codes.join(' / ') }}
+                </view>
+                <view v-if="!pd.voucher && !pd.credit && (pd.refundedAmount || 0) > 0" class="text-[10px] text-[#E06478] font-mono-num">
+                  原付 {{ fmtFen(pd.paidAmount) }} · 已退 {{ fmtFen(pd.refundedAmount) }}
+                </view>
+              </view>
             </view>
 
             <view v-if="canSwitchChannel" class="space-y-1.5">
               <view class="text-[10px] text-[#8E93A4]">纯现金 / 自定义线下单原位修正（微信 / 支付宝 / 团购 / 会员卡不可直接修改，需走复台或全退）</view>
               <view v-if="!channels.length" class="text-[10.5px] text-[#6A6E80] py-1">暂无可用目标支付方式</view>
               <view v-else class="flex flex-wrap gap-2 text-xs">
-                <view v-for="ch in channels" :key="(ch.id || ch.k) + '-' + ch.l" class="as-btn px-3.5 py-2 rounded-full text-center" style="min-width:74px;flex:1 0 28%;" :class="o.pay === ch.l ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l, ch.id)">{{ ch.l }}</view>
+                <view v-for="ch in channels" :key="(ch.id || ch.k) + '-' + ch.l" class="as-btn px-3.5 py-2 rounded-full text-center" style="min-width:74px;flex:1 0 28%;" :class="(o.realPayLabel || o.pay) === ch.l ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l, ch.id)">{{ ch.l }}</view>
               </view>
             </view>
 
@@ -384,7 +461,7 @@ async function confirmRefundAllFinal() {
           <view v-for="(b, idx) in breakdownRows" :key="idx" style="display:flex;flex-direction:column;gap:2px;">
             <view class="flex items-center justify-between gap-2">
               <text class="text-[#F4F6FA] font-medium">{{ b.label }}</text>
-              <text class="font-mono-num font-semibold" style="color:#F08093;">{{ fmt(b.refundableYuan) }}</text>
+              <text class="font-mono-num font-semibold" style="color:#F08093;">{{ isOrdMasked ? '--' : fmt(b.refundableYuan) }}</text>
             </view>
             <view class="text-[10px] text-[#8E95A8]">{{ channelModeHint(b) }}</view>
           </view>
@@ -406,7 +483,8 @@ async function confirmRefundAllFinal() {
         <view class="text-sm font-semibold" style="color:#FFE4E9;">第 2 次最终确认 · 不可撤销</view>
         <view class="text-xs leading-relaxed" style="color:#DCE1EC;">
           确认立即对 <text class="font-display font-bold" style="color:#FFF5F7;">{{ o.table }}</text> 执行原位全退冲回？
-          <text v-if="totalRefundableYuan > 0"> 本次共退回 <text class="font-mono-num font-bold" style="color:#F08093;">{{ fmt(totalRefundableYuan) }}</text></text>
+          <text v-if="totalRefundableYuan > 0"> 本次共退回 <text class="font-mono-num font-bold" style="color:#F08093;">{{ isOrdMasked ? '--' : fmt(totalRefundableYuan) }}</text></text>
+          <text v-if="hasVoucherReleaseLine">（退回门店代金券 <text class="font-mono-num font-bold" style="color:#CFD6E6;">{{ isOrdMasked ? '--' : fmt(voucherReleaseYuan) }}</text> 至会员券包）</text>
           <text v-if="hasCreditVoidLine">（同时作废未回款签单应收）</text>，冲回后将同步扣减今日渠道实收并写入风控审计。
         </view>
         <view class="grid grid-cols-2 gap-2.5 pt-1">

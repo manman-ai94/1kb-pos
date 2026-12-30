@@ -347,6 +347,8 @@ interface BatchCard {
   paidAmt?: number
   unpaidAmt?: number
   paidMethodSummary?: string
+  payDetails?: any[]
+  wholeOrderPay?: boolean
   isOrangeUnpaid?: boolean
   isGiftBatch?: boolean
   couponVerifyCount?: number
@@ -558,6 +560,8 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.paidAmt = Number(firstWithBatch._batchPaidAmt) || 0
       c.unpaidAmt = Number(firstWithBatch._batchUnpaidAmt) || 0
       c.paidMethodSummary = String(firstWithBatch._batchPaidMethod || '')
+      c.payDetails = Array.isArray(firstWithBatch._batchPayDetails) ? firstWithBatch._batchPayDetails : []
+      c.wholeOrderPay = !!firstWithBatch._batchWholeOrderPay
     } else {
       let pSum = 0, uSum = 0
       const pItems: any[] = []
@@ -1434,9 +1438,25 @@ function togglePrintBatch(bid: string) {
 }
 
 function batchPayMethodText(b: BatchCard): string {
-  if (b.payState === 'paid') return b.payLabel || b.paidMethodSummary || '已付'
+  if (b.payState === 'paid') return b.paidMethodSummary || b.payLabel || '已付'
   if ((b.paidAmt || 0) > 0 && b.paidMethodSummary) return `部分已付(${b.paidMethodSummary}) / 未结`
   return b.payLabel || '未结'
+}
+
+function paidDetailLinesOf(b: BatchCard | null): any[] {
+  if (!b || b.isGiftBatch) return []
+  if (Array.isArray(b.payDetails) && b.payDetails.length) return b.payDetails
+  if (!liveOn.on && sb.value && Array.isArray(sb.value._payDetails) && sb.value._payDetails.length && b.payState === 'paid') {
+    return sb.value._payDetails
+  }
+  if (b.wholeOrderPay && (b.paidAmt || 0) > 0 && sb.value && Array.isArray(sb.value._payDetails) && sb.value._payDetails.length) {
+    return sb.value._payDetails
+  }
+  return []
+}
+
+function fmtFen2(fen: number | null | undefined): string {
+  return fmtMoney2((Number(fen) || 0) / 100)
 }
 
 const selectedPrintBatches = computed<BatchCard[]>(() => {
@@ -2400,11 +2420,40 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-1.5 text-xs">
                 <view class="flex justify-between"><text class="text-[#8E95A8]">收款方式</text><text class="text-[#F4F6FA] font-medium">{{ batchPayMethodText(paidBatchDetail) }}</text></view>
                 <view v-if="paidBatchDetail.isGiftBatch" class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">¥0.00（原价 {{ hideGiftAmt ? '--' : fmtMoney2(paidBatchDetail.total) }}）</text></view>
-                <view v-else class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">{{ hideOrderAmt ? '--' : fmtMoney2(paidBatchDetail.paidAmt != null ? paidBatchDetail.paidAmt : paidBatchDetail.total) }}</text></view>
+                <view v-else class="flex justify-between"><text class="text-[#8E95A8]">本批金额</text><text class="font-mono-num text-[#F4F6FA] font-semibold">{{ hideOrderAmt ? '--' : fmtMoney2(paidBatchDetail.paidAmt != null ? paidBatchDetail.paidAmt : paidBatchDetail.total) }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">下单时间</text><text class="font-mono-num text-[#CFD6E6]">{{ paidBatchDetail.time }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">下单人</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.orderedBy || '—' }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">归属营销</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.commStaff || '自来客' }}</text></view>
                 <view v-if="paidBatchDetail.couponCodes && paidBatchDetail.couponCodes.length" class="flex justify-between gap-2"><text class="text-[#8E95A8] shrink-0">已核券码</text><text class="font-mono-num text-[#CFD6E6] truncate">{{ paidBatchDetail.couponCodes.join(' / ') }}</text></view>
+              </view>
+              <!-- 1.5.0 #1：支付方式详情块（含各渠道净已付、会员本赠拆分、门店代金券实抵与券码；代金券严守不计实收红线） -->
+              <view v-if="!paidBatchDetail.isGiftBatch && paidDetailLinesOf(paidBatchDetail).length" class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2 text-xs" data-qa="td-paid-batch-pay-details">
+                <view class="flex items-center justify-between gap-2">
+                  <text class="text-[11px] text-[#8E95A8]">支付方式详情</text>
+                  <text v-if="paidBatchDetail.wholeOrderPay" class="text-[10px] text-[#9DA4B8]">随整单合付</text>
+                </view>
+                <view v-for="(pd, pdi) in paidDetailLinesOf(paidBatchDetail)" :key="'pbd-pd-' + pdi" class="py-1 border-b border-white/[0.05] last:border-0 space-y-1">
+                  <view class="flex items-center justify-between gap-2">
+                    <view class="flex items-center gap-1.5 min-w-0">
+                      <text class="text-[#F4F6FA] font-medium truncate">{{ pd.label }}</text>
+                      <text v-if="pd.voucher" class="px-1.5 py-0.5 rounded text-[9.5px] bg-white/[0.08] text-[#CFD6E6] shrink-0">优惠抵扣 · 不计实收</text>
+                      <text v-else-if="pd.credit" class="px-1.5 py-0.5 rounded text-[9.5px] bg-[#C4253D]/20 text-[#E06478] shrink-0">挂账</text>
+                    </view>
+                    <text class="font-mono-num font-semibold shrink-0" :class="pd.voucher ? 'text-[#CFD6E6]' : 'text-[#F4F6FA]'">
+                      {{ hideOrderAmt ? '--' : ((pd.voucher ? '−' : '') + fmtFen2(pd.amount)) }}
+                    </text>
+                  </view>
+                  <view v-if="pd.memberCard && !hideOrderAmt" class="text-[10.5px] text-[#9DA4B8] font-mono-num">
+                    本金 {{ fmtFen2(pd.memberPrincipal) }} · 赠金 {{ fmtFen2(pd.memberGift) }}
+                  </view>
+                  <view v-if="pd.voucher && pd.voucherNames" class="text-[10px] text-[#8E95A8]">券名：{{ pd.voucherNames }}</view>
+                  <view v-if="pd.codes && pd.codes.length" class="text-[10px] text-[#9DA4B8] font-mono-num" style="white-space:normal;word-break:break-all;">
+                    券码：{{ pd.codes.join(' / ') }}
+                  </view>
+                  <view v-if="!pd.voucher && !pd.credit && (pd.refundedAmount || 0) > 0 && !hideOrderAmt" class="text-[10px] text-[#E06478] font-mono-num">
+                    原付 {{ fmtFen2(pd.paidAmount) }} · 已退 {{ fmtFen2(pd.refundedAmount) }}
+                  </view>
+                </view>
               </view>
               <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2 text-xs">
                 <view class="text-[11px] text-[#8E95A8]">本批商品明细</view>

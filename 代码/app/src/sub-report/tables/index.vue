@@ -15,7 +15,8 @@ import {
   type TableStatusSummary,
   type TableStatusAreaRow,
   type TableStatusRow,
-  type TableStatusOrderRow,
+  type TableStatusBillRow,
+  type TableStatusBatchRow,
 } from '../api/report'
 
 const MODULE_IDS = ['rpt_table']
@@ -42,8 +43,13 @@ const curDate = ref('')
 const activeAreaId = ref<number | null>(null) // null = 全部区域；0 = 未分配区域的「其他」
 const settleFilter = ref<SettleFilterId>('all')
 const activeTable = ref<TableStatusRow | null>(null)
+const activeBill = ref<TableStatusBillRow | null>(null)
 
 const accessDenied = computed(() => me.loaded && !hasReportPerm(MODULE_IDS))
+const hideAmt = computed(() => !!(
+  (data.value && data.value.amountMasked)
+  || (!me.owner && me.perms && !me.perms.owner && me.perms.extPerms && (me.perms.extPerms.hideOrderAmount || me.perms.extPerms.hideTableCardAmount))
+))
 const effectiveToday = computed(() => todayStr.value || (data.value && data.value.today) || bizTodayYmd())
 
 let reqSeq = 0
@@ -70,6 +76,7 @@ function goBack() {
 }
 
 function money(fen: number | null | undefined): string {
+  if (hideAmt.value) return '--'
   if (isMoneyMasked.value) return '••••'
   return fmtFen(fen)
 }
@@ -92,6 +99,7 @@ async function fetchReport(date?: string) {
     loading.value = false
     data.value = null
     activeTable.value = null
+    activeBill.value = null
     return
   }
   if (ready === 'error') {
@@ -114,6 +122,12 @@ async function fetchReport(date?: string) {
     if (activeTable.value) {
       const fresh = (res.tables || []).find((t) => t.tableNo === activeTable.value!.tableNo)
       activeTable.value = fresh || null
+      if (activeBill.value) {
+        const freshBill = fresh && Array.isArray(fresh.bills)
+          ? fresh.bills.find((b) => b.billKey === activeBill.value!.billKey)
+          : null
+        activeBill.value = freshBill || null
+      }
     }
   } catch (e: any) {
     if (seq !== reqSeq) return
@@ -206,25 +220,58 @@ function tableSettleBadge(tr: TableStatusRow): string {
   return '未结'
 }
 
-function ordWaiterText(ord: TableStatusOrderRow): string {
-  if (ord.waiterNames && ord.waiterNames.length) return ord.waiterNames.join('、')
-  return '—'
+function openTableBills(tr: TableStatusRow) {
+  activeBill.value = null
+  activeTable.value = tr
 }
 
-function ordPaidSegments(ord: TableStatusOrderRow): string[] {
-  const segs: string[] = []
-  if (ord.paidBreakdown && ord.paidBreakdown.length) {
-    for (const pb of ord.paidBreakdown) {
-      if (pb.amount > 0) segs.push(`${pb.label} ${money(pb.amount)}`)
-    }
-  } else if (ord.paidAmount > 0) {
-    segs.push(`已付 ${money(ord.paidAmount)}`)
-  }
-  if (ord.creditAmount > 0) segs.push(`签单 ${money(ord.creditAmount)}`)
-  if (ord.pendingPayAmount > 0) segs.push(`待付 ${money(ord.pendingPayAmount)}`)
-  if (ord.refundedAmount > 0) segs.push(`退 ${money(ord.refundedAmount)}`)
-  if (!segs.length) segs.push(`已付 ${money(0)}`)
-  return segs
+function closeTableBills() {
+  activeBill.value = null
+  activeTable.value = null
+}
+
+function openBillBatches(bill: TableStatusBillRow) {
+  activeBill.value = bill
+}
+
+function billTitleText(bill: TableStatusBillRow): string {
+  if (bill.subBill) return `第 ${bill.turnNo} 轮 · 搭台 #${bill.subNo}`
+  return `第 ${bill.turnNo} 轮开台`
+}
+
+function billTimeText(bill: TableStatusBillRow): string {
+  const open = fmtTimeHm(bill.openedAt)
+  if (bill.onTable) return `${open} – 在座`
+  const end = fmtTimeHm(bill.clearedAt)
+  return end ? `${open} – ${end}` : open
+}
+
+function billStaffText(bill: TableStatusBillRow): string {
+  return bill.staffNames && bill.staffNames.length ? bill.staffNames.join('、') : '自来客'
+}
+
+function billWaiterText(bill: TableStatusBillRow): string {
+  return bill.waiterNames && bill.waiterNames.length ? bill.waiterNames.join('、') : '—'
+}
+
+function billChannels6(bill: TableStatusBillRow): { key: string; label: string; amount: number; sub?: string }[] {
+  const voucherHint = bill.voucherOffAmount > 0
+    ? (bill.grouponAmount > 0 ? `含券抵 ${money(bill.voucherOffAmount)}·不计实收` : '优惠抵扣·不计实收')
+    : ''
+  return [
+    { key: 'wx', label: '微信', amount: bill.wechatAmount || 0 },
+    { key: 'ali', label: '支付宝', amount: bill.alipayAmount || 0 },
+    { key: 'cash', label: '现金', amount: bill.cashAmount || 0 },
+    { key: 'coupon', label: '验券', amount: bill.couponAmount || 0, sub: voucherHint },
+    { key: 'mem_p', label: '会员本金', amount: bill.memberPrincipalAmount || 0 },
+    { key: 'mem_g', label: '会员赠送', amount: bill.memberGiftAmount || 0 },
+  ]
+}
+
+function batchPayBadgeCls(b: TableStatusBatchRow): string {
+  if (b.payMode === 'unpaid') return 'ts-st-warn'
+  if (b.payMode === 'whole_order') return 'ts-st-whole'
+  return 'ts-st-ok'
 }
 
 onLoad((opts: any) => {
@@ -363,10 +410,10 @@ onShow(() => {
             >{{ sf.label }} ({{ settleFilterCount(sf.id) }})</view>
           </view>
 
-          <!-- 桌台消费排行 -->
+          <!-- 桌台消费排行（第 1 层：在座主显当前开台额+副标当日累计；空台/历史日显当日累计） -->
           <view class="ts-sec-head">
             <text class="ts-sec-t">桌台消费排行</text>
-            <text class="ts-sec-s ts-mono">共 {{ filteredTables.length }} 桌 · 点桌台看订单明细</text>
+            <text class="ts-sec-s ts-mono">共 {{ filteredTables.length }} 桌 · 点桌台看开台账单</text>
           </view>
 
           <view v-if="!filteredTables.length" class="ts-empty" data-qa="tables-empty">当日该筛选条件下暂无桌台消费记录</view>
@@ -377,24 +424,31 @@ onShow(() => {
               :key="tr.tableNo + '-' + tr.tableId"
               class="ts-row"
               :data-qa="'tables-row-' + idx"
-              @click="activeTable = tr"
+              @click="openTableBills(tr)"
             >
               <view class="ts-row-l">
                 <text class="ts-rank ts-mono" :class="idx === 0 ? 'ts-rank-1' : idx < 3 ? 'ts-rank-top' : ''">{{ idx + 1 }}</text>
                 <view class="ts-row-info">
                   <view class="ts-row-top">
                     <text class="ts-tno ts-mono">{{ tr.tableNo }} 桌</text>
+                    <text v-if="tr.hasCurrentOpen" class="ts-tag ts-tag-live" :data-qa="'tables-live-' + tr.tableNo">在座</text>
                     <text class="ts-tag">{{ tr.areaName }}</text>
                     <text class="ts-tag" :class="tr.settled ? 'ts-tag-settled' : 'ts-tag-unsettled'" :data-qa="'tables-settled-' + tr.tableNo">{{ tableSettleBadge(tr) }}</text>
                     <text v-if="tr.turnoverCount > 0" class="ts-tag ts-tag-turn ts-mono">翻台 ×{{ tr.turnoverCount }}</text>
                     <text v-if="tr.subOrderCount > 0" class="ts-tag ts-tag-sub">含搭台</text>
                     <text v-if="tr.mainSittingCount === 0 && tr.prepayPendingAmount > 0" class="ts-tag ts-tag-prep">先付待付</text>
                   </view>
-                  <text class="ts-row-meta">营销：{{ tableStaffText(tr) }} · 共 {{ tr.orderCount }} 单</text>
+                  <text class="ts-row-meta">营销：{{ tableStaffText(tr) }} · 共 {{ (tr.bills && tr.bills.length) || tr.orderCount }} 轮账单</text>
                 </view>
               </view>
               <view class="ts-row-r ts-mono">
-                <text class="ts-row-amt">{{ money(tr.totalConsumeAmount) }}</text>
+                <template v-if="tr.hasCurrentOpen">
+                  <text class="ts-row-amt" :data-qa="'tables-open-amt-' + tr.tableNo">{{ money(tr.currentOpenConsumeAmount || 0) }}</text>
+                  <text class="ts-row-cum" :data-qa="'tables-cum-amt-' + tr.tableNo">当日累计 {{ money(tr.totalConsumeAmount) }}</text>
+                </template>
+                <template v-else>
+                  <text class="ts-row-amt">{{ money(tr.totalConsumeAmount) }}</text>
+                </template>
                 <text v-if="tr.postpayAmount > 0" class="ts-row-flag ts-val-blue">后结 {{ money(tr.postpayAmount) }}</text>
                 <text v-else-if="tr.pendingPayAmount > 0" class="ts-row-flag ts-val-red">待付 {{ money(tr.pendingPayAmount) }}</text>
                 <text v-else-if="tr.creditAmount > 0 && tr.paidAmount > 0" class="ts-row-flag ts-val-red">已付 {{ money(tr.paidAmount) }} · 签单 {{ money(tr.creditAmount) }}</text>
@@ -408,35 +462,120 @@ onShow(() => {
       </view>
     </scroll-view>
 
-    <!-- 桌台订单明细下钻弹层（全暗黑自绘；#7a 分渠道已付 + #7b 负责→营销、已结清位→点单人） -->
-    <view v-if="!accessDenied && activeTable" class="ts-mask">
-      <view class="ts-backdrop" @click="activeTable = null" @touchmove.stop.prevent></view>
-      <view class="ts-sheet" data-qa="tables-orders-modal">
+    <!-- 第 2 层：桌台消费账单明细（按每次开台→清台轮次聚合，搭台独立标注，6 渠道必齐） -->
+    <view v-if="!accessDenied && activeTable && !activeBill" class="ts-mask">
+      <view class="ts-backdrop" @click="closeTableBills" @touchmove.stop.prevent></view>
+      <view class="ts-sheet" data-qa="tables-bills-modal">
         <view class="ts-sheet-head">
-          <view class="ts-sheet-back" data-qa="tables-orders-close" @click="activeTable = null">‹</view>
+          <view class="ts-sheet-back" data-qa="tables-bills-close" @click="closeTableBills">‹</view>
           <view class="ts-sheet-title-wrap">
-            <text class="ts-sheet-title ts-mono">{{ activeTable.tableNo }} 桌 · 消费订单明细</text>
-            <text class="ts-sheet-sub ts-mono">{{ activeTable.areaName }} · 营销：{{ tableStaffText(activeTable) }} · 消费 {{ money(activeTable.totalConsumeAmount) }}</text>
+            <text class="ts-sheet-title ts-mono">{{ activeTable.tableNo }} 桌 · 消费账单明细</text>
+            <text class="ts-sheet-sub ts-mono">
+              {{ activeTable.areaName }} · 当日累计 {{ money(activeTable.totalConsumeAmount) }} · 共 {{ (activeTable.bills || []).length }} 轮
+            </text>
           </view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="ts-sheet-scroll" style="height:0;min-height:0;">
           <view class="ts-sheet-list">
-            <view v-if="!activeTable.orders.length" class="ts-empty">暂无订单明细</view>
-            <view v-for="ord in activeTable.orders" :key="ord.orderId" class="ts-ord" :data-qa="'tables-ord-' + ord.orderId">
+            <view v-if="!(activeTable.bills && activeTable.bills.length)" class="ts-empty">暂无开台账单明细</view>
+            <view
+              v-for="bill in (activeTable.bills || [])"
+              :key="bill.billKey"
+              class="ts-ord ts-bill-card"
+              :data-qa="'tables-bill-' + bill.billKey"
+              @click="openBillBatches(bill)"
+            >
               <view class="ts-ord-head ts-mono">
                 <view class="ts-ord-head-l">
-                  <text class="ts-ord-no">单号 {{ ord.orderNo }}</text>
-                  <text v-if="ord.subNo > 0" class="ts-tag ts-tag-sub">搭台 #{{ ord.subNo }}</text>
-                  <text class="ts-ord-st ts-st-ok" :data-qa="'tables-ord-waiter-' + ord.orderId">点单：{{ ordWaiterText(ord) }}</text>
+                  <text class="ts-ord-no">{{ billTitleText(bill) }}</text>
+                  <text v-if="bill.onTable" class="ts-tag ts-tag-live">在座</text>
+                  <text v-if="bill.subBill" class="ts-tag ts-tag-sub">搭台 #{{ bill.subNo }}</text>
+                  <text class="ts-ord-st" :class="bill.settled ? 'ts-st-ok' : 'ts-st-warn'">{{ bill.statusText }}</text>
                 </view>
-                <text class="ts-ord-time">{{ fmtTimeHm(ord.openedAt) }}{{ ord.closedAt ? ' – ' + fmtTimeHm(ord.closedAt) : '' }}</text>
+                <text class="ts-ord-time">{{ billTimeText(bill) }}</text>
               </view>
               <view class="ts-ord-meta-row">
-                <text class="ts-ord-meta">营销：{{ ord.staffName || '自来客' }}</text>
-                <text v-if="ord.status !== 1 || ord.creditAmount > 0" class="ts-ord-st ts-st-warn">{{ ord.statusText }}</text>
+                <text class="ts-ord-meta">单号 {{ bill.orderNo }} · 营销：{{ billStaffText(bill) }} · 点单：{{ billWaiterText(bill) }}</text>
               </view>
-              <view v-if="ord.items && ord.items.length" class="ts-ord-items">
-                <view v-for="(it, ii) in ord.items" :key="ii" class="ts-ord-item" :class="it.voided ? 'ts-item-void' : ''">
+
+              <!-- 必齐 6 大支付方式矩阵（微信 / 支付宝 / 现金 / 验券 / 会员本金 / 会员赠送） -->
+              <view class="ts-ch6-grid ts-mono" :data-qa="'tables-bill-ch6-' + bill.billKey">
+                <view v-for="ch in billChannels6(bill)" :key="ch.key" class="ts-ch6-cell" :class="ch.amount > 0 ? 'ts-ch6-on' : ''">
+                  <text class="ts-ch6-k">{{ ch.label }}</text>
+                  <text class="ts-ch6-v">{{ money(ch.amount) }}</text>
+                  <text v-if="ch.sub" class="ts-ch6-sub">{{ ch.sub }}</text>
+                </view>
+              </view>
+
+              <view v-if="bill.otherChannels && bill.otherChannels.length" class="ts-other-ch ts-mono">
+                <text v-for="(oc, oi) in bill.otherChannels" :key="oi" class="ts-other-pill">{{ oc.label }} {{ money(oc.amount) }}</text>
+              </view>
+
+              <view class="ts-ord-foot ts-mono">
+                <view class="ts-ord-f-l ts-ord-paid-wrap">
+                  <text class="ts-ord-paid-seg">消费 {{ money(bill.consumeAmount) }}</text>
+                  <text class="ts-ord-paid-seg">实付 {{ money(bill.paidAmount) }}</text>
+                  <text v-if="bill.pendingPayAmount > 0" class="ts-ord-paid-seg ts-val-red">待付 {{ money(bill.pendingPayAmount) }}</text>
+                  <text v-if="bill.creditAmount > 0" class="ts-ord-paid-seg ts-val-red">签单 {{ money(bill.creditAmount) }}</text>
+                  <text v-if="bill.refundedAmount > 0" class="ts-ord-paid-seg">已退 {{ money(bill.refundedAmount) }}</text>
+                </view>
+                <text class="ts-bill-go">{{ (bill.batches || []).length }} 笔下单 ›</text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
+
+    <!-- 第 3 层：账单内每次下单订单明细（置顶账单级 6 渠道汇总 + 每次下单批次卡） -->
+    <view v-if="!accessDenied && activeTable && activeBill" class="ts-mask">
+      <view class="ts-backdrop" @click="activeBill = null" @touchmove.stop.prevent></view>
+      <view class="ts-sheet" data-qa="tables-batches-modal">
+        <view class="ts-sheet-head">
+          <view class="ts-sheet-back" data-qa="tables-batches-back" @click="activeBill = null">‹</view>
+          <view class="ts-sheet-title-wrap">
+            <text class="ts-sheet-title ts-mono">{{ activeTable.tableNo }} 桌 · {{ billTitleText(activeBill) }}</text>
+            <text class="ts-sheet-sub ts-mono">
+              {{ billTimeText(activeBill) }} · 消费 {{ money(activeBill.consumeAmount) }} · 实付 {{ money(activeBill.paidAmount) }}
+            </text>
+          </view>
+        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="ts-sheet-scroll" style="height:0;min-height:0;">
+          <view class="ts-sheet-list">
+            <!-- 置顶账单级 6 渠道支付汇总（整单合付时一目了然） -->
+            <view class="ts-bill-top-sum" data-qa="tables-bill-top-channels">
+              <view class="ts-ord-meta-row">
+                <text class="ts-top-sum-t">本轮账单支付方式汇总</text>
+                <text class="ts-ord-meta ts-mono">营销：{{ billStaffText(activeBill) }}</text>
+              </view>
+              <view class="ts-ch6-grid ts-mono">
+                <view v-for="ch in billChannels6(activeBill)" :key="ch.key" class="ts-ch6-cell" :class="ch.amount > 0 ? 'ts-ch6-on' : ''">
+                  <text class="ts-ch6-k">{{ ch.label }}</text>
+                  <text class="ts-ch6-v">{{ money(ch.amount) }}</text>
+                  <text v-if="ch.sub" class="ts-ch6-sub">{{ ch.sub }}</text>
+                </view>
+              </view>
+              <view v-if="activeBill.otherChannels && activeBill.otherChannels.length" class="ts-other-ch ts-mono">
+                <text v-for="(oc, oi) in activeBill.otherChannels" :key="oi" class="ts-other-pill">{{ oc.label }} {{ money(oc.amount) }}</text>
+              </view>
+            </view>
+
+            <view v-if="!(activeBill.batches && activeBill.batches.length)" class="ts-empty">本轮暂无下单明细</view>
+            <view
+              v-for="(bt, bi) in (activeBill.batches || [])"
+              :key="bt.batchId"
+              class="ts-ord"
+              :data-qa="'tables-batch-' + bt.batchId"
+            >
+              <view class="ts-ord-head ts-mono">
+                <view class="ts-ord-head-l">
+                  <text class="ts-ord-no">第 {{ bi + 1 }} 次下单 · 单号 {{ bt.orderNo }}</text>
+                  <text class="ts-ord-st ts-st-ok">下单：{{ bt.orderedByName || '—' }}</text>
+                </view>
+                <text class="ts-ord-time">{{ fmtTimeHm(bt.orderedAt) }}</text>
+              </view>
+              <view v-if="bt.items && bt.items.length" class="ts-ord-items">
+                <view v-for="(it, ii) in bt.items" :key="ii" class="ts-ord-item" :class="it.voided ? 'ts-item-void' : ''">
                   <view class="ts-ord-item-l">
                     <text class="ts-item-name" :class="it.voided ? 'ts-strike' : ''">{{ it.name }} ×{{ it.quantity }}</text>
                     <text v-if="it.combo" class="ts-mini-b ts-mini-combo">套</text>
@@ -444,14 +583,15 @@ onShow(() => {
                     <text v-else-if="it.gifted" class="ts-mini-b ts-mini-gift">赠</text>
                     <text v-if="it.prepayPending" class="ts-mini-b ts-mini-prep">待付</text>
                   </view>
-                  <text class="ts-item-amt ts-mono" :class="it.voided ? 'ts-strike' : ''">{{ it.gifted ? '¥0' : money(it.amount) }}</text>
+                  <text class="ts-item-amt ts-mono" :class="it.voided ? 'ts-strike' : ''">{{ it.gifted ? (hideAmt ? '--' : '¥0') : money(it.amount) }}</text>
                 </view>
               </view>
               <view class="ts-ord-foot ts-mono">
-                <view class="ts-ord-f-l ts-ord-paid-wrap" :data-qa="'tables-ord-paid-' + ord.orderId">
-                  <text v-for="(seg, si) in ordPaidSegments(ord)" :key="si" class="ts-ord-paid-seg">{{ seg }}</text>
+                <view class="ts-ord-f-l ts-ord-paid-wrap">
+                  <text class="ts-ord-st" :class="batchPayBadgeCls(bt)">{{ bt.payText }}</text>
+                  <text v-for="(pc, pi) in (bt.payChannels || [])" :key="pi" class="ts-ord-paid-seg">{{ pc.label }} {{ money(pc.amount) }}</text>
                 </view>
-                <text class="ts-ord-f-r">消费 {{ money(ord.consumeAmount) }}</text>
+                <text class="ts-ord-f-r">小计 {{ money(bt.amount) }}</text>
               </view>
             </view>
           </view>
@@ -1068,5 +1208,89 @@ onShow(() => {
 .ts-row-subflag {
   font-size: 10px;
   color: #9DA4B8;
+}
+.ts-row-cum {
+  font-size: 10.5px;
+  color: #B4BCCF;
+}
+.ts-tag-live {
+  background: rgba(196, 37, 61, 0.28);
+  border: 1px solid rgba(240, 128, 147, 0.4);
+  color: #FFE4E9;
+  font-weight: 600;
+}
+.ts-bill-card {
+  gap: 8px;
+}
+.ts-ch6-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.ts-ch6-cell {
+  padding: 6px 7px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ts-ch6-on {
+  background: rgba(229, 232, 240, 0.07);
+  border-color: rgba(229, 232, 240, 0.16);
+}
+.ts-ch6-k {
+  font-size: 9.5px;
+  color: #8E95A8;
+}
+.ts-ch6-v {
+  font-size: 12px;
+  font-weight: 600;
+  color: #CFD6E6;
+}
+.ts-ch6-on .ts-ch6-v {
+  color: #F4F6FA;
+}
+.ts-ch6-sub {
+  font-size: 9px;
+  color: #9DA4B8;
+  line-height: 1.2;
+}
+.ts-other-ch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ts-other-pill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 10px;
+  color: #CFD6E6;
+}
+.ts-bill-go {
+  font-size: 11.5px;
+  color: #E5E8F0;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.ts-bill-top-sum {
+  padding: 11px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, #161622 0%, #0D0D14 100%);
+  border: 1px solid rgba(229, 232, 240, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ts-top-sum-t {
+  font-size: 12px;
+  font-weight: 600;
+  color: #F4F6FA;
+}
+.ts-st-whole {
+  background: rgba(229, 232, 240, 0.12);
+  color: #E5E8F0;
 }
 </style>
