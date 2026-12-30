@@ -11,9 +11,15 @@ import { me } from '@/utils/session'
 const state = coreState as any
 const modes = [{ id: 'day', l: '按天' }, { id: 'week', l: '按周' }, { id: 'month', l: '按月' }]
 const mode = ref<string>(state.bossCustom.mode || 'day')
-// 最晚能选到今天这个营业日（跟着开着的那一班走，后端认的也是它；凌晨没交班时它比日历上的日期早一天）
-const today = /^\d{4}-\d{2}-\d{2}$/.test(String((me as any).bizDate || '')) ? String((me as any).bizDate) : todayStr()
-const date = ref<string>(state.bossCustom.date && state.bossCustom.date <= today ? state.bossCustom.date : today)
+// 最晚能选到后端当前营业日（1.5.0 #11 统一信任后端 today，涵盖日结推进 D+1 或老店滞后场景）
+const today = computed<string>(() => {
+  const pulseDay = state.dashboardData && state.dashboardData.today && String(state.dashboardData.today.bizDate || '').trim()
+  if (pulseDay && /^\d{4}-\d{2}-\d{2}$/.test(pulseDay)) return pulseDay
+  const meDay = String((me as any).bizDate || '').trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(meDay)) return meDay
+  return todayStr()
+})
+const date = ref<string>(state.bossCustom.date && state.bossCustom.date <= today.value ? state.bossCustom.date : today.value)
 const two = (n: number) => String(n).padStart(2, '0')
 const md = (d: Date) => `${d.getMonth() + 1}月${d.getDate()}日`
 // 选中的这一段写成人话

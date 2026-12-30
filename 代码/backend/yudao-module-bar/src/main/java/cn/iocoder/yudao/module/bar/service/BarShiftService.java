@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.bar.dal.dataobject.*;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.AdjustLine;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.ChangeLine;
@@ -18,10 +19,13 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.StaffLine;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.UnpaidLine;
 import cn.iocoder.yudao.module.bar.dal.mysql.*;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import org.springframework.context.ApplicationContext;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
@@ -123,6 +127,8 @@ public class BarShiftService {
     @Resource
     private BarShiftLock shiftLock;
     @Resource
+    private BarBizDayService bizDayService;
+    @Resource
     private BarShopSettingService shopSettingService;
     @Resource
     private BarPermService permService;
@@ -132,8 +138,23 @@ public class BarShiftService {
     private ApplicationContext applicationContext;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @Resource
+    private PlatformTransactionManager transactionManager;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarDailyCloseService dailyCloseService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private BarMcpWebhookService mcpWebhookService;
+
+    private TransactionTemplate rcTx;
+
+    @PostConstruct
+    void initShiftTx() {
+        TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        this.rcTx = tt;
+    }
 
     /** 现在进行中的班，没有就是空 */
     public BarShiftDO getOpen() {
@@ -184,26 +205,37 @@ public class BarShiftService {
         if (floatAmount != null && amount != fixed) {
             permService.requireCash("修改开班备用金");
         }
-        return transactionTemplate.execute(tx -> {
-            LocalDateTime now = LocalDateTime.now();
-            BarShiftDO shift = new BarShiftDO();
-            shift.setStatus(BarShiftDO.STATUS_OPEN);
-            shift.setOpenKey(1);
-            shift.setFloatAmount(amount);
-            shift.setAutoOpened(false);
-            shift.setOpenedBy(SecurityFrameworkUtils.getLoginUserId());
-            shift.setOpenedAt(now);
-            shift.setBizDate(BarBizDayService.naturalDate(now));
-            try {
-                shiftMapper.insert(shift);
-            } catch (DuplicateKeyException e) {
-                throw exception(SHIFT_ALREADY_OPEN);
-            }
-            if (amount != fixed) {
-                logChange(shift.getId(), BarShiftChangeLogDO.FIELD_FLOAT, BarShiftChangeLogDO.STAGE_OPEN, fixed, amount, now);
-            }
-            return shift.getId();
-        });
+        // 1.5.0 Slice 4（L3 双红队 P0-2）：在事务外获取单店 Redis EOD 锁（不占 DB 连接等锁），
+        // 内部以 ISOLATION_READ_COMMITTED 单连接完成 bizDate 判定与插入提交后再释锁，彻底消除 Write Skew 与连接池死锁
+        Long tenantId = TenantContextHolder.getTenantId();
+        String lockToken = dailyCloseService.acquireEodLockForShiftOpen(tenantId);
+        if (lockToken == null) {
+            throw exception(SHIFT_BUSY);
+        }
+        try {
+            return rcTx.execute(tx -> {
+                LocalDateTime now = LocalDateTime.now();
+                BarShiftDO shift = new BarShiftDO();
+                shift.setStatus(BarShiftDO.STATUS_OPEN);
+                shift.setOpenKey(1);
+                shift.setFloatAmount(amount);
+                shift.setAutoOpened(false);
+                shift.setOpenedBy(SecurityFrameworkUtils.getLoginUserId());
+                shift.setOpenedAt(now);
+                shift.setBizDate(bizDayService.resolveBizDateForNewShiftLocked(tenantId, now));
+                try {
+                    shiftMapper.insert(shift);
+                } catch (DuplicateKeyException e) {
+                    throw exception(SHIFT_ALREADY_OPEN);
+                }
+                if (amount != fixed) {
+                    logChange(shift.getId(), BarShiftChangeLogDO.FIELD_FLOAT, BarShiftChangeLogDO.STAGE_OPEN, fixed, amount, now);
+                }
+                return shift.getId();
+            });
+        } finally {
+            dailyCloseService.releaseEodLockForTenant(tenantId, lockToken);
+        }
     }
 
     /**
@@ -458,20 +490,31 @@ public class BarShiftService {
      * blind=true 时同步写 blind=true、accept_pending=true 推老板验收，并触发日结库存单（XS/CJ/HS）与事务提交后异步打单。
      */
     ClosedShiftSnap closeLockedInTx(BarShiftDO shift, int cashCounted, boolean blind) {
+        return closeLockedInTx(shift, cashCounted, blind, SecurityFrameworkUtils.getLoginUserId());
+    }
+
+    /** 1.5.0 Slice 4：支持定时自动日结（systemCall，operatorId=0L 时 closed_by 留空无 NPE） */
+    ClosedShiftSnap closeLockedInTx(BarShiftDO shift, int cashCounted, boolean blind, Long operatorId) {
+        return closeLockedInTx(shift, cashCounted, blind, operatorId, null);
+    }
+
+    /** 1.5.0 Slice 4（Helium P2-5）：支持复用外层已计算的交班报表，避免 systemCall 重复 compute */
+    ClosedShiftSnap closeLockedInTx(BarShiftDO shift, int cashCounted, boolean blind, Long operatorId, Report precomputedReport) {
         if (!isOpen(shift)) {
             throw exception(SHIFT_CHANGED);
         }
         // 1.1.0 Batch 3：存在待审核盘点单（PD status=0）时硬拦截日结交班，无待审盘点单时 100% 兼容放行
         stockService.requireNoPendingCheckDoc();
-        Report report = compute(shift);
+        Report report = precomputedReport != null ? precomputedReport : compute(shift);
         LocalDateTime closedAt = LocalDateTime.now();
         int cashExpected = report.getCashExpected();
         int cashDiff = cashCounted - cashExpected;
+        Long closedBy = (operatorId != null && operatorId > 0L) ? operatorId : null;
         LambdaUpdateWrapper<BarShiftDO> upd = new LambdaUpdateWrapper<BarShiftDO>()
                 .eq(BarShiftDO::getId, shift.getId())
                 .set(BarShiftDO::getStatus, BarShiftDO.STATUS_CLOSED)
                 .set(BarShiftDO::getOpenKey, null)
-                .set(BarShiftDO::getClosedBy, SecurityFrameworkUtils.getLoginUserId())
+                .set(BarShiftDO::getClosedBy, closedBy)
                 .set(BarShiftDO::getClosedAt, closedAt)
                 .set(BarShiftDO::getCashCounted, cashCounted)
                 .set(BarShiftDO::getReceivedAmount, report.getReceived())

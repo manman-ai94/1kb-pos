@@ -87,6 +87,7 @@ let querySeq = 0
 let detailSeq = 0
 let skipNextShow = false
 let metaLoaded = false
+let explicitDateLocked = false
 
 let headPad = 14
 let capRight = 0
@@ -406,6 +407,14 @@ async function doQuery() {
     errMsg.value = '账号权限同步失败，请点击重试'
     return
   }
+  // 1.5.0 #11：冷启动 loadMe 回来后，若用户未显式指定日期，自动将默认近 7 天上限对齐至后端 me.bizDate
+  if (!explicitDateLocked && datePreset.value === 'week7') {
+    const t = effectiveToday.value
+    if (t && endDate.value !== t) {
+      startDate.value = shiftYmd(t, -6)
+      endDate.value = t
+    }
+  }
   loadFilterOptions()
 
   const reqStart = startDate.value
@@ -529,6 +538,7 @@ const detailBatches = computed<any[]>(() => {
 
 onLoad((opts: any) => {
   const t = effectiveToday.value
+  explicitDateLocked = !!(opts && (opts.startDate || opts.endDate))
   startDate.value = (opts && opts.startDate) ? String(opts.startDate).trim() : shiftYmd(t, -6)
   endDate.value = (opts && opts.endDate) ? String(opts.endDate).trim() : t
   appliedStartDate.value = startDate.value

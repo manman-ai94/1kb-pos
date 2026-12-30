@@ -88,6 +88,8 @@ public class BarOpenGiftService {
     @Resource
     private BarOrderItemMapper itemMapper;
     @Resource
+    private BarBizDayService bizDayService;
+    @Resource
     @org.springframework.context.annotation.Lazy
     private BarPrinterService printerService;
     @Resource
@@ -273,7 +275,7 @@ public class BarOpenGiftService {
                     batch.setOrderedBy(userId);
                     batch.setOrderedAt(now);
                     batch.setShiftId(held == null ? null : held.id());
-                    batch.setBizDate(held == null ? BarBizDayService.naturalDate(now) : held.bizDate());
+                    batch.setBizDate(held == null ? bizDayService.today() : held.bizDate());
                     batchMapper.insert(batch);
                     List<ChosenSpec> chosen = new ArrayList<>();
                     if (product.getSpecs() != null) {

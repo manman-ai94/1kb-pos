@@ -240,7 +240,7 @@ public class BarSettleService {
         v.setMemberPriceOff(nz(settle.getMemberPriceOff()));
         v.setItems(settle.getItems() == null ? new ArrayList<>() : new ArrayList<>(settle.getItems()));
         v.setShiftId(held == null ? null : held.id());
-        v.setBizDate(held == null ? BarBizDayService.naturalDate(now) : held.bizDate());
+        v.setBizDate(held == null ? bizDayService.today() : held.bizDate());
         v.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
         v.setOperatedAt(now);
         settleMapper.insert(v);

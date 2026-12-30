@@ -167,12 +167,22 @@ public class BarShiftController {
     }
 
     @PostMapping("/eod-close")
-    @Operation(summary = "1.4.0 Slice 6（#22/#23）执行收银日结：当前读复验阻断清零，存在开放班次时原子盲盘交班+日结库存单+异步打单，并幂等落库日结台账")
+    @Operation(summary = "1.4.0 Slice 6（#22/#23）+ 1.5.0 Slice 4（#11）执行收银日结：当前读复验阻断清零，存在开放班次时原子盲盘交班+日结库存单+异步打单，幂等落库并将营业日推进+1")
     public CommonResult<BarDailyCloseService.EodCloseResult> eodClose(@Valid @RequestBody(required = false) EodCloseVO reqVO) {
         Integer cashCounted = reqVO == null ? null : reqVO.getCashCountedFen();
         Long expectedShiftId = reqVO == null ? null : reqVO.getExpectedShiftId();
         String requestId = reqVO == null ? null : reqVO.getRequestId();
         return success(dailyCloseService.eodClose(cashCounted, expectedShiftId, requestId));
+    }
+
+    @PostMapping("/eod-catchup")
+    @Operation(summary = "1.5.0 Slice 4（#12）一键补日结（仅店主）：将滞留营业日补结至 targetDate-1 并推进营业日到 targetDate（默认自然今日，跨度<=366天，零脏账阻断）")
+    public CommonResult<BarDailyCloseService.EodCatchupResult> eodCatchup(@Valid @RequestBody(required = false) EodCatchupVO reqVO) {
+        String targetDate = reqVO == null ? null : reqVO.getTargetDate();
+        Integer cashCounted = reqVO == null ? null : reqVO.getCashCountedFen();
+        Long expectedShiftId = reqVO == null ? null : reqVO.getExpectedShiftId();
+        String requestId = reqVO == null ? null : reqVO.getRequestId();
+        return success(dailyCloseService.eodCatchup(targetDate, cashCounted, expectedShiftId, requestId));
     }
 
     @Data
@@ -182,6 +192,22 @@ public class BarShiftController {
         @Max(value = 1_000_000_00, message = "金额太大了")
         private Integer cashCountedFen;
         /** 可选：前端体检时看到的当前开放班次 ID，防并发换班误提交 */
+        private Long expectedShiftId;
+        /** 幂等请求编号 */
+        @Size(max = 64, message = "操作编号太长了")
+        private String requestId;
+    }
+
+    @Data
+    public static class EodCatchupVO {
+        /** 目标营业日 YYYY-MM-DD（留空默认自然今日，范围 (currentBizDate, naturalDate(now)+1]，跨度<=366天） */
+        @Size(max = 16, message = "日期格式不对")
+        private String targetDate;
+        /** 实点现金（分）：存在进行中班次时必填 */
+        @Min(value = 0, message = "现金不能是负数")
+        @Max(value = 1_000_000_00, message = "金额太大了")
+        private Integer cashCountedFen;
+        /** 可选：当前开放班次 ID，防并发换班误提交 */
         private Long expectedShiftId;
         /** 幂等请求编号 */
         @Size(max = 64, message = "操作编号太长了")

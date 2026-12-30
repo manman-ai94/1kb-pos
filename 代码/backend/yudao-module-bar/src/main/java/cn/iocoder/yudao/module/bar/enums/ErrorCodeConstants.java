@@ -177,6 +177,9 @@ public interface ErrorCodeConstants {
     // 1.4.0 Slice 6（#22/#23 收银日结与未完成项阻断闭环）
     ErrorCode EOD_BLOCKED = new ErrorCode(1_100_008_030, "还有未完成项，暂不能收银日结：{}");
     ErrorCode EOD_CASH_REQUIRED = new ErrorCode(1_100_008_031, "当前有进行中的班次，请先清点钱箱录入实点现金");
+    // 1.5.0 Slice 4（#11/#12 日结推进营业日与一键补日结）
+    ErrorCode EOD_ALREADY_ADVANCED = new ErrorCode(1_100_008_032, "当前营业日（{}）已超前于自然营业日（{}），次日 06:00 前请走普通盲盘交班，不可提前再做日结");
+    ErrorCode EOD_CATCHUP_DATE_INVALID = new ErrorCode(1_100_008_033, "{}");
 
     // ========== 模块 1-100-009-000 ==========
     ErrorCode MODULE_OFF = new ErrorCode(1_100_009_000, "这家店还没开通{}");

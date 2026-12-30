@@ -121,3 +121,62 @@ export const getSmsLogPage = (params: { bizType?: string; phoneTail?: string; st
     pageNo: params.pageNo || 1,
     pageSize: params.pageSize || 20,
   })
+
+// ---------- 1.5.0 Slice 4（#12）一键补日结接口（独立放在 sub-manage，0 占主包） ----------
+
+export const EOD_BLOCKED_CODE = 1100008030
+export const EOD_CASH_REQUIRED_CODE = 1100008031
+export const EOD_CATCHUP_DATE_INVALID_CODE = 1100008033
+export const EOD_SHIFT_CHANGED_CODE = 1100008007
+export const EOD_REQUEST_ID_REUSED_CODE = 1100017001
+
+export interface CatchupCheckResp {
+  hasOpenShift: boolean
+  openShiftId: number | null
+  openShiftFloatFen: number | null
+  bizDate: string
+  naturalBizDate?: string
+  bizLagDays?: number
+  preAdvanced?: boolean
+  maxCatchupTargetDate?: string
+  nextBizDateIfClosed?: string
+  canDailyClose: boolean
+  totalBlockerCount: number
+  pendingApprovals: { id: number; tableNo: string; reqTypeLabel: string; reason: string }[]
+  pendingStockChecks: { id: number; docNo: string; bizDate: string }[]
+  unsettledTables: { source?: string; txnId?: number | null; tableNo: string; orderId: number; onTable?: boolean; quickOrder: boolean; reopened: boolean; canClose?: boolean; reason: string }[]
+  pendingClearTables: { tableId: number; tableNo: string; reason: string }[]
+  pendingTopups: { source: string; id: number; txnNo?: string; customerName?: string; canClose?: boolean; statusText: string }[]
+}
+
+export interface EodCatchupReq {
+  targetDate?: string
+  cashCountedFen?: number
+  expectedShiftId?: number
+  requestId?: string
+}
+
+export interface EodCatchupResp {
+  anchorId: number | null
+  fromBizDate: string
+  toBizDate: string
+  targetBizDate: string
+  closedDays: number
+  skippedDays: number
+  activeDays: number
+  emptyDays: number
+  shiftId: number | null
+  shiftClosed: boolean
+  cashCountedFen: number | null
+  cashExpectedFen: number | null
+  cashDiffFen: number | null
+  closedAt?: number | string | null
+  alreadyDone: boolean
+}
+
+export const getEodCheckForCatchup = () => request<CatchupCheckResp>('GET', '/bar/shift/eod-check')
+
+export const commitEodCatchup = (body: EodCatchupReq) => request<EodCatchupResp>('POST', '/bar/shift/eod-catchup', body)
+
+export const closePendingChannelTopupForCatchup = (txnId: number) =>
+  request<any>('POST', '/bar/pay/topup-channel-close', { txnId })

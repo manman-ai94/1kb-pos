@@ -38,6 +38,8 @@ public class BarDiscountLogService {
     private BarOrderDiscountLogMapper logMapper;
     @Resource
     private BarShiftMapper shiftMapper;
+    @Resource
+    private BarBizDayService bizDayService;
 
     /** 记一条。byUserId 是谁改的，系统自动的传空。班次只普通读一下进行中的那一班 */
     public void log(Long orderId, int action, String before, String after, Long byUserId) {
@@ -55,7 +57,7 @@ public class BarDiscountLogService {
         } else {
             BarShiftDO open = shiftMapper.selectOne(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN);
             shiftId = open == null ? null : open.getId();
-            bizDate = open == null ? BarBizDayService.naturalDate(now) : BarBizDayService.bizDateOf(open);
+            bizDate = open == null ? bizDayService.todayWithoutOpenShift(now) : BarBizDayService.bizDateOf(open);
         }
         BarOrderDiscountLogDO row = new BarOrderDiscountLogDO();
         row.setOrderId(orderId);

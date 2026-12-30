@@ -851,8 +851,10 @@ export function monthStartYmd(ymd: string): string {
   return `${m[1]}-${m[2]}-01`
 }
 
-/** 本地营业日兜底（06:00 换日，仅在首次接口未返回 today 前给 picker/快捷按钮使用，最终以服务端 today 为准） */
+/** 营业日工具：优先信任后端 me.bizDate，仅首次未加载前按本地 06:00 兜底，最终上限一律以服务端 today 为准 */
 export function bizTodayYmd(): string {
+  const backendDay = me && typeof me.bizDate === 'string' ? me.bizDate.trim() : ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(backendDay)) return backendDay
   const now = new Date()
   if (now.getHours() < 6) now.setDate(now.getDate() - 1)
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -942,6 +944,7 @@ export function fmtOrderItemQty(it: ReportOrderDetailItem): string {
 
 export const EOD_BLOCKED_CODE = 1100008030
 export const EOD_CASH_REQUIRED_CODE = 1100008031
+export const EOD_ALREADY_ADVANCED_CODE = 1100008032
 export const EOD_SHIFT_CHANGED_CODE = 1100008007
 export const EOD_REQUEST_ID_REUSED_CODE = 1100017001
 
@@ -1012,6 +1015,11 @@ export interface EodCheckResp {
   openShiftId: number | null
   openShiftFloatFen: number | null
   bizDate: string
+  naturalBizDate?: string
+  bizLagDays?: number
+  preAdvanced?: boolean
+  maxCatchupTargetDate?: string
+  nextBizDateIfClosed?: string
   canDailyClose: boolean
   totalBlockerCount: number
   lastClosedAt?: number | string | null
@@ -1031,6 +1039,8 @@ export interface EodCloseReq {
 export interface EodCloseResp {
   id: number
   bizDate: string
+  nextBizDate?: string
+  closeSource?: number
   shiftId: number | null
   shiftClosed: boolean
   cashCountedFen: number | null

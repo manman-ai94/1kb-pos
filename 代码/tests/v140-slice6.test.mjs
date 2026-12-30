@@ -15,15 +15,17 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   call, createShops, barLogin, activateSession, enableCreditSign,
-  setModules, sql, rid, bizToday,
+  setModules, sql, rid, bizToday, addDays,
 } from './lib.mjs'
 
 const WX = 1
 const CASH = 3
 const PERM_DENIED = 1100007000
 const SHIFT_CHANGED = 1100008007
+const SHIFT_BUSY = 1100008009
 const EOD_BLOCKED = 1100008030
 const EOD_CASH_REQUIRED = 1100008031
+const EOD_ALREADY_ADVANCED = 1100008032
 const REQUEST_ID_REUSED = 1100017001
 
 const ok = (r, what) => { assert.equal(r.code, 0, `${what}失败：${r.code} ${r.msg}`); return r.data }
@@ -496,7 +498,23 @@ test('3. 并发新开班缺实点现金硬拦截 + 完整收银日结闭环（�
   assert.equal(amExpected, expectedCash, 'Carbon P2-1：改账后 bar_daily_close.cash_expected 须保持一致')
   assert.equal(amDiff, amendedCash - expectedCash, 'Carbon P2-1：改账后 bar_daily_close.cash_diff 须重算对齐')
 
-  // 幂等重放：原参数原 requestId 返回同一日结回执（注意改账后 cash_counted 已变为 amendedCash，用 amendedCash 校验原幂等键或用新 rid 测试）
+  // 1.5.0 Slice 4（#11）：日结后营业日已推进至 D+1，同夜二次无班 eod-close 必须拦截 EOD_ALREADY_ADVANCED
+  const nextDay = addDays(bizToday(), 1)
+  fail(await post(A, '/bar/shift/eod-close', { requestId: rid() }), '日结推进至D+1后同夜二次日结必拦', EOD_ALREADY_ADVANCED)
+
+  // 不等老板验收，凌晨继续营业：立刻开 E6 应 100% 成功并自动开下一班（营业日已推进至 D+1）！
+  const lateOrderId = ok(await post(A, '/bar/order/open', { tableId: tablesA[5].id, guests: 2, staffId: A.userId }), '盲盘待验收后凌晨续开E6')
+  const newShift = ok(await get(A, '/bar/shift/current'), '应已自动开启下一班')
+  assert.ok(newShift && newShift.id !== shiftId, '自动开了新班次')
+  assert.equal(newShift.bizDate, nextDay, '1.5.0 #11：日结后凌晨续开新班必须落入 D+1')
+  // 此时处于 D+1 预推进态，调 eod-close 拦截 EOD_ALREADY_ADVANCED（次日 06:00 前走盲盘交班）
+  fail(await post(A, '/bar/shift/eod-close', { requestId: rid() }), 'D+1新班提前日结必拦', EOD_ALREADY_ADVANCED)
+  // 撤掉 E6 并手工盲盘关掉新班
+  ok(await post(A, '/bar/order/cancel', { id: lateOrderId }), '撤E6')
+  ok(await post(A, '/bar/shift/blind-close', { shiftId: newShift.id, cashCounted: 0 }), '关新班')
+
+  // 重置 A 店当日日结记录回到未日结态，继续验证无开放班次日结首调、幂等重放与篡改拦截
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${A.tenantId} AND biz_date = '${bizToday()}'`)
   const replayCheckRid = rid()
   const noShiftFirst = ok(await post(A, '/bar/shift/eod-close', { requestId: replayCheckRid }), '无开放班次日结首调')
   assert.equal(noShiftFirst.shiftClosed, false)
@@ -508,19 +526,12 @@ test('3. 并发新开班缺实点现金硬拦截 + 完整收银日结闭环（�
   fail(await post(A, '/bar/shift/eod-close', {
     cashCountedFen: 100, expectedShiftId: shiftId, requestId: replayCheckRid,
   }), '同requestId篡改参数必拦', REQUEST_ID_REUSED)
-
-  // 不等老板验收，凌晨继续营业：立刻开 E6 应 100% 成功并自动开下一班！
-  const lateOrderId = ok(await post(A, '/bar/order/open', { tableId: tablesA[5].id, guests: 2, staffId: A.userId }), '盲盘待验收后凌晨续开E6')
-  const newShift = ok(await get(A, '/bar/shift/current'), '应已自动开启下一班')
-  assert.ok(newShift && newShift.id !== shiftId, '自动开了新班次')
-  // 此时不带 cashCountedFen 调 eod-close 必须触发 EOD_CASH_REQUIRED（即使刚刚才做过无班日结）
-  fail(await post(A, '/bar/shift/eod-close', { requestId: rid() }), '新班已开缺现金必拦', EOD_CASH_REQUIRED)
-  // 撤掉 E6 并手工盲盘关掉新班，方便下一条测试
-  ok(await post(A, '/bar/order/cancel', { id: lateOrderId }), '撤E6')
-  ok(await post(A, '/bar/shift/blind-close', { shiftId: newShift.id, cashCounted: 0 }), '关新班')
 })
 
 test('4. 并发 TOCTOU 复验 + 双店租户严格隔离（B 店满阻断不影响 A 店日结）', async () => {
+  // 重置 A 店当日日结台账，使其回到 naturalToday 待日结态
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${A.tenantId} AND biz_date = '${bizToday()}'`)
+
   // B 店同时制造阻断：开 B1 未结 + 建待审 PD 盘点单 + 插入未完成扫码储值
   const oB = ok(await post(B, '/bar/order/open', { tableId: tableB1.id, guests: 2, staffId: B.userId }), 'B开台')
   ok(await post(B, '/bar/order/place', { orderId: oB, items: [{ productId: pDrinkB, quantity: 1 }] }), 'B点单')
@@ -544,6 +555,7 @@ test('4. 并发 TOCTOU 复验 + 双店租户严格隔离（B 店满阻断不影�
   assert.ok(resB.id > 0 && resB.id !== resA.id)
 
   // 并发竞态压测 1（Helium P0-1 & Carbon P0-2）：无班次下 3 并发同 requestId 重放 -> 零 1213 死锁、零 500、仅落 1 行且返回同 ID！
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${A.tenantId} AND biz_date = '${bizToday()}'`)
   const sameConcRid = 'CONC_SAME_' + rid()
   const sameConcRes = await Promise.all([
     post(A, '/bar/shift/eod-close', { requestId: sameConcRid }),
@@ -558,16 +570,22 @@ test('4. 并发 TOCTOU 复验 + 双店租户严格隔离（B 店满阻断不影�
   const sameDbRows = sql(`SELECT COUNT(*) FROM bar_daily_close WHERE tenant_id = ${A.tenantId} AND request_id = '${sameConcRid}'`)
   assert.equal(Number(sameDbRows[0]), 1, '数据库严禁重复落库')
 
-  // 并发竞态压测 2：无班次下 2 并发不同 requestId（Redis 锁串行化，零 Gap Lock 死锁、零 500）
+  // 并发竞态压测 2：无班次下 2 并发不同 requestId（Redis 锁串行化 + #11 防超前，零 Gap Lock 死锁、零 500、仅 1 笔成功）
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${A.tenantId} AND biz_date = '${bizToday()}'`)
   const diffConcRes = await Promise.all([
     post(A, '/bar/shift/eod-close', { requestId: 'CONC_D1_' + rid() }),
     post(A, '/bar/shift/eod-close', { requestId: 'CONC_D2_' + rid() }),
   ])
   for (const r of diffConcRes) {
-    assert.ok(r.code === 0 || r.code === 1100008008, `并发不同requestId只允许串行成功或SHIFT_BUSY，实得：${r.code} ${r.msg}`)
+    assert.ok(
+      r.code === 0 || r.code === SHIFT_BUSY || r.code === EOD_ALREADY_ADVANCED,
+      `并发不同requestId只允许首笔成功且次笔返回SHIFT_BUSY或EOD_ALREADY_ADVANCED，实得：${r.code} ${r.msg}`,
+    )
   }
+  assert.equal(diffConcRes.filter((r) => r.code === 0).length, 1, '2并发不同requestId须恰有1笔成功落库')
 
   // 并发竞态压测 3：有开放班次下同时发起「eod-close」与「开桌 E6 + 点单」-> 验证零 AB-BA 死锁、零 HTTP 500！
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${A.tenantId} AND biz_date = '${bizToday()}'`)
   const openShiftForRace = ok(await post(A, '/bar/shift/open', { floatAmount: 10000 }), '为并发压测开新班')
   const [raceEod, raceOpen] = await Promise.all([
     post(A, '/bar/shift/eod-close', { cashCountedFen: 10000, expectedShiftId: openShiftForRace, requestId: rid() }),
@@ -575,7 +593,7 @@ test('4. 并发 TOCTOU 复验 + 双店租户严格隔离（B 店满阻断不影�
   ])
   assert.equal(raceOpen.code, 0, `并发开台应成功：${raceOpen.code} ${raceOpen.msg}`)
   assert.ok(
-    raceEod.code === 0 || raceEod.code === EOD_BLOCKED || raceEod.code === EOD_CASH_REQUIRED || raceEod.code === SHIFT_CHANGED,
+    raceEod.code === 0 || raceEod.code === EOD_BLOCKED || raceEod.code === EOD_CASH_REQUIRED || raceEod.code === SHIFT_CHANGED || raceEod.code === SHIFT_BUSY,
     `并发日结只允许成功(先于开台完成)或业务码拦截，绝不可出现 500/死锁，实得 ${raceEod.code} ${raceEod.msg}`,
   )
   ok(await post(A, '/bar/order/cancel', { id: raceOpen.data }), '清理竞态测试桌')

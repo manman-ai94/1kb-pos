@@ -219,11 +219,13 @@ export function noteBizDate(date: unknown) {
   me.bizDate = date
 }
 
-/** 问了"本班"：有进行中的班，今天就是这一班的营业日；回来是空，今天按手机时间算 */
+/** 问了"本班"：有进行中的班，今天就是这一班的营业日；回来是空，保留后端最新推进/滞后的营业日（不拿手机时间倒盖） */
 export function noteShift(shift: { bizDate?: string | null } | null | undefined) {
-  if (shift) return noteBizDate(shift.bizDate)
-  bizDay.noShift = true
-  me.bizDate = naturalBizDate()
+  if (shift && isDate(shift.bizDate)) return noteBizDate(shift.bizDate)
+  if (!bizDay.date) {
+    bizDay.noShift = true
+    me.bizDate = naturalBizDate()
+  }
 }
 
 /** 今天的营业日，形如 2026-11-29 */

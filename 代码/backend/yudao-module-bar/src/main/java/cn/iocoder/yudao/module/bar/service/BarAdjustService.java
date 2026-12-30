@@ -169,6 +169,8 @@ public class BarAdjustService {
     @Resource
     private BarShiftLock shiftLock;
     @Resource
+    private BarBizDayService bizDayService;
+    @Resource
     private BarTotalChangeNotifier totalNotifier;
     @Resource
     private BarCouponQuery couponQuery;
@@ -455,8 +457,8 @@ public class BarAdjustService {
         quota.setUsed(used);
         quota.setCap(me.getGiftCap());
         quota.setLeft(me.getGiftCap() == null ? null : Math.max(0, me.getGiftCap() - used));
-        // 1.1.0 Batch 2：同步返回员工月度赠额与余量
-        String curMonth = (open != null ? BarBizDayService.bizDateOf(open) : BarBizDayService.naturalDate(LocalDateTime.now()))
+        // 1.1.0 Batch 2：同步返回员工月度赠额与余量（1.5.0 #11 跟随门店推进后营业日）
+        String curMonth = (open != null ? BarBizDayService.bizDateOf(open) : bizDayService.todayWithoutOpenShift(LocalDateTime.now()))
                 .toString().substring(0, 7);
         int mUsed = row != null && curMonth.equals(row.getMonthlyGiftMonth()) ? nz(row.getMonthlyGiftUsed()) : 0;
         quota.setMonthlyCap(me.getMonthlyGiftCap());
@@ -1012,7 +1014,7 @@ public class BarAdjustService {
         if (shiftCap != null && (long) used + amount > shiftCap) {
             throw exception(GIFT_CAP_EXCEEDED, BarPermService.yuanText(Math.max(0, shiftCap - used)));
         }
-        String bizMonth = (held != null ? held.bizDate() : BarBizDayService.naturalDate(LocalDateTime.now()))
+        String bizMonth = (held != null ? held.bizDate() : bizDayService.today())
                 .toString().substring(0, 7);
         int mUsed = row != null && bizMonth.equals(row.getMonthlyGiftMonth()) ? nz(row.getMonthlyGiftUsed()) : 0;
         Integer monthlyCap = (row != null && Integer.valueOf(1).equals(row.getCustomGiftCap()))
@@ -1099,9 +1101,9 @@ public class BarAdjustService {
      * 一条退单或赠送记录。part 不是空的就是"退掉的是送出去的那几份"。promoName：按预设优惠送的（和退掉这种送的）那条优惠的名字。
      * afterMade、madeSetBy 只有退单用（见类开头第三部分）。held 是空（预览、没有进行中的班）：班次是空，营业日按现在往前推 6 小时
      */
-    private static BarOrderAdjustDO newLog(BarOrderItemDO item, int type, int quantity, String reason, Long operator,
-                                           LocalDateTime at, BarShiftLock.Held held, Long promoId, String promoName,
-                                           GiftPart part, boolean afterMade, Long madeSetBy) {
+    private BarOrderAdjustDO newLog(BarOrderItemDO item, int type, int quantity, String reason, Long operator,
+                                    LocalDateTime at, BarShiftLock.Held held, Long promoId, String promoName,
+                                    GiftPart part, boolean afterMade, Long madeSetBy) {
         BarOrderAdjustDO log = new BarOrderAdjustDO();
         log.setOrderId(item.getOrderId());
         log.setBatchId(item.getBatchId());
@@ -1114,7 +1116,7 @@ public class BarAdjustService {
         log.setOperatedBy(operator);
         log.setOperatedAt(at);
         log.setShiftId(held == null ? null : held.id());
-        log.setBizDate(held == null ? BarBizDayService.naturalDate(at) : held.bizDate());
+        log.setBizDate(held == null ? bizDayService.today() : held.bizDate());
         log.setPromoId(promoId);
         log.setPromoName(cutName(promoName));
         log.setFromGift(part != null);

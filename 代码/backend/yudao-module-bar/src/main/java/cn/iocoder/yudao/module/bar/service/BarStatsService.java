@@ -784,7 +784,11 @@ public class BarStatsService {
         boolean byMonth = span.byMonth();
         DateRange whole = span.whole();
         Pulse out = new Pulse();
+        LocalDate naturalToday = BarBizDayService.naturalDate(now);
         out.setBizDate(today);
+        out.setNaturalBizDate(naturalToday);
+        out.setBizLagDays(today.isBefore(naturalToday) ? (int) ChronoUnit.DAYS.between(today, naturalToday) : 0);
+        out.setPreAdvanced(today.isAfter(naturalToday));
         List<PulsePoint> points = new ArrayList<>();
         if (byWeek) {
             LocalDate monday = whole.from();
@@ -993,8 +997,9 @@ public class BarStatsService {
             long back = money.refunds.stream().filter(x -> x.getRefundedAt() == null || x.getRefundedAt().isBefore(cut)).mapToLong(BarRefundDO::getAmount).sum();
             int orders = settles.stream().filter(x -> x.getOperatedAt() == null || x.getOperatedAt().isBefore(cut)).mapToInt(BarSettleService::sign).sum();
             points.add(new PulsePoint(String.format("%02d:00", t.getHour()), Math.toIntExact(in - back), orders, future));
-            // 基线：今天最后一个已过的刻度对"此时"；没到的刻度、最后一个刻度对"那一天的全部"
-            marks.add(isToday && k == kLast ? now : (k == BIZ_DAY_TICKS - 1 ? LocalDateTime.MAX : t));
+            // 基线：今天最后一个已过的刻度对"此时"（提前推进至 D+1 且尚未到 06:00 时钳位至 dayStart，防止昨日基线落入开档前归零）；没到的刻度、最后一个刻度对"那一天的全部"
+            LocalDateTime effectiveNow = now.isBefore(dayStart) ? dayStart : now;
+            marks.add(isToday && k == kLast ? effectiveNow : (k == BIZ_DAY_TICKS - 1 ? LocalDateTime.MAX : t));
         }
         return marks;
     }
@@ -1095,6 +1100,12 @@ public class BarStatsService {
     @Data
     public static class Pulse {
         private LocalDate bizDate;
+        /** 1.5.0 #11：当前自然营业日（06:00 切日） */
+        private LocalDate naturalBizDate;
+        /** 1.5.0 #11/#12：当前营业日相对自然营业日的滞后天数（0=未滞后；>0 供看板红字引导一键日结） */
+        private Integer bizLagDays;
+        /** 1.5.0 #11：当前营业日是否已通过收银日结提前推进至自然营业日次日（供脉搏角标展示「预结次日营业账」） */
+        private Boolean preAdvanced;
         /** 实收，单位：分 */
         private int rev;
         /** 结了几单 */

@@ -1,6 +1,6 @@
 // 【v62 真数据层 · 老板看板】看板取数（pulseOf、refreshBoard，连同支出、签单、风控）、翻到别的时间段、销售业绩排行。
 import * as Api from '@/api/bar'
-import { me, view, sessionGen } from '@/utils/session'
+import { me, view, sessionGen, noteBizDate } from '@/utils/session'
 import { state, fmt, showToast, closeOverlay } from '../core'
 import { EXPENSE_NAME, K, LABEL, hhmm, hm, md, yuan } from './shared'
 import { loadWakeList } from './wake'
@@ -288,7 +288,7 @@ export function pulseOf(p: any) {
   return {
     rev: yuan(p.rev), orders: p.orders, fixedDaily: yuan(p.fixed), expTotal: yuan(p.expense),
     cardSpend, cardTopup: yuan(p.memberTopup || 0),
-    memberPrincipalSpend, memberGiftSpend, totalReceived: optYuan(p.totalReceived), turnover: optYuan(p.turnover), bizPeriodLabel: p.bizPeriodLabel ? String(p.bizPeriodLabel) : '', bizMd: bizMdOf(p.bizDate), gift: yuan(p.giftAmount || 0), giftCnt: p.giftCount || 0, disc: yuan(p.discountAmount || 0),
+    memberPrincipalSpend, memberGiftSpend, totalReceived: optYuan(p.totalReceived), turnover: optYuan(p.turnover), bizPeriodLabel: p.bizPeriodLabel ? String(p.bizPeriodLabel) : '', bizDate: dayStr(p.bizDate), naturalBizDate: dayStr(p.naturalBizDate), bizLagDays: Number(p.bizLagDays || 0), preAdvanced: !!p.preAdvanced, bizMd: bizMdOf(p.bizDate), gift: yuan(p.giftAmount || 0), giftCnt: p.giftCount || 0, disc: yuan(p.discountAmount || 0),
     baselines: Object.keys(bl).length ? bl : undefined, recent7: recent7.length ? recent7 : undefined, streakText: streakOf(recent7),
     // 0.9.4 #4 后端已按有效业绩排好；effAmt 是有效业绩（老后端没给是空）
     team: p.staff ? p.staff.map((x: any) => ({ name: x.name, short: String(x.name || '').slice(-1), amt: yuan(x.amount), effAmt: optYuan(x.effectiveAmount), orders: x.orderCount || 0 })) : undefined,
@@ -449,6 +449,7 @@ export async function refreshBossBooks() {
   const creditP = canCredit ? refreshCredit().catch(() => {}) : Promise.resolve()
   const todayReq = view.boardData ? Api.getPulse('today').then((tp) => {
     if (stale()) return null
+    if (tp && tp.bizDate) noteBizDate(dayStr(tp.bizDate))
     if (tp && boardSeqAll === bSeq0) state.dashboardData = { ...state.dashboardData, today: pulseOf(tp) }
     return tp
   }).catch(() => null) : (canClosingMeta ? Api.getClosingMeta().then((cm) => {
@@ -511,6 +512,7 @@ export async function refreshBoard() {
     throw e
   }
   if (staleAll()) return
+  if (t && t.bizDate) noteBizDate(dayStr(t.bizDate))
   state.dashboardData = { ...state.dashboardData, today: pulseOf(t) }
   state.pulseTooltipIdx = null
   // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）

@@ -1383,7 +1383,7 @@ public class BarMemberService implements BarMemberHook {
                 .eq(BarMemberCardDO::getId, card.getId())
                 .set(BarMemberCardDO::getPoints, next));
         String note = reason == null || reason.isBlank() ? (delta > 0 ? "手工加积分" : "手工扣积分") : reason.trim().substring(0, Math.min(64, reason.trim().length()));
-        LocalDate bd = held != null ? held.bizDate() : LocalDateTime.now().minusHours(6).toLocalDate();
+        LocalDate bd = held != null ? held.bizDate() : bizDayService.today();
         insert(card.getId(), BarMemberTxnDO.TYPE_POINTS_ADJUST, 0, 0, null, null, null, null,
                 held == null ? null : held.id(), bd, note, null, SecurityFrameworkUtils.getLoginUserId(), null, null,
                 SecurityFrameworkUtils.getLoginUserId(), delta);

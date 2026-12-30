@@ -83,6 +83,8 @@ public class BarStockService {
     @Resource
     private BarWineLogMapper wineLogMapper;
     @Resource
+    private BarShiftMapper shiftMapper;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarBizDayService bizDayService;
@@ -1642,7 +1644,18 @@ public class BarStockService {
     private InsertDocRes insertDocWithUniqueNo(String docType, int direction, Long whId, Long supplierId, String supplierName,
                                                Long shiftId, long totalAmountFen, String remark, String requestId, int initStatus,
                                                LocalDateTime docTime) {
-        LocalDate bizDate = bizDayService.today();
+        // 1.5.0 Slice 4（Carbon P1-2）：日结关班后生成的关联库存单（XS/CJ/HS/TL）必须归属该班次自身 bizDate，
+        // 避免 closeLockedInTx 先将班次置 STATUS_CLOSED 后 bizDayService.today() 丢失当班营业日
+        LocalDate bizDate = null;
+        if (shiftId != null) {
+            BarShiftDO shift = shiftMapper.selectById(shiftId);
+            if (shift != null) {
+                bizDate = BarBizDayService.bizDateOf(shift);
+            }
+        }
+        if (bizDate == null) {
+            bizDate = bizDayService.today();
+        }
         LocalDateTime resolvedDocTime = docTime != null ? docTime : LocalDateTime.now();
         String datePart = bizDate.format(YMD);
         String prefix = docType + datePart;

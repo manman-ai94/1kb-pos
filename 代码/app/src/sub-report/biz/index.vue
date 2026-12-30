@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import { me, view, noteShift } from '@/utils/session'
+import { me, view, noteBizDate } from '@/utils/session'
 import { isMoneyMasked } from '@/utils/devicePrefs'
 import { ridKeeper } from '@/utils/rid'
 import { memberTopupUndo } from '@/api/bar/member'
@@ -19,6 +19,7 @@ import {
   diffDaysYmd,
   EOD_BLOCKED_CODE,
   EOD_CASH_REQUIRED_CODE,
+  EOD_ALREADY_ADVANCED_CODE,
   EOD_SHIFT_CHANGED_CODE,
   EOD_REQUEST_ID_REUSED_CODE,
   type BizReportResp,
@@ -55,6 +56,7 @@ const eodChecking = ref(false)
 const eodSubmitting = ref(false)
 const eodCheck = ref<EodCheckResp | null>(null)
 const eodBlockerOpen = ref(false)
+const eodPreAdvOpen = ref(false)
 const eodCashOpen = ref(false)
 const eodCashInput = ref('')
 const eodResult = ref<EodCloseResp | null>(null)
@@ -204,15 +206,22 @@ async function runEodCheck(openModal = true) {
   try {
     const res = await getEodCheck()
     eodCheck.value = res
-    if (res && res.bizDate && !todayStr.value) {
+    if (res && res.bizDate) {
       todayStr.value = res.bizDate
+      noteBizDate(res.bizDate)
     }
     if (!openModal) return
-    if (!res.canDailyClose) {
+    if (res.preAdvanced && res.totalBlockerCount === 0) {
       eodCashOpen.value = false
+      eodBlockerOpen.value = false
+      eodPreAdvOpen.value = true
+    } else if (!res.canDailyClose) {
+      eodCashOpen.value = false
+      eodPreAdvOpen.value = false
       eodBlockerOpen.value = true
     } else {
       eodBlockerOpen.value = false
+      eodPreAdvOpen.value = false
       eodCashInput.value = ''
       eodRid.done()
       eodCashOpen.value = true
@@ -410,18 +419,20 @@ async function confirmEodClose() {
     eodCashOpen.value = false
     eodCashInput.value = ''
     eodResult.value = res
-    if (res && res.shiftClosed) {
-      noteShift(null)
-      try { uni.setStorageSync('bar_eod_shift_dirty', Date.now()) } catch (_) {}
+    if (res && res.nextBizDate) {
+      noteBizDate(res.nextBizDate)
+      todayStr.value = res.nextBizDate
     }
+    try { uni.setStorageSync('bar_eod_shift_dirty', Date.now()) } catch (_) {}
     if (hasBizPerm.value) {
       fetchReport(fromDate.value || undefined, toDate.value || undefined)
     }
   } catch (e: any) {
     const code = e && e.code
     const msg = (e && (e.msg || e.message)) || '收银日结失败，请重试'
-    if (code === EOD_REQUEST_ID_REUSED_CODE) {
+    if (code === EOD_REQUEST_ID_REUSED_CODE || code === EOD_ALREADY_ADVANCED_CODE) {
       eodRid.done()
+      eodCashOpen.value = false
       toast(msg)
     } else if (code === EOD_BLOCKED_CODE || code === EOD_CASH_REQUIRED_CODE || code === EOD_SHIFT_CHANGED_CODE) {
       eodRid.done()
@@ -487,7 +498,10 @@ async function fetchReport(qFrom?: string, qTo?: string) {
     const res = await getBizReport(qFrom || qTo ? { fromDate: qFrom, toDate: qTo } : undefined)
     if (seq !== reqSeq) return
     data.value = res
-    if (res && res.today) todayStr.value = res.today
+    if (res && res.today) {
+      todayStr.value = res.today
+      noteBizDate(res.today)
+    }
     if (res && res.fromDate) fromDate.value = res.fromDate
     if (res && res.toDate) toDate.value = res.toDate
     if (res && res.today && res.fromDate && res.toDate) {
@@ -1069,7 +1083,7 @@ onShow(() => {
             data-qa="eod-cash-input"
             @input="eodCashInput = inputVal($event)"
           />
-          <text class="rp-eod-hint">日结后沿用 06:00 切营业日，不锁死半夜继续营业；新客到店将自动开启下一班</text>
+          <text class="rp-eod-hint">日结后营业日将立即推进至下一天（不锁死半夜继续营业，新客到店自动开启下一营业日新班；次日 06:00 前再次交班请走普通盲盘交班）</text>
         </view>
 
         <view class="rp-modal-foot">
@@ -1084,6 +1098,33 @@ onShow(() => {
       </view>
     </view>
 
+        <!-- 1.5.0 #11 暗黑自绘：营业日已提前推进至次日提示窗 -->
+    <view v-if="eodPreAdvOpen && eodCheck" class="rp-modal-mask" data-qa="eod-preadv-modal">
+      <view class="rp-modal-bg" @click="eodPreAdvOpen = false"></view>
+      <view class="rp-modal-sheet rp-modal-sheet-compact">
+        <view class="rp-modal-head">
+          <view class="rp-modal-head-l">
+            <text class="rp-modal-title">当前营业日已预推进至次日</text>
+            <text class="rp-modal-sub rp-mono">当前营业日 {{ eodCheck.bizDate }} · 自然营业日 {{ eodCheck.naturalBizDate || '' }}</text>
+          </view>
+          <view class="rp-modal-close" @click="eodPreAdvOpen = false">✕</view>
+        </view>
+        <view class="rp-eod-summary">
+          <view class="rp-eod-srow">
+            <text class="rp-eod-sk">状态说明</text>
+            <text class="rp-eod-sv">已完成本日收银日结，次日 06:00 前不可重复日结</text>
+          </view>
+          <view class="rp-eod-srow">
+            <text class="rp-eod-sk">凌晨续营业交班</text>
+            <text class="rp-eod-sv">如有新开班次，请前往工作台走「盲盘交班」</text>
+          </view>
+        </view>
+        <view class="rp-modal-foot">
+          <view class="rp-btn-silver" @click="eodPreAdvOpen = false">我知道了</view>
+        </view>
+      </view>
+    </view>
+
     <!-- 暗黑自绘：收银日结完成回执弹窗 -->
     <view v-if="eodResult" class="rp-modal-mask" data-qa="eod-result-modal">
       <view class="rp-modal-bg" @click="closeEodResult(false)"></view>
@@ -1091,12 +1132,16 @@ onShow(() => {
         <view class="rp-modal-head">
           <view class="rp-modal-head-l">
             <text class="rp-modal-title">收银日结已完成</text>
-            <text class="rp-modal-sub rp-mono">营业日 {{ eodResult.bizDate }}{{ eodResult.alreadyDone ? '（幂等回执）' : '' }}</text>
+            <text class="rp-modal-sub rp-mono">已结营业日 {{ eodResult.bizDate }}{{ eodResult.alreadyDone ? '（幂等回执）' : '' }}</text>
           </view>
           <view class="rp-modal-close" @click="closeEodResult(false)">✕</view>
         </view>
 
         <view class="rp-eod-summary">
+          <view v-if="eodResult.nextBizDate" class="rp-eod-srow">
+            <text class="rp-eod-sk">当前营业日已推进至</text>
+            <text class="rp-eod-sv rp-eod-ok rp-mono">{{ eodResult.nextBizDate }}</text>
+          </view>
           <view class="rp-eod-srow">
             <text class="rp-eod-sk">交班状态</text>
             <text class="rp-eod-sv">{{ eodResult.shiftClosed ? ('盲盘交班 #' + eodResult.shiftId + '（已推老板验收）') : '无开放班次，已归档日结台账' }}</text>

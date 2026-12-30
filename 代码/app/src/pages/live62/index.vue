@@ -86,6 +86,7 @@ async function boot() {
       if (eodDirty) {
         uni.removeStorageSync('bar_eod_shift_dirty')
         refreshShift().catch(() => {})
+        if (view.boardData && (state as any).tab !== 'dashboard') refreshBoard().catch(() => {})
       }
     } catch (_) {}
     consumeEodJumpIntent()

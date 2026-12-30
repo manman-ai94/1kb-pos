@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
-import { me } from '@/utils/session'
+import { onLoad, onUnload } from '@dcloudio/uni-app'
+import { me, noteBizDate } from '@/utils/session'
 import { loadMe } from '@/api/bar/auth'
 import { img } from '@/utils/format'
+import { ridKeeper } from '@/utils/rid'
 import { choosePhoto, choosePhotos } from '@/utils/upload'
 import {
   getFullShopSetting,
@@ -11,9 +12,19 @@ import {
   saveShopParams,
   saveShopSmsConfig,
   uploadShopMedia,
+  getEodCheckForCatchup,
+  commitEodCatchup,
+  closePendingChannelTopupForCatchup,
+  EOD_BLOCKED_CODE,
+  EOD_CASH_REQUIRED_CODE,
+  EOD_CATCHUP_DATE_INVALID_CODE,
+  EOD_SHIFT_CHANGED_CODE,
+  EOD_REQUEST_ID_REUSED_CODE,
   type ShopProfileDTO,
   type ShopParamsDTO,
   type SmsConfigDTO,
+  type CatchupCheckResp,
+  type EodCatchupResp,
 } from '../api/setting'
 
 type TabId = 'profile' | 'params' | 'sms'
@@ -535,11 +546,257 @@ function onRemindHourChange(e: any) {
   if (!isNaN(idx) && idx >= 0 && idx <= 23) sms.remindHour = idx
 }
 
+// ---------- 1.5.0 Slice 4（#12）一键补日结 ----------
+const pendingOpenCatchup = ref(false)
+const catchupChecking = ref(false)
+const catchupSubmitting = ref(false)
+const catchupClosingTxnId = ref<number | null>(null)
+const catchupModalOpen = ref(false)
+const catchupCheck = ref<CatchupCheckResp | null>(null)
+const catchupTargetDate = ref('')
+const catchupCashInput = ref('')
+const catchupResult = ref<EodCatchupResp | null>(null)
+const catchupRid = ridKeeper()
+
+function shiftYmdLocal(ymd: string, deltaDays: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || '').trim())
+  if (!m) return ''
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`
+}
+
+function diffDaysYmdLocal(fromYmd: string, toYmd: string): number {
+  const mf = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(fromYmd || '').trim())
+  const mt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(toYmd || '').trim())
+  if (!mf || !mt) return 0
+  const a = Date.UTC(Number(mf[1]), Number(mf[2]) - 1, Number(mf[3]))
+  const b = Date.UTC(Number(mt[1]), Number(mt[2]) - 1, Number(mt[3]))
+  return Math.round((b - a) / 86400000)
+}
+
+function fmtFenLocal(fen: number | null | undefined, signed = false): string {
+  const raw = Number(fen || 0)
+  const neg = raw < 0
+  const absFen = Math.abs(Math.round(raw))
+  const yuanInt = Math.floor(absFen / 100)
+  const rem = absFen % 100
+  const intStr = String(yuanInt).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const decStr = rem === 0 ? '' : '.' + (rem < 10 ? '0' + rem : String(rem)).replace(/0$/, '')
+  const prefix = neg ? '−' : signed && absFen > 0 ? '+' : ''
+  return `${prefix}¥${intStr}${decStr}`
+}
+
+function parseYuanStrictToFen(raw: string): number | null {
+  const s = String(raw || '').trim()
+  const m = /^(0|[1-9]\d{0,6})(?:\.(\d{1,2}))?$/.exec(s)
+  if (!m) return null
+  const yuanInt = Number(m[1])
+  const dec = m[2] ? Number(m[2].padEnd(2, '0')) : 0
+  return yuanInt * 100 + dec
+}
+
+const minCatchupTargetDate = computed(() =>
+  catchupCheck.value && catchupCheck.value.bizDate ? shiftYmdLocal(catchupCheck.value.bizDate, 1) : '',
+)
+const maxCatchupTargetDate = computed(() => (catchupCheck.value && catchupCheck.value.maxCatchupTargetDate) || '')
+const catchupLastCloseDate = computed(() =>
+  catchupTargetDate.value ? shiftYmdLocal(catchupTargetDate.value, -1) : '',
+)
+const catchupSpanDays = computed(() =>
+  catchupCheck.value && catchupCheck.value.bizDate && catchupTargetDate.value
+    ? diffDaysYmdLocal(catchupCheck.value.bizDate, catchupTargetDate.value)
+    : 0,
+)
+const catchupDateValid = computed(() => catchupSpanDays.value >= 1 && catchupSpanDays.value <= 366)
+
+function pickDefaultCatchupTarget(res: CatchupCheckResp): string {
+  if (!res || !res.bizDate || res.preAdvanced) return ''
+  const nat = res.naturalBizDate || ''
+  const maxT = res.maxCatchupTargetDate || ''
+  if (nat && diffDaysYmdLocal(res.bizDate, nat) >= 1) {
+    return diffDaysYmdLocal(res.bizDate, nat) > 366 ? shiftYmdLocal(res.bizDate, 366) : nat
+  }
+  if (maxT && diffDaysYmdLocal(res.bizDate, maxT) >= 1) {
+    return maxT
+  }
+  return ''
+}
+
+async function refreshCatchupCheck(openModal: boolean) {
+  if (catchupChecking.value || catchupSubmitting.value) return
+  catchupChecking.value = true
+  try {
+    const res = await getEodCheckForCatchup()
+    catchupCheck.value = res
+    if (res && res.bizDate) noteBizDate(res.bizDate)
+    catchupTargetDate.value = pickDefaultCatchupTarget(res)
+    if (openModal) {
+      catchupCashInput.value = ''
+      catchupRid.done()
+      catchupModalOpen.value = true
+    }
+  } catch (e: any) {
+    if (openModal) {
+      toast((e && (e.msg || e.message)) || '日结体检失败，请稍后重试')
+    }
+  } finally {
+    catchupChecking.value = false
+  }
+}
+
+function onTapOpenCatchup() {
+  if (!isOwner.value || me.readOnly) {
+    toast('一键日结仅店主可操作')
+    return
+  }
+  refreshCatchupCheck(true)
+}
+
+let catchupRecheckTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearCatchupRecheckTimer() {
+  if (catchupRecheckTimer != null) {
+    clearTimeout(catchupRecheckTimer)
+    catchupRecheckTimer = null
+  }
+}
+
+function closeCatchupModal() {
+  if (catchupSubmitting.value) return
+  clearCatchupRecheckTimer()
+  catchupModalOpen.value = false
+  catchupCashInput.value = ''
+  catchupRid.done()
+}
+
+function onCatchupTargetPick(e: any) {
+  const v = val(e).trim()
+  if (!v) return
+  catchupTargetDate.value = v
+  catchupRid.done()
+}
+
+function selectQuickCatchupTarget(ymd: string) {
+  if (!ymd) return
+  catchupTargetDate.value = ymd
+  catchupRid.done()
+}
+
+function jumpBackLive62WithIntent(type: string) {
+  try {
+    uni.setStorageSync('bar_eod_jump_intent', { type, ts: Date.now() })
+  } catch (_) {}
+  catchupModalOpen.value = false
+  catchupResult.value = null
+  goBack()
+}
+
+function openStockCheckDocs() {
+  catchupModalOpen.value = false
+  uni.navigateTo({ url: '/sub-manage/stock-check/index?tab=docs' })
+}
+
+async function onCatchupCloseChannel(txnId: number) {
+  if (!txnId || catchupClosingTxnId.value != null || catchupChecking.value || catchupSubmitting.value) return
+  catchupClosingTxnId.value = txnId
+  try {
+    const res = await closePendingChannelTopupForCatchup(txnId)
+    const st = res && Number(res.status)
+    toast(st === 1 ? '通道确认已到账，已自动入账' : st === 2 ? '已关闭未付扫码单' : '已同步通道状态')
+    await refreshCatchupCheck(true)
+  } catch (e: any) {
+    toast((e && (e.msg || e.message)) || '同步/关单失败，请稍后重试')
+  } finally {
+    catchupClosingTxnId.value = null
+  }
+}
+
+async function confirmCatchupSubmit() {
+  if (catchupSubmitting.value) return
+  const chk = catchupCheck.value
+  if (!chk) return
+  if (chk.totalBlockerCount > 0) {
+    toast('还有未完成项，请先清零阻断后再补结')
+    return
+  }
+  if (chk.preAdvanced) {
+    toast('当前营业日已超前于自然营业日，无需补结')
+    return
+  }
+  const target = catchupTargetDate.value.trim()
+  if (!target || !catchupDateValid.value) {
+    toast('请选择有效目标营业日（晚于当前营业日且单次跨度不超过 366 天）')
+    return
+  }
+  let cashCountedFen: number | undefined = undefined
+  let expectedShiftId: number | undefined = undefined
+  if (chk.hasOpenShift) {
+    const raw = catchupCashInput.value.trim()
+    if (raw === '') {
+      toast('当前有开放班次，请先清点钱箱录入实点现金')
+      return
+    }
+    const parsed = parseYuanStrictToFen(raw)
+    if (parsed == null || parsed > 100000000) {
+      toast('实点现金须为非负数字（最多两位小数）')
+      return
+    }
+    cashCountedFen = parsed
+    expectedShiftId = chk.openShiftId || undefined
+  }
+  const sig = `${target}:${expectedShiftId || 0}:${cashCountedFen != null ? cashCountedFen : 'none'}`
+  const requestId = catchupRid.get(sig)
+  catchupSubmitting.value = true
+  try {
+    const res = await commitEodCatchup({
+      targetDate: target,
+      cashCountedFen,
+      expectedShiftId,
+      requestId,
+    })
+    catchupRid.done()
+    catchupModalOpen.value = false
+    catchupCashInput.value = ''
+    catchupResult.value = res
+    if (res && res.targetBizDate) noteBizDate(res.targetBizDate)
+    try { uni.setStorageSync('bar_eod_shift_dirty', Date.now()) } catch (_) {}
+    refreshCatchupCheck(false).catch(() => {})
+  } catch (e: any) {
+    const code = e && e.code
+    const msg = (e && (e.msg || e.message)) || '一键日结失败，请稍后重试'
+    if (code === EOD_REQUEST_ID_REUSED_CODE || code === EOD_CATCHUP_DATE_INVALID_CODE) {
+      catchupRid.done()
+      toast(msg)
+    } else if (code === EOD_BLOCKED_CODE || code === EOD_CASH_REQUIRED_CODE || code === EOD_SHIFT_CHANGED_CODE) {
+      catchupRid.done()
+      toast(msg)
+      clearCatchupRecheckTimer()
+      catchupRecheckTimer = setTimeout(() => {
+        catchupRecheckTimer = null
+        if (catchupModalOpen.value) refreshCatchupCheck(true)
+      }, 300)
+    } else {
+      toast(msg)
+    }
+  } finally {
+    catchupSubmitting.value = false
+  }
+}
+
 onLoad((opts: any) => {
   const t = opts && opts.tab ? String(opts.tab) : ''
   if (t === 'profile' || t === 'params' || t === 'sms') {
     activeTab.value = t
   }
+  if (opts && String(opts.openCatchup || '') === '1') {
+    activeTab.value = 'params'
+    pendingOpenCatchup.value = true
+  }
+})
+
+onUnload(() => {
+  clearCatchupRecheckTimer()
 })
 
 onMounted(async () => {
@@ -548,7 +805,12 @@ onMounted(async () => {
   }
   ensureValidTab()
   if (canProfileTab.value || canParamsTab.value || canSmsTab.value) {
-    loadData()
+    await loadData()
+  }
+  if (isOwner.value && !me.readOnly && canParamsTab.value) {
+    const shouldOpen = pendingOpenCatchup.value
+    pendingOpenCatchup.value = false
+    refreshCatchupCheck(shouldOpen).catch(() => {})
   }
 })
 </script>
@@ -836,6 +1098,29 @@ onMounted(async () => {
                 <view class="ss-time-box ss-mono">{{ params.autoDailyCloseTime || '06:00' }} ▾</view>
               </picker>
             </view>
+
+            <!-- 1.5.0 Slice 4（#12）：定时自动化任务下方「一键日结」入口 -->
+            <view class="ss-sw-row ss-catchup-row" :class="!isOwner || me.readOnly ? 'ss-row-dim' : ''">
+              <view class="ss-sw-info">
+                <view class="ss-catchup-head">
+                  <text class="ss-sw-title">一键日结{{ isOwner ? '' : '（仅店主）' }}</text>
+                  <text
+                    v-if="catchupCheck && catchupCheck.bizLagDays && catchupCheck.bizLagDays > 0"
+                    class="ss-lag-tag ss-mono"
+                    data-qa="shop-setting-lag-badge"
+                  >滞后 {{ catchupCheck.bizLagDays }} 天</text>
+                </view>
+                <text class="ss-sw-desc ss-mono">
+                  {{ catchupCheck && catchupCheck.bizDate ? ('当前营业日 ' + catchupCheck.bizDate + ' · 批量补结滞留营业日并跳至目标日') : '将滞留营业日一次性补结并同步推进营业日' }}
+                </text>
+              </view>
+              <view
+                class="ss-catchup-btn"
+                :class="catchupChecking ? 'ss-btn-busy' : ''"
+                data-qa="shop-setting-eod-catchup-btn"
+                @click="onTapOpenCatchup()"
+              >{{ catchupChecking ? '体检中…' : '一键日结' }}</view>
+            </view>
           </view>
         </view>
 
@@ -1038,6 +1323,217 @@ onMounted(async () => {
         {{ loading ? '读取配置中…' : saving ? '保存中…' : activeTab === 'profile' ? '保存门店资料' : activeTab === 'params' ? '保存经营参数' : '保存短信配置' }}
       </view>
     </view>
+
+    <!-- 1.5.0 Slice 4（#12）暗黑自绘：一键补日结（日期 / 阻断体检 / 盲盘确认）弹层 -->
+    <view v-if="catchupModalOpen && catchupCheck" class="ss-modal-mask" data-qa="eod-catchup-modal">
+      <view class="ss-modal-bg" @click="closeCatchupModal()"></view>
+      <view class="ss-modal-sheet">
+        <view class="ss-modal-head">
+          <view class="ss-modal-head-l">
+            <text class="ss-modal-title">一键日结（补齐滞留营业日）</text>
+            <text class="ss-modal-sub ss-mono">当前营业日 {{ catchupCheck.bizDate }} · 自然营业日 {{ catchupCheck.naturalBizDate || '' }}</text>
+          </view>
+          <view class="ss-modal-close" @click="closeCatchupModal()">✕</view>
+        </view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="ss-modal-scroll">
+          <view class="ss-modal-body">
+            <!-- 门店营业日与班次状态 -->
+            <view class="ss-eod-card">
+              <view class="ss-eod-row">
+                <text class="ss-eod-k">当前营业日</text>
+                <view class="ss-eod-v-wrap">
+                  <text class="ss-eod-v ss-mono">{{ catchupCheck.bizDate }}</text>
+                  <text v-if="catchupCheck.bizLagDays && catchupCheck.bizLagDays > 0" class="ss-lag-tag ss-mono">滞后 {{ catchupCheck.bizLagDays }} 天</text>
+                </view>
+              </view>
+              <view class="ss-eod-row">
+                <text class="ss-eod-k">当前班次</text>
+                <text class="ss-eod-v ss-mono">{{ catchupCheck.hasOpenShift ? ('进行中 #' + catchupCheck.openShiftId + '（备用金 ' + fmtFenLocal(catchupCheck.openShiftFloatFen) + '）') : '无开放班次' }}</text>
+              </view>
+              <view class="ss-eod-row">
+                <text class="ss-eod-k">脏账阻断体检</text>
+                <text class="ss-eod-v" :class="catchupCheck.totalBlockerCount > 0 ? 'ss-txt-crimson' : 'ss-txt-ok'">
+                  {{ catchupCheck.totalBlockerCount > 0 ? ('还有 ' + catchupCheck.totalBlockerCount + ' 项待处理') : '全部清零 ✓' }}
+                </text>
+              </view>
+            </view>
+
+            <!-- A. 存在脏账阻断 -->
+            <view v-if="catchupCheck.totalBlockerCount > 0" class="ss-blk-list" data-qa="catchup-blockers">
+              <view class="ss-blk-tip">为防止覆盖脏账，请先处理以下未完成项后重新体检：</view>
+              <view v-if="catchupCheck.pendingApprovals.length > 0" class="ss-blk-box">
+                <view class="ss-blk-head">
+                  <text class="ss-blk-title">待处理审批（{{ catchupCheck.pendingApprovals.length }} 项）</text>
+                  <text class="ss-blk-go" @click="jumpBackLive62WithIntent('approvals')">去审批 ›</text>
+                </view>
+                <view v-for="ap in catchupCheck.pendingApprovals.slice(0, 3)" :key="'cap-' + ap.id" class="ss-blk-line">
+                  <text class="ss-blk-l">{{ ap.tableNo ? (ap.tableNo + ' · ') : '' }}{{ ap.reqTypeLabel }}</text>
+                  <text class="ss-blk-r">{{ ap.reason }}</text>
+                </view>
+              </view>
+              <view v-if="catchupCheck.pendingStockChecks.length > 0" class="ss-blk-box">
+                <view class="ss-blk-head">
+                  <text class="ss-blk-title">待审核盘点单（{{ catchupCheck.pendingStockChecks.length }} 张）</text>
+                  <text class="ss-blk-go" @click="openStockCheckDocs()">去盘点 ›</text>
+                </view>
+                <view v-for="pd in catchupCheck.pendingStockChecks.slice(0, 3)" :key="'cpd-' + pd.id" class="ss-blk-line">
+                  <text class="ss-blk-l ss-mono">{{ pd.docNo }}</text>
+                  <text class="ss-blk-r ss-mono">{{ pd.bizDate }}</text>
+                </view>
+              </view>
+              <view v-if="catchupCheck.unsettledTables.length > 0" class="ss-blk-box">
+                <view class="ss-blk-head">
+                  <text class="ss-blk-title">未结 / 处理中订单（{{ catchupCheck.unsettledTables.length }} 项）</text>
+                  <text class="ss-blk-go" @click="jumpBackLive62WithIntent('clear_board')">去处理 ›</text>
+                </view>
+                <view v-for="u in catchupCheck.unsettledTables.slice(0, 4)" :key="'cu-' + (u.source || 'o') + '-' + (u.txnId || u.orderId)" class="ss-blk-line">
+                  <text class="ss-blk-l">{{ u.tableNo }} · {{ u.reason }}</text>
+                  <text
+                    v-if="u.source === 'channel_gift' && u.canClose && u.txnId"
+                    class="ss-blk-act"
+                    @click="onCatchupCloseChannel(u.txnId)"
+                  >{{ catchupClosingTxnId === u.txnId ? '同步中…' : '同步/关单' }}</text>
+                </view>
+              </view>
+              <view v-if="catchupCheck.pendingClearTables.length > 0" class="ss-blk-box">
+                <view class="ss-blk-head">
+                  <text class="ss-blk-title">已付待清台（{{ catchupCheck.pendingClearTables.length }} 桌）</text>
+                  <text class="ss-blk-go" @click="jumpBackLive62WithIntent('clear_board')">去清台 ›</text>
+                </view>
+                <view v-for="pc in catchupCheck.pendingClearTables.slice(0, 4)" :key="'cpc-' + pc.tableId" class="ss-blk-line">
+                  <text class="ss-blk-l">{{ pc.tableNo }}</text>
+                  <text class="ss-blk-r">{{ pc.reason }}</text>
+                </view>
+              </view>
+              <view v-if="catchupCheck.pendingTopups.length > 0" class="ss-blk-box">
+                <view class="ss-blk-head">
+                  <text class="ss-blk-title">未完成会员充值 / 退款（{{ catchupCheck.pendingTopups.length }} 笔）</text>
+                  <text class="ss-blk-go" @click="jumpBackLive62WithIntent('workbench')">去查看 ›</text>
+                </view>
+                <view v-for="tp in catchupCheck.pendingTopups.slice(0, 4)" :key="'ctp-' + tp.source + '-' + tp.id" class="ss-blk-line">
+                  <text class="ss-blk-l">{{ tp.customerName || tp.txnNo || ('#' + tp.id) }} · {{ tp.statusText }}</text>
+                  <text
+                    v-if="tp.source === 'channel_topup' && tp.canClose"
+                    class="ss-blk-act"
+                    @click="onCatchupCloseChannel(tp.id)"
+                  >{{ catchupClosingTxnId === tp.id ? '同步中…' : '同步/关单' }}</text>
+                </view>
+              </view>
+            </view>
+
+            <!-- B. 已超前自然营业日 -->
+            <view v-else-if="catchupCheck.preAdvanced" class="ss-eod-card">
+              <text class="ss-blk-tip">当前营业日（{{ catchupCheck.bizDate }}）已提前推进至自然营业日次日，次日 06:00 前无需再执行一键日结；凌晨续营业交班请走「盲盘交班」。</text>
+            </view>
+
+            <!-- C. 0 阻断：目标营业日选择 + 盲盘现金录入 -->
+            <view v-else class="ss-eod-form">
+              <view class="ss-eod-card">
+                <view class="ss-sec-row">
+                  <text class="ss-label">推进至目标营业日</text>
+                  <picker
+                    mode="date"
+                    :value="catchupTargetDate || minCatchupTargetDate"
+                    :start="minCatchupTargetDate"
+                    :end="maxCatchupTargetDate"
+                    @change="onCatchupTargetPick"
+                  >
+                    <view class="ss-time-box ss-mono" data-qa="catchup-target-picker">{{ catchupTargetDate || '请选择' }} ▾</view>
+                  </picker>
+                </view>
+                <view class="ss-chip-row">
+                  <view
+                    v-if="catchupCheck.bizLagDays && catchupCheck.bizLagDays > 0 && catchupCheck.naturalBizDate && diffDaysYmdLocal(catchupCheck.bizDate, catchupCheck.naturalBizDate) <= 366"
+                    class="ss-chip ss-mono"
+                    :class="catchupTargetDate === catchupCheck.naturalBizDate ? 'ss-chip-on' : ''"
+                    @click="selectQuickCatchupTarget(catchupCheck.naturalBizDate)"
+                  >自然今日 {{ catchupCheck.naturalBizDate }}</view>
+                  <view
+                    v-if="maxCatchupTargetDate && diffDaysYmdLocal(catchupCheck.bizDate, maxCatchupTargetDate) <= 366"
+                    class="ss-chip ss-mono"
+                    :class="catchupTargetDate === maxCatchupTargetDate ? 'ss-chip-on' : ''"
+                    @click="selectQuickCatchupTarget(maxCatchupTargetDate)"
+                  >推进次日 {{ maxCatchupTargetDate }}</view>
+                </view>
+                <text v-if="catchupDateValid" class="ss-eod-preview ss-mono">
+                  将一次性补结 {{ catchupCheck.bizDate }} 至 {{ catchupLastCloseDate }}（共 {{ catchupSpanDays }} 天），完成后营业日跳至 {{ catchupTargetDate }}
+                </text>
+                <text v-else class="ss-eod-preview ss-txt-crimson">
+                  {{ catchupSpanDays > 366 ? ('当前跨度 ' + catchupSpanDays + ' 天超过单次 366 天上限，请先选较近日期分批补结') : '目标营业日必须晚于当前营业日' }}
+                </text>
+              </view>
+
+              <!-- 存在滞留开放班次时盲盘录入实点现金（提交前绝不暴露应有现金） -->
+              <view v-if="catchupCheck.hasOpenShift" class="ss-eod-card">
+                <text class="ss-label">滞留开放班盲盘 · 录入实点现金（元）</text>
+                <input
+                  type="digit"
+                  class="ss-input ss-mono"
+                  :value="catchupCashInput"
+                  placeholder="清点钱箱后输入实点现金金额"
+                  placeholder-style="color:#5B6172"
+                  data-qa="catchup-cash-input"
+                  @input="catchupCashInput = val($event)"
+                />
+                <text class="ss-hint-inline">盲盘提交前隐藏应有现金；提交后将自动盲盘结班、生成日结库存单并补齐空营业日台账</text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="ss-modal-foot">
+          <view v-if="catchupCheck.totalBlockerCount > 0" class="ss-mbtn-ghost" @click="refreshCatchupCheck(true)">{{ catchupChecking ? '复核中…' : '重新体检' }}</view>
+          <view v-else class="ss-mbtn-ghost" @click="closeCatchupModal()">{{ catchupCheck.preAdvanced ? '关闭' : '取消' }}</view>
+          <view
+            v-if="catchupCheck.totalBlockerCount === 0 && !catchupCheck.preAdvanced"
+            class="ss-mbtn-crimson"
+            :class="catchupSubmitting || !catchupDateValid ? 'ss-btn-busy' : ''"
+            data-qa="catchup-confirm-btn"
+            @click="confirmCatchupSubmit()"
+          >{{ catchupSubmitting ? '补结执行中…' : '确认一键日结' }}</view>
+          <view v-else-if="catchupCheck.totalBlockerCount > 0" class="ss-mbtn-silver" @click="closeCatchupModal()">我知道了</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.5.0 Slice 4（#12）暗黑自绘：一键补日结完成回执弹层 -->
+    <view v-if="catchupResult" class="ss-modal-mask" data-qa="eod-catchup-result-modal">
+      <view class="ss-modal-bg" @click="catchupResult = null"></view>
+      <view class="ss-modal-sheet ss-modal-sheet-compact">
+        <view class="ss-modal-head">
+          <view class="ss-modal-head-l">
+            <text class="ss-modal-title">一键日结已完成</text>
+            <text class="ss-modal-sub ss-mono">已推进至营业日 {{ catchupResult.targetBizDate }}{{ catchupResult.alreadyDone ? '（幂等回执）' : '' }}</text>
+          </view>
+          <view class="ss-modal-close" @click="catchupResult = null">✕</view>
+        </view>
+        <view class="ss-modal-body">
+          <view class="ss-eod-card">
+            <view v-if="!catchupResult.alreadyDone" class="ss-eod-row">
+              <text class="ss-eod-k">补结区间</text>
+              <text class="ss-eod-v ss-mono">{{ catchupResult.fromBizDate }} ~ {{ catchupResult.toBizDate }}</text>
+            </view>
+            <view v-if="!catchupResult.alreadyDone" class="ss-eod-row">
+              <text class="ss-eod-k">台账明细</text>
+              <text class="ss-eod-v ss-mono">补结 {{ catchupResult.closedDays }} 天（流水 {{ catchupResult.activeDays }} / 空日 {{ catchupResult.emptyDays }}）{{ catchupResult.skippedDays > 0 ? (' · 跳过 ' + catchupResult.skippedDays + ' 天') : '' }}</text>
+            </view>
+            <view class="ss-eod-row">
+              <text class="ss-eod-k">当前营业日</text>
+              <text class="ss-eod-v ss-txt-ok ss-mono">{{ catchupResult.targetBizDate }}</text>
+            </view>
+            <view v-if="catchupResult.shiftClosed" class="ss-eod-row">
+              <text class="ss-eod-k">盲盘结班</text>
+              <text class="ss-eod-v ss-mono">#{{ catchupResult.shiftId }} · 实点 {{ fmtFenLocal(catchupResult.cashCountedFen) }} · 差额 {{ fmtFenLocal(catchupResult.cashDiffFen, true) }}</text>
+            </view>
+          </view>
+        </view>
+        <view class="ss-modal-foot">
+          <view class="ss-mbtn-ghost" @click="catchupResult = null">留在设置</view>
+          <view class="ss-mbtn-silver" @click="catchupResult = null; goBack()">返回工作台</view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -1137,4 +1633,47 @@ onMounted(async () => {
 .ss-copy-btn { font-size: 11.5px; color: #0A0B0F; background: #CFD6E6; padding: 6px 12px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
 .ss-code-box { padding: 11px 14px; border-radius: 12px; background: #060609; border: 1px solid rgba(255,255,255,0.08); font-size: 22px; font-weight: 600; letter-spacing: 5px; color: #F4F6FA; text-align: center; }
 .ss-code-tip { font-size: 11px; color: #8E93A4; line-height: 1.45; }
+
+/* 1.5.0 Slice 4（#12）一键补日结入口与暗黑自绘弹层 */
+.ss-catchup-row { margin-top: 2px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); }
+.ss-catchup-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ss-lag-tag { font-size: 10px; font-weight: 600; color: #F07D92; padding: 1px 6px; border-radius: 999px; background: rgba(196,37,61,0.2); border: 1px solid rgba(196,37,61,0.48); }
+.ss-catchup-btn { padding: 7px 14px; border-radius: 999px; background: rgba(196,37,61,0.18); border: 1px solid rgba(196,37,61,0.55); color: #F4F6FA; font-size: 12px; font-weight: 600; flex-shrink: 0; }
+
+.ss-modal-mask { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; }
+.ss-modal-bg { position: absolute; inset: 0; background: rgba(0,0,0,0.78); }
+.ss-modal-sheet { position: relative; z-index: 1; width: 100%; max-height: 82vh; background: #101118; border-top: 1px solid rgba(255,255,255,0.12); border-radius: 22px 22px 0 0; display: flex; flex-direction: column; overflow: hidden; }
+.ss-modal-sheet-compact { max-height: 70vh; }
+.ss-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 16px 16px 12px; border-bottom: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+.ss-modal-head-l { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ss-modal-title { font-size: 15px; font-weight: 600; color: #F4F6FA; }
+.ss-modal-sub { font-size: 11px; color: #8E95A8; }
+.ss-modal-close { width: 28px; height: 28px; border-radius: 999px; background: rgba(255,255,255,0.07); color: #CFD6E6; font-size: 13px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ss-modal-scroll { flex: 1; max-height: 56vh; }
+.ss-modal-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ss-eod-card { background: #0A0B10; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ss-eod-form { display: flex; flex-direction: column; gap: 10px; }
+.ss-eod-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ss-eod-k { font-size: 11.5px; color: #8E95A8; flex-shrink: 0; }
+.ss-eod-v-wrap { display: flex; align-items: center; gap: 6px; }
+.ss-eod-v { font-size: 12px; color: #E5E8F0; text-align: right; }
+.ss-txt-ok { color: #CFD6E6; font-weight: 600; }
+.ss-txt-crimson { color: #F07D92; font-weight: 600; }
+.ss-eod-preview { font-size: 11px; color: #B8C0D2; line-height: 1.45; }
+
+.ss-blk-list { display: flex; flex-direction: column; gap: 8px; }
+.ss-blk-tip { font-size: 11.5px; color: #CFD6E6; line-height: 1.45; }
+.ss-blk-box { background: #0A0B10; border: 1px solid rgba(196,37,61,0.3); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.ss-blk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ss-blk-title { font-size: 12px; font-weight: 600; color: #F4F6FA; }
+.ss-blk-go { font-size: 11px; color: #F07D92; font-weight: 500; }
+.ss-blk-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #9EA6BA; }
+.ss-blk-l { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-blk-r { color: #7C8296; flex-shrink: 0; }
+.ss-blk-act { font-size: 10.5px; color: #F4F6FA; padding: 2px 8px; border-radius: 999px; background: rgba(196,37,61,0.28); border: 1px solid rgba(196,37,61,0.55); flex-shrink: 0; }
+
+.ss-modal-foot { display: flex; gap: 10px; padding: 12px 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(255,255,255,0.08); background: #0B0B10; flex-shrink: 0; }
+.ss-mbtn-ghost { flex: 1; height: 42px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #CFD6E6; font-size: 13px; font-weight: 500; display: flex; align-items: center; justify-content: center; }
+.ss-mbtn-silver { flex: 1; height: 42px; border-radius: 999px; background: #CFD6E6; color: #060609; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.ss-mbtn-crimson { flex: 1.4; height: 42px; border-radius: 999px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #F8FAFC; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 </style>

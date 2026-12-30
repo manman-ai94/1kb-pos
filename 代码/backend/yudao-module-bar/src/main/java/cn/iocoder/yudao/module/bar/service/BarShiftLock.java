@@ -2,9 +2,11 @@ package cn.iocoder.yudao.module.bar.service;
 
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarShiftMapper;
 import jakarta.annotation.Resource;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -52,6 +54,11 @@ public class BarShiftLock {
     private BarShiftMapper shiftMapper;
     @Resource
     private BarShopSettingService shopSettingService;
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    @Lazy
+    private BarDailyCloseService dailyCloseService;
 
     /** 按住的那一班：编号和营业日 */
     public record Held(Long id, LocalDate bizDate) {
@@ -116,19 +123,32 @@ public class BarShiftLock {
     }
 
     private BarShiftDO insertAuto(String action, Long openerId) {
-        LocalDateTime now = LocalDateTime.now();
-        BarShiftDO shift = new BarShiftDO();
-        shift.setStatus(BarShiftDO.STATUS_OPEN);
-        shift.setOpenKey(1);
-        // 只读门店设置，不插行
-        shift.setFloatAmount(shopSettingService.fixedFloat());
-        shift.setAutoOpened(true);
-        shift.setAutoAction(action == null || action.length() <= ACTION_MAX ? action : action.substring(0, ACTION_MAX));
-        shift.setOpenedBy(openerId != null ? openerId : SecurityFrameworkUtils.getLoginUserId());
-        shift.setOpenedAt(now);
-        shift.setBizDate(BarBizDayService.naturalDate(now));
-        shiftMapper.insert(shift);
-        return shift;
+        // 只读门店设置，放在 Redis EOD 锁之前，严守不持锁碰 bar_shop_setting
+        int fixedFloat = shopSettingService.fixedFloat();
+        Long tenantId = TenantContextHolder.getTenantId();
+        // 1.5.0 Slice 4（L3 双红队 P0-2）：用单店 Redis EOD 锁包裹「算 bizDate + insert(open_key=1)」微秒临界区，
+        // insert 占住 uk_tenant_open 记录 X 锁后立即释放 Redis 锁（全局锁序 bar_order -> Redis EOD Lock -> bar_shift 严格无环），
+        // 配合 eodClose/eodCatchup 的 FOR SHARE NOWAIT 彻底封死未提交事务 Write Skew 窗口，且零 REQUIRES_NEW 连接池风险
+        String lockToken = dailyCloseService.acquireEodLockForShiftOpen(tenantId);
+        if (lockToken == null) {
+            throw exception(SHIFT_BUSY);
+        }
+        try {
+            LocalDateTime now = LocalDateTime.now();
+            BarShiftDO shift = new BarShiftDO();
+            shift.setStatus(BarShiftDO.STATUS_OPEN);
+            shift.setOpenKey(1);
+            shift.setFloatAmount(fixedFloat);
+            shift.setAutoOpened(true);
+            shift.setAutoAction(action == null || action.length() <= ACTION_MAX ? action : action.substring(0, ACTION_MAX));
+            shift.setOpenedBy(openerId != null ? openerId : SecurityFrameworkUtils.getLoginUserId());
+            shift.setOpenedAt(now);
+            shift.setBizDate(bizDayService.resolveBizDateForNewShiftLocked(tenantId, now));
+            shiftMapper.insert(shift);
+            return shift;
+        } finally {
+            dailyCloseService.releaseEodLockForTenant(tenantId, lockToken);
+        }
     }
 
     private BarShiftDO lockById(Long id) {

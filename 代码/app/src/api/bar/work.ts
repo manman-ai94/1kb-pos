@@ -88,6 +88,10 @@ export interface Pulse {
   turnover?: number | null
   /** 0.9.3 #15 这一段的营业时段文案（如 12-16 06:00–次日06:00） */
   bizPeriodLabel?: string | null
+  /** 1.5.0 #11/#12：自然营业日、相对自然日滞后天数、是否已提前推进至次日 */
+  naturalBizDate?: string | number[] | null
+  bizLagDays?: number | null
+  preAdvanced?: boolean | null
   /** 1.3.0 Slice 3：自定义（计入实收）通道合计、不计入实收合计、各支付方式细分列表 */
   otherRev?: number | null
   nonRevAmount?: number | null

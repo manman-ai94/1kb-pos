@@ -46,13 +46,9 @@ public class BarShopAutoScheduleJob {
     @Resource
     private BarOrderService orderService;
     @Resource
-    private BarShiftMapper shiftMapper;
-    @Resource
-    private BarShiftService shiftService;
+    private BarDailyCloseService dailyCloseService;
     @Resource
     private BarWineMapper wineMapper;
-    @Resource
-    private BarVoidRequestMapper voidRequestMapper;
     @Resource
     private BarSmsDispatchService smsDispatchService;
     @Resource
@@ -113,34 +109,16 @@ public class BarShopAutoScheduleJob {
                 }
             }
         }
-        // 2) 定时自动日结（Helium P1-4：拦截未结单、待审退换/存酒单，且仅当无现金待盘（cashExpected==0）才自动结班，绝不伪造0差异盲盘）
+        // 2) 定时自动日结（1.5.0 Slice 4 P0-11：统一复用 BarDailyCloseService.runScheduledAutoClose，
+        //    走完整 4 类 + 待清台体检、单店 Redis 锁、cashExpected==0 校验、operatorId=0L 无 NPE 并写 bar_daily_close(close_source=2)）
         if (Boolean.TRUE.equals(st.getAutoDailyCloseEnabled()) && hhmm.equals(StrUtil.trim(st.getAutoDailyCloseTime()))) {
-            BarShiftDO openShift = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
-                    .eq(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN).last("LIMIT 1"));
-            if (openShift != null) {
-                long openOrders = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
-                        .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN));
-                long pendingApprovals = voidRequestMapper.selectCount(new LambdaQueryWrapperX<BarVoidRequestDO>()
-                        .eq(BarVoidRequestDO::getStatus, BarVoidRequestDO.STATUS_PENDING));
-                long pendingWines = wineMapper.selectCount(new LambdaQueryWrapperX<BarWineDO>()
-                        .eq(BarWineDO::getStatus, BarWineDO.STATUS_PENDING_AUDIT));
-                if (openOrders > 0 || pendingApprovals > 0 || pendingWines > 0) {
-                    log.info("[BarShopAutoJob] 门店存在未结单({})/待审批({})/待审存酒({})，跳过定时自动日结避免脏账",
-                            openOrders, pendingApprovals, pendingWines);
-                } else {
-                    try {
-                        BarShiftDO.Report rpt = shiftService.report(openShift);
-                        int expected = rpt == null ? 0 : rpt.getCashExpected();
-                        if (expected != 0) {
-                            log.info("[BarShopAutoJob] 本班应有现金 {} 分需人工盲盘实点，跳过自动日结", expected);
-                        } else {
-                            shiftService.close(openShift.getId(), 0);
-                            ops++;
-                        }
-                    } catch (Exception e) {
-                        log.warn("[BarShopAutoJob] 定时自动日结跳过 shiftId={} err={}", openShift.getId(), e.getMessage());
-                    }
+            try {
+                BarDailyCloseService.EodCloseResult closed = dailyCloseService.runScheduledAutoClose(now);
+                if (closed != null && !closed.isAlreadyDone()) {
+                    ops++;
                 }
+            } catch (Exception e) {
+                log.info("[BarShopAutoJob] 定时自动日结跳过 err={}", e.getMessage());
             }
         }
         // 3) 存酒到期定时提醒（每日整点触发；Helium P1-4 & P2-10：采用自然营业日 + dedup_key 唯一键幂等防重）

@@ -14,7 +14,7 @@ import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import { live, saveDashboardCardConfig, reloadCurrentDashboardCards } from '../live'
 import { currentBoardRangeKey } from '../live/board'
 import { canAccessWbFeature } from '../workbench/registry'
-import { me, view } from '@/utils/session'
+import { me, view, bizToday } from '@/utils/session'
 import { fmtMacro, isMoneyMasked } from '@/utils/devicePrefs'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { openMemberSheet } from '../logic/member63'
@@ -102,6 +102,25 @@ async function confirmCardCfg() {
 }
 
 const d = computed<any>(() => v63Data())
+const todayPulse = computed<any>(() => (state.dashboardData && state.dashboardData.today) || {})
+const todayBizDate = computed<string>(() => {
+  const fromPulse = String(todayPulse.value.bizDate || '').trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fromPulse)) return fromPulse
+  return bizToday()
+})
+const todayBizLagDays = computed<number>(() => (live.on ? Number(todayPulse.value.bizLagDays || 0) : 0))
+const todayPreAdvanced = computed<boolean>(() => (live.on ? !!todayPulse.value.preAdvanced : false))
+function openOneClickEodCatchup() {
+  if (!live.on) {
+    showToast('演示模式：请切换至真店版前往经营参数一键日结')
+    return
+  }
+  if (!me.owner || me.readOnly) {
+    showToast('当前营业日滞后，请联系店主在「门店设置 → 经营参数」执行一键日结')
+    return
+  }
+  uni.navigateTo({ url: '/sub-manage/shop-setting/index?tab=params&openCatchup=1' })
+}
 const label = computed(() => v63Label(d.value))
 // 2026-12-17 优化 7：红色只留给要处理的提醒（未交班、待审……）和曲线；各排行第一名的徽章改成实心银色、深色字，照样比第 2、3 名醒目
 const NO1 = 'background:#E6EAF2;border:0.5px solid #FFFFFF;color:#15151C;'
@@ -437,6 +456,40 @@ function openGiftReportOrModal(staff?: any) {
       </view>
     </view>
 
+    <!-- 1.5.0 #11（Carbon P2-2）：仅「今日」下方裸显年月日与已推进次日；切到昨日/本周/本月/自定义时仅滞后态带「当前营业日」前缀保留告警 -->
+    <view
+      v-if="(state.bossRange === 'today' && todayBizDate) || todayBizLagDays > 0"
+      style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:-8px;padding:0 4px;"
+      data-qa="boss-biz-date-row"
+    >
+      <view style="display:flex;align-items:center;gap:6px;min-width:0;">
+        <text
+          v-if="state.bossRange === 'today' && todayBizDate"
+          class="font-mono-num"
+          style="font-size:11px;color:#9EA6BA;letter-spacing:0.02em;"
+          data-qa="boss-biz-date"
+        >{{ todayBizDate }}</text>
+        <text
+          v-else-if="todayBizDate"
+          class="font-mono-num"
+          style="font-size:10.5px;color:#7E8599;letter-spacing:0.02em;"
+          data-qa="boss-biz-date"
+        >当前营业日 {{ todayBizDate }}</text>
+        <text
+          v-if="state.bossRange === 'today' && todayPreAdvanced"
+          style="padding:1px 6px;border-radius:999px;font-size:10px;color:#CFD6E6;background:rgba(255,255,255,0.07);border:0.5px solid rgba(255,255,255,0.14);"
+          data-qa="boss-biz-preadv"
+        >已推进次日</text>
+      </view>
+      <view
+        v-if="todayBizLagDays > 0"
+        class="font-mono-num"
+        style="padding:2px 8px;border-radius:999px;background:rgba(196,37,61,0.2);border:0.5px solid rgba(196,37,61,0.55);font-size:10.5px;font-weight:500;color:#F07D92;flex-shrink:0;"
+        data-qa="boss-biz-lag-tip"
+        @click="openOneClickEodCatchup()"
+      >滞后 {{ todayBizLagDays }} 天 · 去一键日结 ›</view>
+    </view>
+
     <!-- 1.0.0 Batch 1（2A）：本店孤儿单异常收款显著告警与二次确认原路退回 -->
     <OrphanAlertBanner v-if="live.on" />
 
@@ -534,8 +587,14 @@ function openGiftReportOrModal(staff?: any) {
       <view class="k63-pulse-head">
         <view class="flex items-baseline gap-1.5 min-w-0">
           <text class="shrink-0">实收脉搏</text>
+          <!-- 1.5.0 #11：提前日结推进至 D+1 时脉搏角标明示「预结次日营业账」 -->
+          <text
+            v-if="state.bossRange === 'today' && todayPreAdvanced"
+            style="padding:1px 7px;border-radius:999px;background:rgba(196,37,61,0.18);border:0.5px solid rgba(196,37,61,0.45);font-size:10px;font-weight:500;color:#F07D92;flex-shrink:0;"
+            data-qa="boss-pulse-preadv-badge"
+          >预结次日营业账</text>
           <!-- 2026-12-17 减法 5：看「今日」又没有跨天没交班时不写时段（就是今天 06:00 起）；跨天没交班、看昨日 / 本周 / 本月时照写 -->
-          <text v-if="state.bossRange !== 'today' || d.staleDays > 0" class="text-[11px] text-[#7D8498] font-mono-num truncate" data-qa="boss-pulse-period">{{ periodText }}</text>
+          <text v-else-if="state.bossRange !== 'today' || d.staleDays > 0" class="text-[11px] text-[#7D8498] font-mono-num truncate" data-qa="boss-pulse-period">{{ periodText }}</text>
         </view>
         <!-- 首页改动 8：「已跨 N 天未交班」点一下直接打开交班盲盘 -->
         <text v-if="live.on && tmp.pulseScrub == null && state.bossRange === 'today' && d.staleDays > 0" class="k63-pulse-readout k63-pulse-readout-down font-mono-num" style="padding:6px 0 6px 12px;margin:-6px 0;" data-qa="boss-stale-shift" @click="openShiftCloseModal()">已跨 {{ d.staleDays }} 天未交班 ›</text>

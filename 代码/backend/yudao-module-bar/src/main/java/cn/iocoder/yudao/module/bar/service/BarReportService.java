@@ -120,64 +120,107 @@ public class BarReportService {
     /** 1.4.0 Slice 6：收银日结内部单日财务快照（与 bizReport 严格同源 0 分误差，不卡 rpt_biz 报表看数权限） */
     record DayFinancialSnap(long turnoverFen, long actualRevFen, long totalReceivedFen) {}
 
+    private static final int SNAP_DATE_CHUNK_SIZE = 31;
+
     DayFinancialSnap computeDayFinancialSnapshot(LocalDate bizDate) {
         LocalDate day = bizDate != null ? bizDate : bizDayService.today();
-        List<BarPaymentDO> payments = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
-                .eq(BarPaymentDO::getBizDate, day)
-                .orderByAsc(BarPaymentDO::getId));
-        List<BarRefundDO> refunds = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
-                .eq(BarRefundDO::getBizDate, day)
-                .orderByAsc(BarRefundDO::getId));
-        Set<Long> refPayIds = refunds.stream()
-                .filter(r -> r.getPaymentId() != null && r.getCountInRev() == null)
-                .map(BarRefundDO::getPaymentId)
-                .collect(Collectors.toSet());
-        Map<Long, BarPaymentDO> origPayById = new HashMap<>();
-        if (!refPayIds.isEmpty()) {
-            for (List<Long> chunk : chunks(refPayIds)) {
-                paymentMapper.selectBatchIds(chunk).forEach(p -> {
-                    if (p != null && p.getId() != null) {
-                        origPayById.put(p.getId(), p);
-                    }
-                });
-            }
+        return computeDayFinancialSnapshotsBatch(List.of(day))
+                .getOrDefault(day, new DayFinancialSnap(0L, 0L, 0L));
+    }
+
+    /**
+     * 1.5.0 Slice 4（Helium P1-3）：按最多 31 个活跃营业日分批汇总单日三大财务快照，
+     * 复用与 computeDayFinancialSnapshot 完全一致的 countsInRevenue / origPayById / TYPE_TOPUP+TYPE_UNDO 规则（0 分误差），
+     * 将 366 天活跃一键补日结查询数从 ~1500 次压至 <= 36 次，同时限定单批内存占用。
+     */
+    Map<LocalDate, DayFinancialSnap> computeDayFinancialSnapshotsBatch(Collection<LocalDate> activeDates) {
+        if (activeDates == null || activeDates.isEmpty()) {
+            return Map.of();
         }
-        long actualRev = 0L;
-        long memberSpend = 0L;
-        for (BarPaymentDO p : payments) {
-            long amt = nz(p.getAmount());
-            int m = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
-            if (m == BarPaymentDO.METHOD_MEMBER) {
-                memberSpend += amt;
-            } else if (p.countsInRevenue()) {
-                actualRev += amt;
-            }
+        List<LocalDate> sorted = activeDates.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .toList();
+        if (sorted.isEmpty()) {
+            return Map.of();
         }
-        for (BarRefundDO r : refunds) {
-            long amt = nz(r.getAmount());
-            int m = r.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : r.getMethod();
-            if (m == BarPaymentDO.METHOD_MEMBER) {
-                memberSpend -= amt;
-            } else {
-                BarPaymentDO orig = r.getPaymentId() == null ? null : origPayById.get(r.getPaymentId());
-                boolean inRev = r.getCountInRev() != null
-                        ? r.countsInRevenue()
-                        : (orig != null ? orig.countsInRevenue() : r.countsInRevenue());
-                if (inRev) {
-                    actualRev -= amt;
+        Map<LocalDate, DayFinancialSnap> out = new HashMap<>(sorted.size() * 2);
+        for (int start = 0; start < sorted.size(); start += SNAP_DATE_CHUNK_SIZE) {
+            List<LocalDate> dateChunk = sorted.subList(start, Math.min(start + SNAP_DATE_CHUNK_SIZE, sorted.size()));
+            List<BarPaymentDO> payments = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .select(BarPaymentDO::getBizDate, BarPaymentDO::getAmount,
+                            BarPaymentDO::getMethod, BarPaymentDO::getCountInRev)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                    .in(BarPaymentDO::getBizDate, dateChunk));
+            List<BarRefundDO> refunds = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                    .select(BarRefundDO::getBizDate, BarRefundDO::getPaymentId,
+                            BarRefundDO::getAmount, BarRefundDO::getMethod, BarRefundDO::getCountInRev)
+                    .in(BarRefundDO::getBizDate, dateChunk));
+            Set<Long> refPayIds = refunds.stream()
+                    .filter(r -> r.getPaymentId() != null && r.getCountInRev() == null)
+                    .map(BarRefundDO::getPaymentId)
+                    .collect(Collectors.toSet());
+            Map<Long, BarPaymentDO> origPayById = new HashMap<>();
+            if (!refPayIds.isEmpty()) {
+                for (List<Long> chunk : chunks(refPayIds)) {
+                    paymentMapper.selectBatchIds(chunk).forEach(p -> {
+                        if (p != null && p.getId() != null) {
+                            origPayById.put(p.getId(), p);
+                        }
+                    });
                 }
             }
+            List<BarMemberTxnDO> topupTxns = memberTxnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                    .select(BarMemberTxnDO::getBizDate, BarMemberTxnDO::getPrincipalDelta)
+                    .in(BarMemberTxnDO::getBizDate, dateChunk)
+                    .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP, BarMemberTxnDO.TYPE_UNDO));
+
+            Map<LocalDate, Long> actualRevByDay = new HashMap<>();
+            Map<LocalDate, Long> memberSpendByDay = new HashMap<>();
+            Map<LocalDate, Long> cardTopupByDay = new HashMap<>();
+
+            for (BarPaymentDO p : payments) {
+                LocalDate d = p.getBizDate();
+                if (d == null) continue;
+                long amt = nz(p.getAmount());
+                int m = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
+                if (m == BarPaymentDO.METHOD_MEMBER) {
+                    memberSpendByDay.merge(d, amt, Long::sum);
+                } else if (p.countsInRevenue()) {
+                    actualRevByDay.merge(d, amt, Long::sum);
+                }
+            }
+            for (BarRefundDO r : refunds) {
+                LocalDate d = r.getBizDate();
+                if (d == null) continue;
+                long amt = nz(r.getAmount());
+                int m = r.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : r.getMethod();
+                if (m == BarPaymentDO.METHOD_MEMBER) {
+                    memberSpendByDay.merge(d, -amt, Long::sum);
+                } else {
+                    BarPaymentDO orig = r.getPaymentId() == null ? null : origPayById.get(r.getPaymentId());
+                    boolean inRev = r.getCountInRev() != null
+                            ? r.countsInRevenue()
+                            : (orig != null ? orig.countsInRevenue() : r.countsInRevenue());
+                    if (inRev) {
+                        actualRevByDay.merge(d, -amt, Long::sum);
+                    }
+                }
+            }
+            for (BarMemberTxnDO t : topupTxns) {
+                LocalDate d = t.getBizDate();
+                if (d == null) continue;
+                cardTopupByDay.merge(d, (long) nz(t.getPrincipalDelta()), Long::sum);
+            }
+            for (LocalDate d : dateChunk) {
+                long actualRev = actualRevByDay.getOrDefault(d, 0L);
+                long memberSpend = memberSpendByDay.getOrDefault(d, 0L);
+                long cardTopup = cardTopupByDay.getOrDefault(d, 0L);
+                out.put(d, new DayFinancialSnap(actualRev + memberSpend, actualRev, actualRev + cardTopup));
+            }
         }
-        long cardTopup = memberTxnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
-                        .eq(BarMemberTxnDO::getBizDate, day)
-                        .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP, BarMemberTxnDO.TYPE_UNDO))
-                .stream()
-                .mapToLong(t -> nz(t.getPrincipalDelta()))
-                .sum();
-        long turnover = actualRev + memberSpend;
-        long totalReceived = actualRev + cardTopup;
-        return new DayFinancialSnap(turnover, actualRev, totalReceived);
+        return out;
     }
 
     // =========================================================================

@@ -770,7 +770,8 @@ public class BarPrinterService {
         if (!hasEnabledPrinter(tenantId)) return;
         try {
             String shopName = resolveShopName();
-            String opName = resolveUserName(SecurityFrameworkUtils.getLoginUserId());
+            Long loginUid = SecurityFrameworkUtils.getLoginUserId();
+            String opName = loginUid == null ? "系统自动" : resolveUserName(loginUid);
             String timeText = LocalDateTime.now().format(TIME_FMT);
             List<BarPrinterDriver.TicketLine> lines = new ArrayList<>();
             List<String> footers = new ArrayList<>();

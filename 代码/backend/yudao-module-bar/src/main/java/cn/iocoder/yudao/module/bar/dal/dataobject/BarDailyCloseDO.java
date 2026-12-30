@@ -18,13 +18,18 @@ import java.time.LocalDateTime;
 @EqualsAndHashCode(callSuper = true)
 public class BarDailyCloseDO extends BaseDO {
 
+    /** 1.5.0 #12 日结来源：1=手工收银日结 2=定时自动日结 3=一键补日结 */
+    public static final int SOURCE_MANUAL = 1;
+    public static final int SOURCE_AUTO = 2;
+    public static final int SOURCE_CATCHUP = 3;
+
     @TableId
     private Long id;
     /** 营业日（06:00 切日） */
     private LocalDate bizDate;
     /** 自动盲盘交班关联的班次 ID（执行日结时若已无开放班次则为空） */
     private Long shiftId;
-    /** 执行日结的操作人 userId */
+    /** 执行日结的操作人 userId（定时自动日结为 0） */
     private Long operatorId;
     /** 实点现金（分；无开放班次时为空） */
     private Integer cashCounted;
@@ -40,7 +45,9 @@ public class BarDailyCloseDO extends BaseDO {
     private Long totalReceivedFen;
     /** 日结完成时间 */
     private LocalDateTime closedAt;
-    /** 幂等请求编号（同租户唯一） */
+    /** 幂等请求编号（同租户唯一；一键补日结仅锚点行写入） */
     private String requestId;
+    /** 1.5.0 #12 日结来源：1=手工收银日结 2=定时自动日结 3=一键补日结 */
+    private Integer closeSource;
 
 }

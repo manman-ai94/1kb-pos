@@ -2043,9 +2043,9 @@ public class BarWineService implements BarVoidCheckHook {
                 .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
     }
 
-    /** 这一次算哪个营业日：按住了班就是那一班的；没班就是这一刻往前推 6 小时的日期 */
-    private static LocalDate bizDateOf(BarShiftLock.Held held, LocalDateTime now) {
-        return held != null ? held.bizDate() : BarBizDayService.naturalDate(now);
+    /** 这一次算哪个营业日：按住了班就是那一班的；没班则跟随门店当前营业日 */
+    private LocalDate bizDateOf(BarShiftLock.Held held, LocalDateTime now) {
+        return held != null ? held.bizDate() : bizDayService.today();
     }
 
     /** 记一条记录。remainBefore 只有取酒记（取之前还剩多少，撤销时照它回） */
