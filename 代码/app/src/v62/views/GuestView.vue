@@ -3,7 +3,7 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 客人端小程序的酒单页：照 Gemini 原型 renderGuestView() 原样搬的（结构、类名、文字都不改）。
 import { live } from '../live'
-import { computed, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { state as _state, fmt } from '../core'
 import { img } from '@/utils/format'
 import {
@@ -38,11 +38,191 @@ function abvDots(v: any): string {
   const n = Math.max(0, Math.min(5, Math.round(Number(v) || 0)))
   return '●'.repeat(n) + '○'.repeat(5 - n)
 }
-const list = computed(() =>
-  state.menu
-    .filter((m: any) => !m.isGroupPkg && (state.guestCategory === '全部' || m.cat === state.guestCategory))
-    .sort((a: any, b: any) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0))
+const brokenIcons = reactive<Record<string, boolean>>({})
+function markIconBroken(url: string) {
+  if (url) brokenIcons[url] = true
+}
+
+function catMetaOf(cat: string): { iconUrl: string; displayMode: number } {
+  const map = (state as any).menuCatMeta
+  const hit = map && Object.prototype.hasOwnProperty.call(map, cat) ? map[cat] : null
+  if (hit) {
+    const dm = Number(hit.displayMode || 1)
+    return { iconUrl: String(hit.iconUrl || ''), displayMode: dm >= 1 && dm <= 4 ? dm : 1 }
+  }
+  return { iconUrl: '', displayMode: live.on ? 1 : 4 }
+}
+
+function catIconOf(cat: string): string {
+  if (cat === '全部') return ''
+  const u = catMetaOf(cat).iconUrl
+  return u && !brokenIcons[u] ? u : ''
+}
+
+const realCats = computed<string[]>(() => cats.value.filter((c) => c !== '全部'))
+
+// 1.5.0 #14/#15：客人端按分类分组渲染，每个分类独立支持图标与 4 种展示布局（1=小图 2=商品大图 3=两列图 4=无图）
+const guestSections = computed(() => {
+  const allDrinks = (state.menu || []).filter((m: any) => !m.isGroupPkg)
+  const targetCats = state.guestCategory === '全部' ? realCats.value : [state.guestCategory]
+  const secs = targetCats
+    .map((cat, idx) => {
+      const meta = catMetaOf(cat)
+      const items = allDrinks
+        .filter((m: any) => m.cat === cat)
+        .sort((a: any, b: any) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0))
+      return {
+        cat,
+        idx,
+        anchorId: 'guest-sec-' + idx,
+        iconUrl: meta.iconUrl,
+        displayMode: meta.displayMode,
+        items,
+      }
+    })
+    .filter((s) => s.items.length > 0)
+  if (state.guestCategory === '全部') {
+    const known = new Set(realCats.value)
+    const uncat = allDrinks
+      .filter((m: any) => !known.has(m.cat))
+      .sort((a: any, b: any) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0))
+    if (uncat.length) {
+      secs.push({
+        cat: '其他',
+        idx: secs.length,
+        anchorId: 'guest-sec-' + secs.length,
+        iconUrl: '',
+        displayMode: live.on ? 1 : 4,
+        items: uncat,
+      })
+    }
+  }
+  return secs
+})
+
+const guestSecTops = ref<{ cat: string; top: number }[]>([])
+const guestScrollActiveCat = ref<string>('')
+const guestScrollTarget = ref<string>('')
+let guestMeasureTimer: any = null
+let guestMeasureSeq = 0
+let guestScrollLockUntil = 0
+const inst = getCurrentInstance()
+
+function scheduleMeasureSections() {
+  if (guestMeasureTimer) { clearTimeout(guestMeasureTimer); guestMeasureTimer = null }
+  nextTick(() => {
+    guestMeasureTimer = setTimeout(() => {
+      guestMeasureTimer = null
+      measureSections()
+    }, 120)
+  })
+}
+
+function measureSections() {
+  const seq = ++guestMeasureSeq
+  const secs = guestSections.value
+  if (!secs.length) { guestSecTops.value = []; guestScrollActiveCat.value = ''; return }
+  const fallback: { cat: string; top: number }[] = []
+  let acc = 0
+  secs.forEach((s) => {
+    fallback.push({ cat: s.cat, top: acc })
+    const n = s.items.length
+    const bodyH = s.displayMode === 1
+      ? n * 98
+      : s.displayMode === 2
+        ? n * 270
+        : s.displayMode === 3
+          ? Math.ceil(n / 2) * 194
+          : n * 86
+    acc += 32 + bodyH + 14
+  })
+  guestSecTops.value = fallback
+  if (!guestScrollActiveCat.value || !secs.some((s) => s.cat === guestScrollActiveCat.value)) {
+    guestScrollActiveCat.value = secs[0].cat
+  }
+  try {
+    const q = uni.createSelectorQuery().in(inst && inst.proxy ? inst.proxy : undefined)
+    q.select('#guest-menu-scroll').boundingClientRect()
+    q.select('#guest-menu-scroll').scrollOffset(() => {})
+    q.selectAll('.k63-guest-sec').boundingClientRect()
+    q.exec((res: any) => {
+      if (seq !== guestMeasureSeq) return
+      if (!Array.isArray(res) || !res[0] || !Array.isArray(res[2]) || !res[2].length) return
+      const baseTop = Number(res[0].top) || 0
+      const scrollTop = Number((res[1] && res[1].scrollTop) || 0)
+      const measured: { cat: string; top: number }[] = []
+      res[2].forEach((r: any, i: number) => {
+        if (secs[i]) measured.push({ cat: secs[i].cat, top: Math.max(0, Math.round((Number(r.top) || 0) - baseTop + scrollTop)) })
+      })
+      if (measured.length) guestSecTops.value = measured
+    })
+  } catch (e) {}
+}
+
+function isGuestCatSoft(c: string): boolean {
+  return state.guestCategory === '全部' && guestScrollActiveCat.value === c
+}
+
+function onPickGuestCat(c: string) {
+  state.guestCategory = c
+  guestScrollActiveCat.value = c === '全部' ? (guestSections.value[0]?.cat || '') : c
+  guestScrollLockUntil = Date.now() + 360
+  guestScrollTarget.value = ''
+  nextTick(() => {
+    const first = guestSections.value[0]
+    if (first && c !== '全部') guestScrollTarget.value = first.anchorId
+  })
+}
+
+function onGuestScroll(e: any) {
+  if (state.guestCategory !== '全部' || Date.now() < guestScrollLockUntil) return
+  const st = Number((e && e.detail && e.detail.scrollTop) || 0)
+  const list = guestSecTops.value
+  if (!list.length) return
+  let active = list[0].cat
+  for (let i = 0; i < list.length; i++) {
+    if (st + 80 >= list[i].top) active = list[i].cat
+    else break
+  }
+  if (guestScrollActiveCat.value !== active) guestScrollActiveCat.value = active
+}
+
+const guestSectionsSig = computed<string>(() =>
+  `${state.guestCategory}|` + guestSections.value.map((s) => `${s.cat}:${s.displayMode}:${s.iconUrl}:${s.items.length}`).join('|')
 )
+onMounted(() => {
+  scheduleMeasureSections()
+})
+onUnmounted(() => {
+  guestMeasureSeq++
+  if (guestMeasureTimer) { clearTimeout(guestMeasureTimer); guestMeasureTimer = null }
+})
+watch(guestSectionsSig, () => {
+  scheduleMeasureSections()
+})
+
+function picOf(m: any): string {
+  const raw = m && (m.picUrl || m.image || '')
+  return raw ? img(raw) : ''
+}
+function artCls(m: any, idx: number): string {
+  const k = m && m.tone ? (Number(m.tone) % 5) : (idx % 5)
+  if (k === 1) return 'k63-ord-art-1'
+  if (k === 2) return 'k63-ord-art-2'
+  if (k === 3) return 'k63-ord-art-3'
+  if (k === 4) return 'k63-ord-art-4'
+  return 'k63-ord-art-0'
+}
+function emblemChar(name: string): string {
+  const s = String(name || '').trim()
+  return s ? s.slice(0, 1) : '酒'
+}
+function guestStatusBadge(m: any): string {
+  if (!m) return ''
+  if (m.soldOut) return m.soldOutReason === 'WINDOW' ? (m.windowText || '暂未开售') : '今日售罄'
+  if (m.remainQty != null) return `仅剩 ${m.remainQty}`
+  return ''
+}
 const lastDrink = computed(() => state.menu.find((m: any) => m.id === state.lastGuestDrinkId))
 const cart = computed(() => guestCartTotals() as { entries: any[]; cnt: number; sum: number })
 const cartCnt = computed(() => cart.value.cnt)
@@ -122,7 +302,7 @@ function previewShopImg(url: string) {
       </view>
     </view>
 
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+    <scroll-view id="guest-menu-scroll" scroll-y enhanced :show-scrollbar="false" :scroll-into-view="guestScrollTarget" :scroll-with-animation="true" class="flex-1 overflow-y-auto no-scrollbar" @scroll="onGuestScroll">
       <view class="px-5 space-y-3.5 pb-28">
         <view class="grid grid-cols-3 gap-2">
           <view @click="openFlavorRadarModal()" class="col-span-2 p-3 rounded-2xl card-crimson text-left flex items-center justify-between">
@@ -147,44 +327,186 @@ function previewShopImg(url: string) {
             <view
               v-for="c in cats"
               :key="c"
-              @click="state.guestCategory = c"
-              class="as-btn pb-1.5 text-xs text-center shrink-0"
-              :class="state.guestCategory === c ? 'text-[#F3F4F8] font-semibold border-b border-[#C4253D]' : 'text-[#6A6E80]'"
-            >{{ c }}</view>
+              @click="onPickGuestCat(c)"
+              class="as-btn k63-guest-cat-tab text-center"
+              :class="state.guestCategory === c ? 'text-[#F3F4F8] font-semibold border-b border-[#C4253D]' : (isGuestCatSoft(c) ? 'text-[#CFD6E6]' : 'text-[#6A6E80]')"
+            >
+              <image v-if="catIconOf(c)" :src="img(catIconOf(c))" mode="aspectFill" class="k63-guest-cat-ico" @error="markIconBroken(catIconOf(c))" />
+              <text>{{ c }}</text>
+            </view>
           </view>
         </scroll-view>
 
-        <view class="space-y-3">
-          <view
-            v-for="m in list"
-            :key="m.id"
-            class="pb-3 border-b border-white/[0.06] flex items-center justify-between gap-3"
-            :class="m.soldOut ? 'opacity-45' : ''"
-          >
-            <view @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)" class="min-w-0 flex-1" :class="m.soldOut ? '' : 'cursor-pointer'">
-              <view class="flex items-center gap-1.5">
-                <text class="font-serif-bar text-[15px] text-[#F3F4F8]">{{ m.name }}</text>
-                <text v-if="m.featured" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">主理人推荐</text>
-                <text v-if="m.soldOut" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#8E93A4]">{{ m.soldOutReason === 'WINDOW' ? (m.windowText || '暂未开售') : '今日售罄' }}</text>
-                <text v-else-if="m.remainQty != null" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#CFD6E6]">仅剩 {{ m.remainQty }}</text>
+        <view class="space-y-4">
+          <view v-for="sec in guestSections" :key="sec.cat" :id="sec.anchorId" class="k63-guest-sec" :data-qa="'guest-sec-mode-' + sec.displayMode">
+            <view v-if="state.guestCategory === '全部' || (sec.iconUrl && !brokenIcons[sec.iconUrl])" class="k63-guest-sec-head">
+              <view class="k63-guest-sec-l">
+                <image v-if="sec.iconUrl && !brokenIcons[sec.iconUrl]" :src="img(sec.iconUrl)" mode="aspectFill" class="k63-guest-sec-ico" @error="markIconBroken(sec.iconUrl)" />
+                <text class="k63-guest-sec-title truncate">{{ sec.cat }}</text>
               </view>
-              <view class="text-[10px] text-[#6A6E80] tracking-wide mt-0.5">{{ m.en }}</view>
-              <view class="text-[11px] text-[#8E93A4] mt-1">{{ m.desc }}</view>
-              <view class="flex items-center gap-3 mt-1.5 font-mono-num text-[11px]">
-                <text class="text-[#F3F4F8] text-sm font-medium">{{ fmt(m.price) }}</text>
-                <text v-if="m.abv > 0" class="text-[10px] text-[#6A6E80]">酒感 {{ abvDots(m.abv) }}</text>
-                <text v-if="!m.soldOut" class="text-[10px] text-[#8E93A4]">选规格 ›</text>
+              <text class="k63-guest-sec-cnt font-mono-num shrink-0">{{ sec.items.length }} 款</text>
+            </view>
+
+            <!-- 模式 1：小图（左小图右文卡片） -->
+            <view v-if="sec.displayMode === 1" class="k63-guest-list-sm">
+              <view
+                v-for="(m, idx) in sec.items"
+                :key="m.id"
+                class="k63-guest-card-sm"
+                :class="m.soldOut ? 'opacity-45' : ''"
+              >
+                <view class="k63-guest-thumb-sm" :class="artCls(m, idx)" @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">
+                  <image v-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-guest-img" />
+                  <view v-else class="k63-ord-emblem-sm">
+                    <text class="k63-ord-emblem-ch-sm">{{ emblemChar(m.name) }}</text>
+                  </view>
+                </view>
+                <view class="min-w-0 flex-1 flex flex-col justify-between gap-1.5">
+                  <view @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)" class="min-w-0">
+                    <view class="flex items-center gap-1.5 flex-wrap">
+                      <text class="font-serif-bar text-[14px] text-[#F3F4F8]">{{ m.name }}</text>
+                      <text v-if="m.featured" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">主理人推荐</text>
+                      <text v-if="guestStatusBadge(m)" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08]" :class="m.soldOut ? 'text-[#8E93A4]' : 'text-[#CFD6E6]'">{{ guestStatusBadge(m) }}</text>
+                    </view>
+                    <view v-if="m.desc || m.en" class="text-[10.5px] text-[#8E93A4] truncate mt-0.5">{{ m.desc || m.en }}</view>
+                  </view>
+                  <view class="flex items-center justify-between gap-2">
+                    <view class="flex items-center gap-2 font-mono-num text-[11px] min-w-0" @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">
+                      <text class="text-[#F3F4F8] text-sm font-medium">{{ fmt(m.price) }}</text>
+                      <text v-if="m.abv > 0" class="text-[9.5px] text-[#6A6E80] truncate">{{ abvDots(m.abv) }}</text>
+                    </view>
+                    <view class="shrink-0">
+                      <template v-if="!m.soldOut">
+                        <view v-if="guestMenuQty(m.id) > 0" class="flex items-center gap-2">
+                          <view @click.stop="guestSubCartDefault(m.id)" class="w-7 h-7 rounded-full btn-dark font-mono-num flex items-center justify-center">−</view>
+                          <text class="font-mono-num text-xs">{{ guestMenuQty(m.id) }}</text>
+                          <view @click.stop="guestAddCart(m.id)" class="w-7 h-7 rounded-full btn-silver font-mono-num flex items-center justify-center">+</view>
+                        </view>
+                        <view v-else @click.stop="guestAddCart(m.id)" class="w-7 h-7 rounded-full btn-silver text-base leading-none flex items-center justify-center">+</view>
+                      </template>
+                    </view>
+                  </view>
+                </view>
               </view>
             </view>
-            <view class="shrink-0">
-              <template v-if="!m.soldOut">
-                <view v-if="guestMenuQty(m.id) > 0" class="flex items-center gap-2">
-                  <view @click="guestSubCartDefault(m.id)" class="w-7 h-7 rounded-full btn-dark font-mono-num flex items-center justify-center">−</view>
-                  <text class="font-mono-num text-xs">{{ guestMenuQty(m.id) }}</text>
-                  <view @click="guestAddCart(m.id)" class="w-7 h-7 rounded-full btn-silver font-mono-num flex items-center justify-center">+</view>
+
+            <!-- 模式 2：商品大图（单列通栏大图） -->
+            <view v-else-if="sec.displayMode === 2" class="k63-guest-list-lg">
+              <view
+                v-for="(m, idx) in sec.items"
+                :key="m.id"
+                class="k63-guest-card-lg"
+                :class="m.soldOut ? 'opacity-45' : ''"
+              >
+                <view class="k63-guest-hero-lg" :class="artCls(m, idx)" @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">
+                  <image v-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-guest-img" />
+                  <template v-else>
+                    <view class="k63-ord-art-emblem">
+                      <text class="k63-ord-art-ch">{{ emblemChar(m.name) }}</text>
+                    </view>
+                    <text v-if="m.en" class="k63-ord-art-en font-mono-num">{{ m.en }}</text>
+                  </template>
+                  <text v-if="m.featured" class="k63-guest-badge-l">主理人推荐</text>
+                  <text v-if="guestStatusBadge(m)" class="k63-guest-badge-r">{{ guestStatusBadge(m) }}</text>
                 </view>
-                <view v-else @click="guestAddCart(m.id)" class="w-8 h-8 rounded-full btn-silver text-base leading-none flex items-center justify-center">+</view>
-              </template>
+                <view class="k63-guest-body-lg">
+                  <view @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">
+                    <view class="font-serif-bar text-[15px] text-[#F3F4F8]">{{ m.name }}</view>
+                    <view v-if="m.en" class="text-[10px] text-[#6A6E80] tracking-wide mt-0.5">{{ m.en }}</view>
+                    <view v-if="m.desc" class="text-[11px] text-[#8E93A4] mt-1">{{ m.desc }}</view>
+                  </view>
+                  <view class="flex items-center justify-between gap-2 mt-1">
+                    <view class="flex items-center gap-2.5 font-mono-num text-[11px]" @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">
+                      <text class="text-[#F3F4F8] text-sm font-medium">{{ fmt(m.price) }}</text>
+                      <text v-if="m.abv > 0" class="text-[10px] text-[#6A6E80]">酒感 {{ abvDots(m.abv) }}</text>
+                      <text v-if="!m.soldOut" class="text-[10px] text-[#8E93A4]">选规格 ›</text>
+                    </view>
+                    <view class="shrink-0">
+                      <template v-if="!m.soldOut">
+                        <view v-if="guestMenuQty(m.id) > 0" class="flex items-center gap-2">
+                          <view @click.stop="guestSubCartDefault(m.id)" class="w-7 h-7 rounded-full btn-dark font-mono-num flex items-center justify-center">−</view>
+                          <text class="font-mono-num text-xs">{{ guestMenuQty(m.id) }}</text>
+                          <view @click.stop="guestAddCart(m.id)" class="w-7 h-7 rounded-full btn-silver font-mono-num flex items-center justify-center">+</view>
+                        </view>
+                        <view v-else @click.stop="guestAddCart(m.id)" class="w-8 h-8 rounded-full btn-silver text-base leading-none flex items-center justify-center">+</view>
+                      </template>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 模式 3：两列图（双列图文卡片） -->
+            <view v-else-if="sec.displayMode === 3" class="k63-guest-grid-2">
+              <view
+                v-for="(m, idx) in sec.items"
+                :key="m.id"
+                class="k63-guest-card-2"
+                :class="m.soldOut ? 'opacity-45' : ''"
+              >
+                <view class="k63-guest-hero-2" :class="artCls(m, idx)" @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">
+                  <image v-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-guest-img" />
+                  <template v-else>
+                    <view class="k63-ord-art-emblem">
+                      <text class="k63-ord-art-ch">{{ emblemChar(m.name) }}</text>
+                    </view>
+                  </template>
+                  <text v-if="m.featured" class="k63-guest-badge-l">推荐</text>
+                  <text v-if="guestStatusBadge(m)" class="k63-guest-badge-r">{{ guestStatusBadge(m) }}</text>
+                </view>
+                <view class="k63-guest-body-2">
+                  <view class="min-w-0" @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">
+                    <view class="font-serif-bar text-[13px] text-[#F3F4F8] truncate">{{ m.name }}</view>
+                    <view v-if="m.desc || m.en" class="text-[10px] text-[#8E93A4] truncate mt-0.5">{{ m.desc || m.en }}</view>
+                  </view>
+                  <view class="flex items-center justify-between gap-1">
+                    <text class="font-mono-num text-[#F3F4F8] text-[13px] font-medium truncate min-w-0" @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)">{{ fmt(m.price) }}</text>
+                    <view v-if="!m.soldOut" class="shrink-0">
+                      <view v-if="guestMenuQty(m.id) > 0" class="k63-ord-step">
+                        <view @click.stop="guestSubCartDefault(m.id)" class="k63-ord-sbtn font-mono-num">−</view>
+                        <text class="k63-ord-sqty font-mono-num">{{ guestMenuQty(m.id) }}</text>
+                        <view @click.stop="guestAddCart(m.id)" class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num">+</view>
+                      </view>
+                      <view v-else @click.stop="guestAddCart(m.id)" class="k63-ord-plus font-mono-num">+</view>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 模式 4：无图（经典纯文字精奢列表） -->
+            <view v-else class="k63-guest-list-noimg">
+              <view
+                v-for="m in sec.items"
+                :key="m.id"
+                class="k63-guest-row-noimg"
+                :class="m.soldOut ? 'opacity-45' : ''"
+              >
+                <view @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)" class="min-w-0 flex-1">
+                  <view class="flex items-center gap-1.5 flex-wrap">
+                    <text class="font-serif-bar text-[15px] text-[#F3F4F8]">{{ m.name }}</text>
+                    <text v-if="m.featured" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">主理人推荐</text>
+                    <text v-if="guestStatusBadge(m)" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08]" :class="m.soldOut ? 'text-[#8E93A4]' : 'text-[#CFD6E6]'">{{ guestStatusBadge(m) }}</text>
+                  </view>
+                  <view v-if="m.en" class="text-[10px] text-[#6A6E80] tracking-wide mt-0.5">{{ m.en }}</view>
+                  <view v-if="m.desc" class="text-[11px] text-[#8E93A4] mt-1">{{ m.desc }}</view>
+                  <view class="flex items-center gap-3 mt-1.5 font-mono-num text-[11px]">
+                    <text class="text-[#F3F4F8] text-sm font-medium">{{ fmt(m.price) }}</text>
+                    <text v-if="m.abv > 0" class="text-[10px] text-[#6A6E80]">酒感 {{ abvDots(m.abv) }}</text>
+                    <text v-if="!m.soldOut" class="text-[10px] text-[#8E93A4]">选规格 ›</text>
+                  </view>
+                </view>
+                <view class="shrink-0">
+                  <template v-if="!m.soldOut">
+                    <view v-if="guestMenuQty(m.id) > 0" class="flex items-center gap-2">
+                      <view @click.stop="guestSubCartDefault(m.id)" class="w-7 h-7 rounded-full btn-dark font-mono-num flex items-center justify-center">−</view>
+                      <text class="font-mono-num text-xs">{{ guestMenuQty(m.id) }}</text>
+                      <view @click.stop="guestAddCart(m.id)" class="w-7 h-7 rounded-full btn-silver font-mono-num flex items-center justify-center">+</view>
+                    </view>
+                    <view v-else @click.stop="guestAddCart(m.id)" class="w-8 h-8 rounded-full btn-silver text-base leading-none flex items-center justify-center">+</view>
+                  </template>
+                </view>
+              </view>
             </view>
           </view>
         </view>

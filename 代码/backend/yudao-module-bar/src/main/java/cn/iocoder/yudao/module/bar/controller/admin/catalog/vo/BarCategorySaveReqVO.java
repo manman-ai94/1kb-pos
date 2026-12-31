@@ -17,4 +17,13 @@ public class BarCategorySaveReqVO {
     private Boolean allowQrOrder;
     /** 1.1.2 #8：管理库存可见（默认 true） */
     private Boolean manageStockVisible;
+    /** 1.5.0 #14：分类图标图片 URL（支持已挂靠图、站内相对路径或自有 HTTPS；传空串清空） */
+    @Size(max = 512, message = "图标地址长度不能超过 512")
+    private String iconUrl;
+    /** 1.5.0 #14：新上传的分类图标照片编号（来自 POST /bar/product/photo-upload，保存时由后端挂靠） */
+    private Long iconPhotoId;
+    /** 1.5.0 #14：显式清空分类图标 */
+    private Boolean clearIcon;
+    /** 1.5.0 #15：分类商品展示布局（1=小图 2=商品大图 3=两列图 4=无图，默认 1） */
+    private Integer displayMode;
 }

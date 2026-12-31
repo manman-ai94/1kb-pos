@@ -252,6 +252,10 @@ export interface Category {
   allowSale?: boolean
   allowQrOrder?: boolean
   manageStockVisible?: boolean
+  /** 1.5.0 #14 分类图标图片 URL */
+  iconUrl?: string | null
+  /** 1.5.0 #15 分类商品展示布局：1=小图 2=商品大图 3=两列图 4=无图 */
+  displayMode?: number
 }
 export interface SpecOption {
   name: string

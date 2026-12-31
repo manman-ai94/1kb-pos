@@ -11,6 +11,10 @@ public class BarCategoryRespVO {
     private Boolean allowSale;
     private Boolean allowQrOrder;
     private Boolean manageStockVisible;
+    /** 1.5.0 #14：分类图标图片 URL */
+    private String iconUrl;
+    /** 1.5.0 #15：分类商品展示布局（1=小图 2=商品大图 3=两列图 4=无图） */
+    private Integer displayMode;
     /** 这个分类下有多少款商品 */
     private Long productCount;
 }

@@ -122,15 +122,20 @@ export function setMenu(cats: any[], products: any[]) {
   const s = box()
   const catName: Record<number, string> = {}
   cats.forEach((c) => { catName[c.id] = c.name })
-  s.cats = cats.map((c) => ({
-    id: c.id,
-    name: c.name,
-    sort: c.sort != null ? Number(c.sort) : 0,
-    productCount: c.productCount != null ? Number(c.productCount) : 0,
-    allowSale: c.allowSale !== false,
-    allowQrOrder: c.allowQrOrder !== false,
-    manageStockVisible: c.manageStockVisible !== false,
-  }))
+  s.cats = cats.map((c) => {
+    const dm = Number(c.displayMode || 1)
+    return {
+      id: c.id,
+      name: c.name,
+      sort: c.sort != null ? Number(c.sort) : 0,
+      productCount: c.productCount != null ? Number(c.productCount) : 0,
+      allowSale: c.allowSale !== false,
+      allowQrOrder: c.allowQrOrder !== false,
+      manageStockVisible: c.manageStockVisible !== false,
+      iconUrl: c.iconUrl || '',
+      displayMode: dm >= 1 && dm <= 4 ? dm : 1,
+    }
+  })
   s.products = products.map((p) => {
     const skus = Array.isArray(p.skus) && p.skus.length
       ? p.skus.map((sk: any) => ({

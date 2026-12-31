@@ -69,6 +69,10 @@ public class BarCategoryController {
             if (c.getAllowSale() == null) c.setAllowSale(true);
             if (c.getAllowQrOrder() == null) c.setAllowQrOrder(true);
             if (c.getManageStockVisible() == null) c.setManageStockVisible(true);
+            if (c.getDisplayMode() == null || c.getDisplayMode() < cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO.DISPLAY_SMALL
+                    || c.getDisplayMode() > cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO.DISPLAY_NO_IMG) {
+                c.setDisplayMode(cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO.DISPLAY_SMALL);
+            }
             c.setProductCount(catalogService.countProductByCategory(c.getId()));
         });
         return success(list);

@@ -22,6 +22,7 @@ export const state = reactive({
   selectedItemUid: null,
   highlightedItemUid: null,
   orderMenuCat: '特调',
+  menuCatMeta: {},
   orderDraft: [],
   orderingMode: 'order',
   giftProductIds: null,

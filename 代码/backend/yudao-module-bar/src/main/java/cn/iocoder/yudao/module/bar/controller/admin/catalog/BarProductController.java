@@ -76,8 +76,8 @@ public class BarProductController {
     }
 
     @PostMapping("/photo-upload")
-    @Operation(summary = "1.0.5 Batch 1：上传商品封面/配图（≤4MB，仅 JPG/PNG/WEBP，保存商品时由后端挂靠防图床滥用）")
-    @PreAuthorize("@barPermService.canModule('goods')")
+    @Operation(summary = "1.0.5 Batch 1 & 1.5.0 #14：上传商品配图/分类图标（≤4MB，仅 JPG/PNG/WEBP，保存时由后端挂靠防图床滥用）")
+    @PreAuthorize("@barPermService.canModule('goods', 'category')")
     public CommonResult<PhotoVO> photoUpload(@RequestParam("file") MultipartFile file) throws IOException {
         BarPhotoService.checkSize(file.getSize());
         BarPhotoService.Saved saved = photoService.save(BarPhotoDO.BIZ_PRODUCT, file.getBytes());

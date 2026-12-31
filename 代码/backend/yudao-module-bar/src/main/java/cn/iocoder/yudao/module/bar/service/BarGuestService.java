@@ -146,6 +146,12 @@ public class BarGuestService {
                 Cat x = new Cat();
                 x.setId(c.getId());
                 x.setName(c.getName());
+                x.setIconUrl(c.getIconUrl());
+                int dm = c.getDisplayMode() != null
+                        && c.getDisplayMode() >= BarCategoryDO.DISPLAY_SMALL
+                        && c.getDisplayMode() <= BarCategoryDO.DISPLAY_NO_IMG
+                        ? c.getDisplayMode() : BarCategoryDO.DISPLAY_SMALL;
+                x.setDisplayMode(dm);
                 cats.add(x);
             });
             m.setCategories(cats);
@@ -1191,6 +1197,10 @@ public class BarGuestService {
     public static class Cat {
         private Long id;
         private String name;
+        /** 1.5.0 #14 分类图标图片 URL */
+        private String iconUrl;
+        /** 1.5.0 #15 分类商品展示布局：1=小图 2=商品大图 3=两列图 4=无图 */
+        private Integer displayMode;
     }
 
     @Data

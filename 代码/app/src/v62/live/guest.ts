@@ -22,7 +22,7 @@ export async function enterGuest(token: string) {
   live.who = 'guest'
   G.t = token
   Object.assign(state, {
-    role: 'guest', tab: 'tables', subScreen: null, tables: [], menu: [], menuCats: [], orders: [], lockers: [], liveEvents: [], commissions: [],
+    role: 'guest', tab: 'tables', subScreen: null, tables: [], menu: [], menuCats: [], menuCatMeta: {}, orders: [], lockers: [], liveEvents: [], commissions: [],
     expenses: [], creditTabs: [], auditLogs: [], guestCategory: '全部', guestCart: {}, guestPickupRequested: false, lastGuestDrinkId: null, shopName: '', guestTableId: '', guestShopInfo: null, guestOpenNow: true,
   })
   closeOverlay()
@@ -32,7 +32,18 @@ export async function enterGuest(token: string) {
 export async function refreshGuest() {
   const [m, b, ws, ns] = await Promise.all([Api.guestMenu(G.t), Api.guestBill(G.t), Api.guestWines(G.t).catch(() => [] as any[]), Api.guestNeighbors(G.t).catch(() => [] as any[])])
   const catName: Record<number, string> = {}
-  m.categories.forEach((c) => { catName[c.id] = c.name })
+  const catMeta: Record<string, { id: number; name: string; iconUrl: string; displayMode: number }> = {}
+  m.categories.forEach((c) => {
+    catName[c.id] = c.name
+    const dm = Number((c as any).displayMode || 1)
+    catMeta[c.name] = {
+      id: c.id,
+      name: c.name,
+      iconUrl: (c as any).iconUrl || '',
+      displayMode: dm >= 1 && dm <= 4 ? dm : 1,
+    }
+  })
+  ;(state as any).menuCatMeta = catMeta
   G.canOrder = !!m.canOrder
   ;(state as any).shopName = m.shopName
   ;(state as any).guestShopInfo = m.shopInfo || null
@@ -42,7 +53,7 @@ export async function refreshGuest() {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
     return {
-      id: 'p' + p.id, _id: p.id, cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', price: yuan(p.price),
+      id: 'p' + p.id, _id: p.id, cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', picUrl: (p as any).picUrl || '', picUrls: (p as any).picUrl ? [(p as any).picUrl] : [], price: yuan(p.price),
       soldOut: p.soldOut || (Number((p as any).productType || 0) === 1 && (p as any).comboAvailable === false),
       remainQty: p.remainQty != null ? Number(p.remainQty) : null,
       soldOutReason: p.soldOutReason || null, windowText: p.windowText || null,

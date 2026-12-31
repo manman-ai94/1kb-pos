@@ -14,6 +14,12 @@ import lombok.EqualsAndHashCode;
 @EqualsAndHashCode(callSuper = true)
 public class BarCategoryDO extends BaseDO {
 
+    /** 1.5.0 #15 分类商品展示布局：1=小图 2=商品大图 3=两列图 4=无图 */
+    public static final int DISPLAY_SMALL = 1;
+    public static final int DISPLAY_LARGE = 2;
+    public static final int DISPLAY_TWO_COL = 3;
+    public static final int DISPLAY_NO_IMG = 4;
+
     @TableId
     private Long id;
     /** 分类名 */
@@ -26,5 +32,9 @@ public class BarCategoryDO extends BaseDO {
     private Boolean allowQrOrder;
     /** 1.1.2 #8：管理库存可见（默认 true） */
     private Boolean manageStockVisible;
+    /** 1.5.0 #14：分类图标图片 URL（严禁标 FieldStrategy.ALWAYS，避免 reorder 局部 updateById 误清空） */
+    private String iconUrl;
+    /** 1.5.0 #15：分类商品展示布局（1=小图 2=商品大图 3=两列图 4=无图） */
+    private Integer displayMode;
 
 }

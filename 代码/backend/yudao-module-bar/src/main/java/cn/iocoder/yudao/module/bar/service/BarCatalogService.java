@@ -31,6 +31,9 @@ public class BarCatalogService {
 
     private static final int MAX_PRODUCT_PHOTOS = 6;
 
+    @org.springframework.beans.factory.annotation.Value("${bar.media.allowed-hosts:1kb2027.com}")
+    private String allowedMediaHosts;
+
     @Resource
     private BarCategoryMapper categoryMapper;
     @Resource
@@ -101,8 +104,20 @@ public class BarCatalogService {
 
     // ========== 分类 ==========
 
+    @Transactional(rollbackFor = Exception.class)
     public Long createCategory(BarCategorySaveReqVO reqVO) {
         validateCategoryNameUnique(null, reqVO.getName());
+        if (reqVO.getIconPhotoId() != null && Boolean.TRUE.equals(reqVO.getClearIcon())) {
+            throw invalidParamException("不能同时上传并清空分类图标");
+        }
+        int displayMode = normalizeDisplayMode(reqVO.getDisplayMode(), BarCategoryDO.DISPLAY_SMALL);
+        // 即使传了 iconPhotoId，如同时携带非空 iconUrl 也先跑白名单校验，不静默放过恶意入参
+        if (reqVO.getIconPhotoId() != null && StrUtil.isNotBlank(reqVO.getIconUrl())) {
+            sanitizeCategoryIconUrl(reqVO.getIconUrl(), null);
+        }
+        String cleanIconUrl = (reqVO.getIconPhotoId() == null && !Boolean.TRUE.equals(reqVO.getClearIcon()))
+                ? sanitizeCategoryIconUrl(reqVO.getIconUrl(), null) : null;
+
         BarCategoryDO category = BeanUtils.toBean(reqVO, BarCategoryDO.class);
         category.setId(null);
         // 1.1.3 #4：新增分类未指定序号时自动按现有最大序号 +10 递增，保证按添加先后顺序从小到大展示
@@ -117,13 +132,55 @@ public class BarCatalogService {
         category.setAllowSale(!Boolean.FALSE.equals(reqVO.getAllowSale()));
         category.setAllowQrOrder(!Boolean.FALSE.equals(reqVO.getAllowQrOrder()));
         category.setManageStockVisible(!Boolean.FALSE.equals(reqVO.getManageStockVisible()));
+        category.setIconUrl(cleanIconUrl);
+        category.setDisplayMode(displayMode);
         categoryMapper.insert(category);
+        if (reqVO.getIconPhotoId() != null) {
+            String attachedUrl = photoService.attach(reqVO.getIconPhotoId(), BarPhotoDO.BIZ_PRODUCT, category.getId());
+            categoryMapper.update(null, new LambdaUpdateWrapper<BarCategoryDO>()
+                    .eq(BarCategoryDO::getId, category.getId())
+                    .set(BarCategoryDO::getIconUrl, attachedUrl));
+        }
         return category.getId();
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void updateCategory(BarCategorySaveReqVO reqVO) {
-        BarCategoryDO existing = validateCategoryExists(reqVO.getId());
+        BarCategoryDO existing = reqVO.getId() == null ? null : categoryMapper.selectOne(
+                new LambdaQueryWrapperX<BarCategoryDO>().eq(BarCategoryDO::getId, reqVO.getId()).last("FOR UPDATE"));
+        if (existing == null) {
+            throw exception(CATEGORY_NOT_EXISTS);
+        }
         validateCategoryNameUnique(reqVO.getId(), reqVO.getName());
+        if (reqVO.getIconPhotoId() != null && Boolean.TRUE.equals(reqVO.getClearIcon())) {
+            throw invalidParamException("不能同时上传并清空分类图标");
+        }
+        int displayMode = normalizeDisplayMode(reqVO.getDisplayMode(), existing.getDisplayMode());
+
+        boolean clearIconUrl = false;
+        String finalIconUrl;
+        if (reqVO.getIconPhotoId() != null) {
+            if (StrUtil.isNotBlank(reqVO.getIconUrl())) {
+                sanitizeCategoryIconUrl(reqVO.getIconUrl(), existing.getIconUrl());
+            }
+            // 弱网超时重试幂等兜底：若该照片已挂靠在当前分类上且 iconUrl 匹配，直接沿用防误报“照片没传上”
+            Long attachedRef = photoService.refOf(reqVO.getIconPhotoId(), BarPhotoDO.BIZ_PRODUCT);
+            if (Objects.equals(attachedRef, existing.getId())
+                    && StrUtil.isNotBlank(existing.getIconUrl())
+                    && existing.getIconUrl().startsWith("/bar/photo/view?id=" + reqVO.getIconPhotoId() + "&")) {
+                finalIconUrl = existing.getIconUrl();
+            } else {
+                finalIconUrl = photoService.attach(reqVO.getIconPhotoId(), BarPhotoDO.BIZ_PRODUCT, existing.getId());
+            }
+        } else if (Boolean.TRUE.equals(reqVO.getClearIcon()) || (reqVO.getIconUrl() != null && StrUtil.isBlank(reqVO.getIconUrl()))) {
+            clearIconUrl = true;
+            finalIconUrl = null;
+        } else if (reqVO.getIconUrl() != null) {
+            finalIconUrl = sanitizeCategoryIconUrl(reqVO.getIconUrl(), existing.getIconUrl());
+        } else {
+            finalIconUrl = existing.getIconUrl();
+        }
+
         BarCategoryDO update = BeanUtils.toBean(reqVO, BarCategoryDO.class);
         if (reqVO.getSort() == null) {
             update.setSort(existing.getSort() != null ? existing.getSort() : 0);
@@ -137,7 +194,106 @@ public class BarCatalogService {
         if (reqVO.getManageStockVisible() == null) {
             update.setManageStockVisible(existing.getManageStockVisible() == null || Boolean.TRUE.equals(existing.getManageStockVisible()));
         }
+        update.setDisplayMode(displayMode);
+        update.setIconUrl(finalIconUrl);
         categoryMapper.updateById(update);
+        if (clearIconUrl) {
+            categoryMapper.update(null, new LambdaUpdateWrapper<BarCategoryDO>()
+                    .eq(BarCategoryDO::getId, existing.getId())
+                    .set(BarCategoryDO::getIconUrl, null));
+        }
+    }
+
+    private static int normalizeDisplayMode(Integer mode, Integer fallback) {
+        if (mode == null) {
+            return (fallback != null && fallback >= BarCategoryDO.DISPLAY_SMALL && fallback <= BarCategoryDO.DISPLAY_NO_IMG)
+                    ? fallback : BarCategoryDO.DISPLAY_SMALL;
+        }
+        if (mode < BarCategoryDO.DISPLAY_SMALL || mode > BarCategoryDO.DISPLAY_NO_IMG) {
+            throw invalidParamException("分类商品展示模式仅支持 1~4");
+        }
+        return mode;
+    }
+
+    private boolean isAllowedOwnHttpsHost(String host) {
+        if (StrUtil.isBlank(host)) {
+            return false;
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.endsWith(".")) {
+            h = h.substring(0, h.length() - 1);
+        }
+        String raw = StrUtil.blankToDefault(allowedMediaHosts, "1kb2027.com");
+        for (String part : raw.split(",")) {
+            String d = part.trim().toLowerCase(Locale.ROOT);
+            if (d.startsWith(".")) {
+                d = d.substring(1);
+            }
+            if (d.isEmpty()) {
+                continue;
+            }
+            if (h.equals(d) || h.endsWith("." + d)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 1.5.0 #14：分类图标 URL 强协议与自有域名白名单（防 XSS / 非法外链 / 伪造或绝对地址借图 / 路径穿越） */
+    private String sanitizeCategoryIconUrl(String rawUrl, String existingIconUrl) {
+        String clean = StrUtil.trimToNull(rawUrl);
+        if (clean == null) {
+            return null;
+        }
+        if (clean.length() > 512) {
+            throw invalidParamException("图标地址长度不能超过 512");
+        }
+        for (int i = 0; i < clean.length(); i++) {
+            char ch = clean.charAt(i);
+            if (ch <= 0x20 || ch == 0x7F || Character.isWhitespace(ch) || Character.isISOControl(ch)
+                    || ch == '"' || ch == '\'' || ch == '<' || ch == '>' || ch == '\\' || ch == '`') {
+                throw invalidParamException("图标地址包含非法字符");
+            }
+        }
+        String low = clean.toLowerCase(Locale.ROOT);
+        if (low.startsWith("/bar/photo/")) {
+            if (StrUtil.isNotBlank(existingIconUrl) && clean.equals(existingIconUrl.trim())) {
+                return clean;
+            }
+            throw invalidParamException("图片地址无效，请重新上传");
+        }
+        if (low.startsWith("/static/") || low.startsWith("/demo/")) {
+            if (low.contains("..") || low.contains("//") || low.contains("%2e") || low.contains("%252e")
+                    || low.contains("%2f") || low.contains("%5c")) {
+                throw invalidParamException("图标相对路径不合法");
+            }
+            return clean;
+        }
+        if (low.startsWith("https://")) {
+            try {
+                java.net.URI uri = java.net.URI.create(clean);
+                int port = uri.getPort();
+                if (!"https".equalsIgnoreCase(uri.getScheme())
+                        || uri.getRawUserInfo() != null
+                        || (port != -1 && port != 443)
+                        || StrUtil.isBlank(uri.getHost())
+                        || !isAllowedOwnHttpsHost(uri.getHost())) {
+                    throw invalidParamException("图标地址仅支持本站上传、站内相对路径或自有 HTTPS 域名");
+                }
+                String rawPath = uri.getRawPath();
+                if (rawPath != null) {
+                    String lp = rawPath.toLowerCase(Locale.ROOT);
+                    if (lp.contains("..") || lp.contains("%2e") || lp.contains("%252e")
+                            || lp.contains("%2f") || lp.contains("%5c") || lp.contains("/bar/photo/")) {
+                        throw invalidParamException("图标地址路径不合法");
+                    }
+                }
+                return clean;
+            } catch (IllegalArgumentException e) {
+                throw invalidParamException("图标地址格式不正确");
+            }
+        }
+        throw invalidParamException("图标地址仅支持本站上传、站内相对路径或自有 HTTPS 域名");
     }
 
     public BarCategoryDO getCategory(Long id) {

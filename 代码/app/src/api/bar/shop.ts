@@ -135,6 +135,14 @@ export interface ShopCategoryBody {
   allowSale?: boolean
   allowQrOrder?: boolean
   manageStockVisible?: boolean
+  /** 1.5.0 #14 分类图标图片 URL（清空传空串或配 clearIcon=true） */
+  iconUrl?: string | null
+  /** 1.5.0 #14 新上传的分类图标 photoId（来自 POST /bar/product/photo-upload） */
+  iconPhotoId?: number | null
+  /** 1.5.0 #14 显式清空分类图标 */
+  clearIcon?: boolean
+  /** 1.5.0 #15 分类商品展示布局：1=小图 2=商品大图 3=两列图 4=无图 */
+  displayMode?: number
 }
 export const createShopCategory = (body: ShopCategoryBody) =>
   request<number>('POST', '/bar/category/create', body)

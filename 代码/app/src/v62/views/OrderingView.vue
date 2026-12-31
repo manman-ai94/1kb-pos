@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 左下角为已加购物车按钮（点击展开购物车抽屉可改数/清空）
 // - 右下角并排「落单出吧台票」+ 绯红「结账付款」（#17）
 import { live, submitQuickOrderAndCheckout } from '../live'
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast, openOverlay, closeOverlay } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
@@ -186,19 +186,42 @@ const giftQuotaInfo = computed(() => {
   return { text: `本班剩余赠额 ${fmt(left)} / 总额 ${fmt(cap)}`, over: Math.round(draftTotal.value * 100) > Math.round(left * 100), unlimited: false, left }
 })
 
+const brokenIcons = reactive<Record<string, boolean>>({})
+function markIconBroken(url: string) {
+  if (url) brokenIcons[url] = true
+}
+
+function catMetaOf(cat: string): { iconUrl: string; displayMode: number } {
+  const map = (state as any).menuCatMeta
+  const hit = map && Object.prototype.hasOwnProperty.call(map, cat) ? map[cat] : null
+  if (hit) {
+    const dm = Number(hit.displayMode || 1)
+    return { iconUrl: String(hit.iconUrl || ''), displayMode: dm >= 1 && dm <= 4 ? dm : 1 }
+  }
+  return { iconUrl: '', displayMode: live.on ? 1 : 3 }
+}
+
 const rawCats = computed<string[]>(() => (live.on ? state.menuCats : ['特调', '整瓶', '小食', '团购']))
-// 0.9.0 #8 点单页右侧全分类纵向顺滑排列，下滑自动衔接下一分类并联动左侧高亮
+// 0.9.0 #8 & 1.5.0 #14/#15：点单页右侧全分类纵向顺滑排列，每分类独立透传图标与 4 种展示布局（1=小图 2=商品大图 3=两列图 4=无图）
 const catSections = computed(() =>
   rawCats.value
-    .map((cat, idx) => ({
-      cat,
-      idx,
-      anchorId: 'ord-sec-' + idx,
-      items: filteredMenu.value.filter((m: any) => m.cat === cat),
-    }))
+    .map((cat, idx) => {
+      const meta = catMetaOf(cat)
+      return {
+        cat,
+        idx,
+        anchorId: 'ord-sec-' + idx,
+        iconUrl: meta.iconUrl,
+        displayMode: meta.displayMode,
+        items: filteredMenu.value.filter((m: any) => m.cat === cat),
+      }
+    })
     .filter((s) => s.items.length > 0)
 )
 const cats = computed<string[]>(() => catSections.value.map((s) => s.cat))
+const sectionsLayoutSig = computed<string>(() =>
+  catSections.value.map((s) => `${s.cat}:${s.displayMode}:${s.iconUrl}:${s.items.length}`).join('|')
+)
 
 function exitOrdering() {
   // 0.9.5 #12 未清台时保留同一服务员当前桌购物车；返回后再次进点单自动恢复
@@ -224,18 +247,39 @@ function exitOrdering() {
 }
 const scrollTarget = ref<string>('')
 let scrollLockUntil = 0
+let measureTimer: any = null
+let measureSeq = 0
 const secTops = ref<{ cat: string; top: number }[]>([])
 const inst = getCurrentInstance()
 
-function measureSectionTops() {
+function scheduleMeasureSections() {
+  if (measureTimer) { clearTimeout(measureTimer); measureTimer = null }
+  nextTick(() => {
+    measureTimer = setTimeout(() => {
+      measureTimer = null
+      measureSections()
+    }, 120)
+  })
+}
+
+function measureSections() {
+  const seq = ++measureSeq
   const secs = catSections.value
   if (!secs.length) { secTops.value = []; return }
-  // 兜底按卡片高度估算偏移，确保任意端立即可用
+  // 兜底按各分类展示布局估算高度偏移，确保任意端立即可用
   const fallback: { cat: string; top: number }[] = []
   let acc = 0
   secs.forEach((s) => {
     fallback.push({ cat: s.cat, top: acc })
-    acc += 34 + Math.ceil(s.items.length / 2) * 198 + 12
+    const n = s.items.length
+    const bodyH = s.displayMode === 1
+      ? n * 86
+      : s.displayMode === 2
+        ? n * 234
+        : s.displayMode === 4
+          ? n * 62
+          : Math.ceil(n / 2) * 198
+    acc += 34 + bodyH + 12
   })
   secTops.value = fallback
   try {
@@ -244,6 +288,7 @@ function measureSectionTops() {
     q.select('#ord-right-scroll').scrollOffset(() => {})
     q.selectAll('.k63-ord-sec').boundingClientRect()
     q.exec((res: any) => {
+      if (seq !== measureSeq) return
       if (!Array.isArray(res) || !res[0] || !Array.isArray(res[2]) || !res[2].length) return
       const baseTop = Number(res[0].top) || 0
       const scrollTop = Number((res[1] && res[1].scrollTop) || 0)
@@ -260,16 +305,18 @@ let enteredMode: 'order' | 'gift' | 'store' = 'order'
 onMounted(() => {
   enteredMode = mode.value
   if (cats.value.length && !cats.value.includes(state.orderMenuCat)) state.orderMenuCat = cats.value[0]
-  nextTick(() => setTimeout(measureSectionTops, 120))
+  scheduleMeasureSections()
 })
 onUnmounted(() => {
+  measureSeq++
+  if (measureTimer) { clearTimeout(measureTimer); measureTimer = null }
   if (!isQuickMode.value && enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
   if (state.orderingMode !== 'order') state.orderingMode = 'order'
   state._orderingReturn = null
 })
-watch(() => [catSections.value.length, mode.value], () => {
+watch(() => [sectionsLayoutSig.value, mode.value], () => {
   if (cats.value.length && !cats.value.includes(state.orderMenuCat)) state.orderMenuCat = cats.value[0]
-  nextTick(() => setTimeout(measureSectionTops, 120))
+  scheduleMeasureSections()
 })
 
 function onPickCat(cat: string) {
@@ -413,6 +460,32 @@ function emblemEn(m: any): string {
   return 'BAR'
 }
 
+function itemTypeTag(m: any): string {
+  if (!m) return ''
+  if (m.isGroupPkg) return '团购'
+  if (m.isCombo) return '套餐'
+  if (m.isPromoItem) return '促销'
+  return ''
+}
+
+function itemBadgeText(m: any): string {
+  if (!m) return ''
+  if (isUnavailable(m)) {
+    return (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已售罄'
+  }
+  if (m.isCombo && m.comboDefaultSoldOut) return '需换选'
+  if (hasSwapGroup(m)) return '可换品'
+  const lim = tableLimitOf(m)
+  if (lim > 0) return `限${lim}份`
+  if (m.remainQty != null && mode.value === 'order' && m.minQty && m.minQty > 1) return `剩${m.remainQty}·${m.minQty}起`
+  if (m.remainQty != null) return `剩${m.remainQty}`
+  if (mode.value === 'order' && m.minQty && m.minQty > 1) return `${m.minQty}份起`
+  if (mode.value !== 'store' && (visibleSkusOf(m).length > 1 || (m._recipes && m._recipes.length) || (m.specs && m.specs.length > 1))) {
+    return visibleSkusOf(m).length > 1 ? '多规格' : (m._recipes && m._recipes.length ? '选做法' : '选规格')
+  }
+  return ''
+}
+
 function toggleCartDrawer() {
   if (!draftCount.value && !cartOpen.value) return
   cartOpen.value = !cartOpen.value
@@ -440,19 +513,22 @@ function toggleCartDrawer() {
       <text class="text-[10.5px] text-[#8E95A8]">酒单暂未单独勾选「可存酒」标签，已展示全店非团购酒水供选择</text>
     </view>
 
-    <!-- 主体：左竖分类 + 右双列暗奢大图卡 -->
+    <!-- 主体：左竖分类（含图标）+ 右按分类独立布局渲染（1小图/2大图/3两列图/4无图） -->
     <view class="flex-1 flex overflow-hidden k63-ord-body">
       <view class="k63-ord-cats no-scrollbar">
         <view
-          v-for="c in cats"
-          :key="c"
+          v-for="sec in catSections"
+          :key="sec.cat"
           class="k63-ord-cat"
-          :class="state.orderMenuCat === c ? 'k63-ord-cat-on' : ''"
-          :data-qa="'ord-cat-' + c"
-          @click="onPickCat(c)"
+          :class="state.orderMenuCat === sec.cat ? 'k63-ord-cat-on' : ''"
+          :data-qa="'ord-cat-' + sec.cat"
+          @click="onPickCat(sec.cat)"
         >
-          <view v-if="state.orderMenuCat === c" class="k63-ord-cat-bar"></view>
-          <text>{{ c }}</text>
+          <view v-if="state.orderMenuCat === sec.cat" class="k63-ord-cat-bar"></view>
+          <view class="k63-ord-cat-inner">
+            <image v-if="sec.iconUrl && !brokenIcons[sec.iconUrl]" :src="img(sec.iconUrl)" mode="aspectFill" class="k63-ord-cat-ico" @error="markIconBroken(sec.iconUrl)" />
+            <text class="k63-ord-cat-txt">{{ sec.cat }}</text>
+          </view>
         </view>
       </view>
 
@@ -471,12 +547,139 @@ function toggleCartDrawer() {
             <view class="text-sm font-medium text-[#CFD6E6]">{{ mode === 'gift' ? '当前职位暂无可赠送商品' : '暂无可选商品' }}</view>
             <view class="text-[11px] text-[#7D8498]">{{ mode === 'gift' ? '请联系店主在「工作台 → 职位管理」中勾选本职位可赠送商品' : '请先在酒单中上架酒水' }}</view>
           </view>
-          <view v-for="sec in catSections" :key="sec.cat" :id="sec.anchorId" class="k63-ord-sec">
-            <view class="px-3 pt-2.5 pb-1 flex items-center justify-between">
-              <text class="text-[11px] font-semibold text-[#CFD6E6] tracking-wide">{{ sec.cat }}</text>
-              <text class="text-[10px] text-[#6A6E80] font-mono-num">{{ sec.items.length }} 款</text>
+          <view v-for="sec in catSections" :key="sec.cat" :id="sec.anchorId" class="k63-ord-sec" :data-qa="'ord-sec-mode-' + sec.displayMode">
+            <view class="k63-ord-sec-head">
+              <view class="k63-ord-sec-l">
+                <image v-if="sec.iconUrl && !brokenIcons[sec.iconUrl]" :src="img(sec.iconUrl)" mode="aspectFill" class="k63-ord-sec-ico" @error="markIconBroken(sec.iconUrl)" />
+                <text class="text-[11px] font-semibold text-[#CFD6E6] tracking-wide truncate">{{ sec.cat }}</text>
+              </view>
+              <text class="text-[10px] text-[#6A6E80] font-mono-num shrink-0">{{ sec.items.length }} 款</text>
             </view>
-            <view class="k63-ord-grid">
+
+            <!-- 模式 1：小图（单列左小图右信息） -->
+            <view v-if="sec.displayMode === 1" class="k63-ord-list-sm">
+              <view
+                v-for="(m, idx) in sec.items"
+                :key="m.id"
+                class="k63-ord-card-sm"
+                :class="isUnavailable(m) ? 'k63-ord-card-dim' : ''"
+                :data-qa="'ord-card-' + m.id"
+              >
+                <view class="k63-ord-thumb-sm" :class="artCls(m, idx)" @click="onTapCard(m)">
+                  <image v-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-ord-img" />
+                  <view v-else class="k63-ord-emblem-sm">
+                    <text class="k63-ord-emblem-ch-sm">{{ emblemChar(m.name) }}</text>
+                  </view>
+                </view>
+                <view class="k63-ord-info-sm">
+                  <view class="min-w-0" @click="onTapCard(m)">
+                    <view class="k63-ord-name truncate">{{ m.name }}</view>
+                    <view v-if="m.desc" class="k63-ord-desc truncate">{{ m.desc }}</view>
+                    <view v-if="itemTypeTag(m) || itemBadgeText(m)" class="k63-ord-tags-row">
+                      <text v-if="itemTypeTag(m)" class="k63-ord-tag-grp">{{ itemTypeTag(m) }}</text>
+                      <text v-if="itemBadgeText(m)" :class="isUnavailable(m) ? 'k63-ord-tag-dim' : 'k63-ord-tag-spec'">{{ itemBadgeText(m) }}</text>
+                    </view>
+                  </view>
+                  <view class="k63-ord-foot">
+                    <text class="k63-ord-price font-mono-num">{{ fmt(displayPriceOf(m)) }}{{ visibleSkusOf(m).length > 1 ? '起' : '' }}</text>
+                    <view v-if="!isUnavailable(m)" class="shrink-0">
+                      <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
+                        <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
+                        <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
+                        <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
+                      </view>
+                      <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 模式 2：商品大图（单列通栏大图卡） -->
+            <view v-else-if="sec.displayMode === 2" class="k63-ord-list-lg">
+              <view
+                v-for="(m, idx) in sec.items"
+                :key="m.id"
+                class="k63-ord-card-lg"
+                :class="isUnavailable(m) ? 'k63-ord-card-dim' : ''"
+                :data-qa="'ord-card-' + m.id"
+              >
+                <view class="k63-ord-img-lg" :class="artCls(m, idx)" @click="onTapCard(m)">
+                  <swiper
+                    v-if="picsOf(m).length > 1"
+                    class="k63-ord-img"
+                    circular
+                    indicator-dots
+                    indicator-color="rgba(255,255,255,0.28)"
+                    indicator-active-color="#CFD6E6"
+                  >
+                    <swiper-item v-for="(u, pi) in picsOf(m)" :key="pi">
+                      <image :src="u" mode="aspectFill" class="k63-ord-img" />
+                    </swiper-item>
+                  </swiper>
+                  <image v-else-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-ord-img" />
+                  <template v-else>
+                    <view class="k63-ord-art-emblem">
+                      <text class="k63-ord-art-ch">{{ emblemChar(m.name) }}</text>
+                    </view>
+                    <text class="k63-ord-art-en font-mono-num">{{ emblemEn(m) }}</text>
+                  </template>
+                  <text v-if="itemTypeTag(m)" class="k63-ord-grp-tag">{{ itemTypeTag(m) }}</text>
+                  <text v-if="itemBadgeText(m)" :class="isUnavailable(m) ? 'k63-ord-spec-tag k63-ord-spec-tag-dim' : 'k63-ord-spec-tag'">{{ itemBadgeText(m) }}</text>
+                </view>
+                <view class="k63-ord-info-lg">
+                  <view class="min-w-0" @click="onTapCard(m)">
+                    <view class="k63-ord-name-lg truncate">{{ m.name }}</view>
+                    <view v-if="m.desc" class="k63-ord-desc truncate">{{ m.desc }}</view>
+                  </view>
+                  <view class="k63-ord-foot">
+                    <text class="k63-ord-price font-mono-num">{{ fmt(displayPriceOf(m)) }}{{ visibleSkusOf(m).length > 1 ? '起' : '' }}</text>
+                    <view v-if="!isUnavailable(m)" class="shrink-0">
+                      <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
+                        <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
+                        <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
+                        <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
+                      </view>
+                      <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 模式 4：无图（极简高密纯文字行） -->
+            <view v-else-if="sec.displayMode === 4" class="k63-ord-list-noimg">
+              <view
+                v-for="m in sec.items"
+                :key="m.id"
+                class="k63-ord-card-noimg"
+                :class="isUnavailable(m) ? 'k63-ord-card-dim' : ''"
+                :data-qa="'ord-card-' + m.id"
+              >
+                <view class="k63-ord-noimg-main" @click="onTapCard(m)">
+                  <view class="k63-ord-name truncate">{{ m.name }}</view>
+                  <view v-if="m.desc" class="k63-ord-desc truncate">{{ m.desc }}</view>
+                  <view v-if="itemTypeTag(m) || itemBadgeText(m)" class="k63-ord-tags-row">
+                    <text v-if="itemTypeTag(m)" class="k63-ord-tag-grp">{{ itemTypeTag(m) }}</text>
+                    <text v-if="itemBadgeText(m)" :class="isUnavailable(m) ? 'k63-ord-tag-dim' : 'k63-ord-tag-spec'">{{ itemBadgeText(m) }}</text>
+                  </view>
+                </view>
+                <view class="k63-ord-noimg-r">
+                  <text class="k63-ord-price font-mono-num">{{ fmt(displayPriceOf(m)) }}{{ visibleSkusOf(m).length > 1 ? '起' : '' }}</text>
+                  <view v-if="!isUnavailable(m)" class="shrink-0">
+                    <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
+                      <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
+                      <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
+                      <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
+                    </view>
+                    <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 模式 3：两列图（经典双列图文网格） -->
+            <view v-else class="k63-ord-grid">
               <view
                 v-for="(m, idx) in sec.items"
                 :key="m.id"
@@ -505,17 +708,8 @@ function toggleCartDrawer() {
                     </view>
                     <text class="k63-ord-art-en font-mono-num">{{ emblemEn(m) }}</text>
                   </template>
-                  <text v-if="m.isGroupPkg" class="k63-ord-grp-tag">团购</text>
-                  <text v-else-if="m.isCombo" class="k63-ord-grp-tag">套餐</text>
-                  <text v-else-if="m.isPromoItem" class="k63-ord-grp-tag">促销</text>
-                  <text v-if="isUnavailable(m)" class="k63-ord-spec-tag">{{ (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已售罄' }}</text>
-                  <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-ord-spec-tag">需换选</text>
-                  <text v-else-if="hasSwapGroup(m)" class="k63-ord-spec-tag">可换品</text>
-                  <text v-else-if="tableLimitOf(m) > 0" class="k63-ord-spec-tag">限{{ tableLimitOf(m) }}份</text>
-                  <text v-else-if="m.remainQty != null && mode === 'order' && m.minQty && m.minQty > 1" class="k63-ord-spec-tag">剩{{ m.remainQty }}·{{ m.minQty }}起</text>
-                  <text v-else-if="m.remainQty != null" class="k63-ord-spec-tag">剩{{ m.remainQty }}</text>
-                  <text v-else-if="mode === 'order' && m.minQty && m.minQty > 1" class="k63-ord-spec-tag">{{ m.minQty }}份起</text>
-                  <text v-else-if="mode !== 'store' && (visibleSkusOf(m).length > 1 || (m._recipes && m._recipes.length) || (m.specs && m.specs.length > 1))" class="k63-ord-spec-tag">{{ visibleSkusOf(m).length > 1 ? '多规格' : (m._recipes && m._recipes.length ? '选做法' : '选规格') }}</text>
+                  <text v-if="itemTypeTag(m)" class="k63-ord-grp-tag">{{ itemTypeTag(m) }}</text>
+                  <text v-if="itemBadgeText(m)" :class="isUnavailable(m) ? 'k63-ord-spec-tag k63-ord-spec-tag-dim' : 'k63-ord-spec-tag'">{{ itemBadgeText(m) }}</text>
                 </view>
 
                 <!-- 信息区 + 价格与内联步进器（− N +） -->

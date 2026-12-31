@@ -40,7 +40,7 @@ export async function enterLive() {
     subScreen: null, areaFilter: '全部', statusFilter: 'all',
     activeTableId: null, activeSubBillIdx: 0, selectedItemUid: null, highlightedItemUid: null,
     orderMenuCat: '', orderDraft: [],
-    tables: [], menu: [], menuCats: [], orders: [], lockers: [], commissions: [], liveEvents: [],
+    tables: [], menu: [], menuCats: [], menuCatMeta: {}, orders: [], lockers: [], commissions: [], liveEvents: [],
     expenses: [], creditTabs: [], auditLogs: [],
     teamPerf: [], copilot: [],
     // 2026-12-17：刚进来时每一段先放一份"还在取"的空数（_pending），看板认到它就画灰色占位，不闪 ¥0；后端回来后换成真的

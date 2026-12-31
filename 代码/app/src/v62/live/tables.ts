@@ -506,9 +506,17 @@ export async function refreshMenu() {
   ;(state as any).tableRulesById = trMap
   const catName: Record<number, string> = {}
   const catAllowSale: Record<number, boolean> = {}
+  const catMeta: Record<string, { id: number; name: string; iconUrl: string; displayMode: number }> = {}
   cats.forEach((c) => {
     catName[c.id] = c.name
     catAllowSale[c.id] = (c as any).allowSale !== false
+    const dm = Number((c as any).displayMode || 1)
+    catMeta[c.name] = {
+      id: c.id,
+      name: c.name,
+      iconUrl: (c as any).iconUrl || '',
+      displayMode: dm >= 1 && dm <= 4 ? dm : 1,
+    }
   })
   K.productById = {}
   const list = products.filter((p) => p.status !== 2 && (p as any).allowSale !== false && catAllowSale[p.categoryId] !== false).map((p) => {
@@ -605,6 +613,7 @@ export async function refreshMenu() {
     })
   }
   state.menu = list as any
+  ;(state as any).menuCatMeta = catMeta
   ;(state as any).menuCats = [...cats.filter((c) => (c as any).allowSale !== false).map((c) => c.name).filter((n) => list.some((m) => m.cat === n)), ...(sets.length ? ['团购'] : [])]
   if (!(state as any).menuCats.includes(state.orderMenuCat)) state.orderMenuCat = (state as any).menuCats[0] || ''
 }
