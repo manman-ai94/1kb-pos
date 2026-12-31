@@ -715,7 +715,7 @@ const goPay = (orderId: number) => uni.navigateTo({ url: '/pages/pay/index?order
         <text class="sf-clear-title">待清台 {{ clearCount }} 桌</text>
         <text class="sf-clear-sub">{{ clearSub }}</text>
       </view>
-      <view class="btn btn-ghost tap sf-clear-btn" :class="{ 'is-sure': clearArmed, 'btn-off': busy }" @click="clearAll">{{ clearArmed ? `确认清台 ${clearCount} 桌` : '一键清台' }}</view>
+      <view class="btn btn-ghost tap sf-clear-btn" :class="{ 'is-sure': clearArmed, 'btn-off': busy }" @click="clearAll">{{ clearArmed ? `确认清台 ${clearCount} 桌` : '全部清台' }}</view>
     </view>
     <text v-if="clearError" class="sf-err" :class="{ 'sf-narrow': !r }">{{ clearError }}</text>
 

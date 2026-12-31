@@ -383,7 +383,7 @@ onShow(() => { if (mounted) loadAll() })
           <view class="sc-sec-btn" @click="submitCheck(false)">{{ saving ? '提交中…' : '存待审' }}</view>
           <view class="sc-primary-btn sc-foot-main" @click="submitCheck(true)">{{ saving ? '提交中…' : ('提交并审核 (' + filledCount + ')') }}</view>
         </view>
-        <view v-else class="sc-primary-btn" @click="submitCheck(false)">{{ saving ? '提交中…' : ('提交待审（已录 ' + filledCount + ' 款）') }}</view>
+        <view v-else class="sc-primary-btn" @click="submitCheck(false)">{{ saving ? '提交中…' : ('提交审核 (' + filledCount + ')') }}</view>
       </view>
     </template>
 

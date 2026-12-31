@@ -214,7 +214,7 @@ onUnmounted(() => {
         <text class="ag-logo">1Kb</text>
         <text class="ag-badge">代理商只读分润端</text>
       </view>
-      <view class="ag-sub">仅展示真实通道分润汇总与脱敏门店活跃态</view>
+      <view class="ag-sub">仅展示真实通道分润汇总与门店活跃情况</view>
 
       <view class="ag-mode-row">
         <view class="ag-mode-btn" :class="loginMode === 'pwd' ? 'ag-mode-on' : ''" @click="loginMode = 'pwd'">密码登录</view>
@@ -259,7 +259,7 @@ onUnmounted(() => {
             <view class="ag-k">我的专属裂变邀请码（新店 30 秒开店填此码永久锁绑）</view>
             <view class="ag-invite-code">{{ dash.inviteCode }}</view>
           </view>
-          <view class="ag-copy-pill">一键复制</view>
+          <view class="ag-copy-pill">复制</view>
         </view>
 
         <view class="ag-hero-card">

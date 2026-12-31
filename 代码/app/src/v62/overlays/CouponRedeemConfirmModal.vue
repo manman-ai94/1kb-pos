@@ -277,7 +277,7 @@ function onConfirm() {
       const pid = Number(grouponLinePicked.value[ln.lineIndex] || 0)
       const opt = ln.options.find((o) => o.productId === pid)
       if (!pid || !opt || opt.soldOut) {
-        showToast(ln.options.every((o) => o.soldOut) ? '该可选组商品已全部估清，暂无法核销' : '请为每个可选项目选择一款在售商品', true)
+        showToast(ln.options.every((o) => o.soldOut) ? '该可选组商品已全部沽清，暂无法验券' : '请为每个可选项目选择一款在售商品', true)
         return
       }
       picks.push({ line: ln.lineIndex, productId: pid, quantity: ln.qty })
@@ -326,7 +326,7 @@ function onConfirm() {
       <view class="flex items-start justify-between gap-2 pb-3 border-b border-white/[0.07] shrink-0">
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">
-            {{ grouponSet ? '选择团购套餐明细' : (isVoucher ? '确认抵扣代金券' : '确认核销商品券') }}
+            {{ grouponSet ? '选择团购套餐明细' : (isVoucher ? '确认抵扣代金券' : '确认验商品券') }}
           </view>
           <view class="text-[10.5px] text-[#8E95A8] mt-0.5 truncate">
             {{ grouponSet ? grouponSet.name : (group ? (group.first.productName || (isVoucher ? '代金券' : '商品券')) : '') }}
@@ -380,7 +380,7 @@ function onConfirm() {
             <view v-if="willAutoSettle" class="p-3 rounded-2xl card-crimson space-y-1 text-xs" data-qa="coupon-autosettle-warn">
               <view class="font-medium text-[#F4F6FA]">验券后将自动结账</view>
               <view class="text-[11px] text-[#CFD6E6] leading-relaxed">
-                此订单验券后将自动结账，后结状态将变为已结（复台不恢复后结；若误核需先反结账再撤券）。
+                此订单验券后将自动结账，后结状态将变为已结（反结账不恢复后结；若误验需先反结账再撤券）。
               </view>
             </view>
             <view v-else-if="willKeepOpenSettled" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] space-y-1 text-xs" data-qa="coupon-keepopen-tip">
@@ -419,7 +419,7 @@ function onConfirm() {
                   >
                     <view class="min-w-0">
                       <view class="text-xs text-[#F4F6FA] truncate">{{ it.productName }} ×{{ it.quantity }}</view>
-                      <view v-if="it.soldOut" class="text-[10px] text-[#E5687D]">已估清</view>
+                      <view v-if="it.soldOut" class="text-[10px] text-[#E5687D]">已沽清</view>
                       <view v-else-if="it.remainQty != null" class="text-[10px] text-[#8E95A8] font-mono-num">余 {{ it.remainQty }} 份</view>
                     </view>
                     <view class="text-xs shrink-0" :class="isGroupItemPicked(cg.groupIndex, it.productId) ? 'text-[#F4F6FA] font-semibold' : 'text-[#6A6E80]'">
@@ -471,7 +471,7 @@ function onConfirm() {
                     >
                       <view class="min-w-0">
                         <view class="text-xs text-[#F4F6FA] truncate">{{ it.productName }}{{ it.skuName && it.skuName !== '份' ? ' (' + it.skuName + ')' : '' }}{{ Number(g.groupType) === 3 ? (' ×' + (it.qty || 1)) : '' }}</view>
-                        <view v-if="it.soldOut" class="text-[10px] text-[#E5687D]">已估清</view>
+                        <view v-if="it.soldOut" class="text-[10px] text-[#E5687D]">已沽清</view>
                         <view v-else-if="it.remainQty != null" class="text-[10px] text-[#8E95A8] font-mono-num">余 {{ it.remainQty }} 份</view>
                       </view>
                       <view v-if="Number(g.groupType) === 3 || Number(g.pickQty || 1) === 1" class="text-xs shrink-0" :class="swapItemQty(entry.itemIndex, Number(g.id), Number(it.skuId)) > 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#6A6E80]'">
@@ -508,7 +508,7 @@ function onConfirm() {
                   class="as-btn px-3 py-1.5 rounded-full text-xs"
                   :class="op.soldOut ? 'btn-dark opacity-50' : grouponLinePicked[ln.lineIndex] === op.productId ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'"
                   @click="pickGrouponOption(ln.lineIndex, op.productId, op.soldOut)"
-                >{{ op.name }}{{ op.soldOut ? '(售罄)' : '' }}</view>
+                >{{ op.name }}{{ op.soldOut ? '(沽清)' : '' }}</view>
               </view>
             </view>
           </template>
@@ -522,7 +522,7 @@ function onConfirm() {
           :class="busy ? 'opacity-50' : ''"
           data-qa="coupon-redeem-confirm-ok"
           @click="onConfirm()"
-        >{{ busy ? '处理中…' : grouponSet ? '确认核销' : (isVoucher ? (overflowYuan > 0 ? '确认抵扣(不找零)' : '确认抵扣 ' + qty + ' 张') : '确认核销 ' + qty + ' 张') }}</view>
+        >{{ busy ? '处理中…' : grouponSet ? '确认验券' : (isVoucher ? (overflowYuan > 0 ? '确认抵扣' : '确认抵扣 ' + qty + ' 张') : '确认验券 ' + qty + ' 张') }}</view>
       </view>
     </view>
   </view>

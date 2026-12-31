@@ -99,7 +99,7 @@ const t = computed<any>(() => (isQuickMode.value ? null : state.tables.find((x: 
 const mode = computed<'order' | 'gift' | 'store'>(() => (isQuickMode.value ? 'order' : (state.orderingMode === 'gift' || state.orderingMode === 'store' ? state.orderingMode : 'order')))
 const modeTitle = computed(() => (isQuickMode.value ? '点单' : mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? '选择存酒商品' : '点单'))
 const modeSub = computed(() => {
-  if (isQuickMode.value) return '仅点单模式 · 选完商品直接点击右下角「结账付款」'
+  if (isQuickMode.value) return '仅点单模式 · 选完商品直接点击右下角「去结账」'
   if (mode.value === 'gift') return '仅展示当前职位可赠送商品 · 选完点击右下角「赠送」'
   if (mode.value === 'store') return '仅展示可存酒商品 · 选完点击右下角「存酒」录入客人信息'
   return ((t.value && t.value.subBills[state.activeSubBillIdx] && t.value.subBills[state.activeSubBillIdx].label) || '主单') + ' · 点图选规格与数量'
@@ -471,7 +471,7 @@ function itemTypeTag(m: any): string {
 function itemBadgeText(m: any): string {
   if (!m) return ''
   if (isUnavailable(m)) {
-    return (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已售罄'
+    return (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已沽清'
   }
   if (m.isCombo && m.comboDefaultSoldOut) return '需换选'
   if (hasSwapGroup(m)) return '可换品'
@@ -805,7 +805,7 @@ function toggleCartDrawer() {
           style="min-width:144px;padding:0 24px;"
           data-qa="ord-quick-pay-btn"
           @click="onQuickCheckoutTap()"
-        >结账付款</view>
+        >去结账</view>
       </view>
       <view v-else-if="mode === 'gift'" class="flex-1 flex items-center justify-end">
         <view
@@ -831,13 +831,13 @@ function toggleCartDrawer() {
           :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
           data-qa="ord-submit-btn"
           @click="cartOpen = false; submitOrderDraft()"
-        >落单出吧台票</view>
+        >下单出票</view>
         <view
           class="as-btn k63-ord-btn-pay"
           :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
           data-qa="ord-pay-btn"
           @click="cartOpen = false; submitAndCheckout()"
-        >结账付款</view>
+        >去结账</view>
       </view>
     </view>
   </view>

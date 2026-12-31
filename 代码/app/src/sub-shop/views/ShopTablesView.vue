@@ -297,7 +297,7 @@ function drawMiniPoster(ctx: any, x: number, y: number, w: number, h: number, sh
   }
   ctx.fillStyle = '#F4F6FA'
   ctx.font = `500 ${Math.round(w * 0.048)}px ${FONT}`
-  ctx.fillText('微信扫一扫 · 点酒买单', w / 2, h * 0.88)
+  ctx.fillText('微信扫一扫 · 点酒结账', w / 2, h * 0.88)
   ctx.fillStyle = '#8E95A8'
   ctx.font = `400 ${Math.round(w * 0.032)}px ${FONT}`
   ctx.fillText(drewReal ? '1Kb' : '1Kb · 体验码', w / 2, h * 0.94)
@@ -419,14 +419,14 @@ async function startBatchQrZipExport(targets: any[], shopTitle: string) {
     })
     if (qrCancelFlag.value) return
     if (!resp.ok) {
-      let msg = '打包 ZIP 失败，请重试'
+      let msg = '打包下载失败，请重试'
       try { const j = await resp.json(); if (j && j.msg) msg = String(j.msg) } catch (_) {}
       showToast(msg, true)
       return
     }
     const ct = (resp.headers.get('content-type') || '').toLowerCase()
     if (!ct.includes('zip') && !ct.includes('octet-stream')) {
-      let msg = '打包 ZIP 失败，请重试'
+      let msg = '打包下载失败，请重试'
       try { const j = await resp.json(); if (j && j.msg) msg = String(j.msg) } catch (_) {}
       showToast(msg, true)
       return
@@ -1169,13 +1169,13 @@ async function onRulePrimaryClick() {
             :class="isQrImageMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
             data-qa="shop-table-qr-mode-img"
             @click="!qrExporting && (qrMode = 'image')"
-          >生成图片（存相册）</view>
+          >生成图片</view>
           <view
             class="as-btn py-2 px-2 rounded-xl text-[11px] text-center"
             :class="isQrZipMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
             data-qa="shop-table-qr-mode-zip"
             @click="!qrExporting && (qrMode = 'zip')"
-          >打包 ZIP（发微信/打印）</view>
+          >打包下载</view>
         </view>
 
         <view class="flex items-center justify-between gap-2 pb-2 shrink-0">
@@ -1202,7 +1202,7 @@ async function onRulePrimaryClick() {
         </scroll-view>
 
         <view v-if="qrExporting" class="py-2 px-3 mb-2 rounded-xl bg-white/[0.05] flex items-center justify-between text-xs shrink-0">
-          <text class="text-[#CFD6E6] font-mono-num">{{ isQrZipMode ? ('正在打包 ZIP（共 ' + qrTotalCnt + ' 桌）…') : ('正在导出 ' + qrDoneCnt + '/' + qrTotalCnt + ' · ' + qrCurNo + ' 桌…') }}</text>
+          <text class="text-[#CFD6E6] font-mono-num">{{ isQrZipMode ? ('正在打包下载（共 ' + qrTotalCnt + ' 桌）…') : ('正在导出 ' + qrDoneCnt + '/' + qrTotalCnt + ' · ' + qrCurNo + ' 桌…') }}</text>
           <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#E5687D]" @click="stopQrExport()">停止</view>
         </view>
         <view v-if="qrNeedAuth" class="py-2 px-3 mb-2 rounded-xl bg-white/[0.05] flex items-center justify-between gap-2 text-[10.5px] shrink-0">
@@ -1212,7 +1212,7 @@ async function onRulePrimaryClick() {
 
         <view class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!qrExporting && (qrModalOpen = false)">关闭</view>
-          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="shop-table-qr-export-btn" @click="startBatchQrExport()">{{ qrExporting ? (qrMode === 'zip' ? '打包中…' : '导出中…') : (qrMode === 'zip' ? ('打包 ZIP (' + qrPickedIds.length + ')') : ('生成图片 (' + qrPickedIds.length + ')')) }}</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="shop-table-qr-export-btn" @click="startBatchQrExport()">{{ qrExporting ? (qrMode === 'zip' ? '打包中…' : '导出中…') : (qrMode === 'zip' ? ('打包下载 (' + qrPickedIds.length + ')') : ('生成图片 (' + qrPickedIds.length + ')')) }}</view>
         </view>
 
         <!-- #ifndef H5 -->

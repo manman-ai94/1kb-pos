@@ -324,9 +324,9 @@ export async function shopSetSkuSoldout(body: Api.SetSoldoutBody) {
     if (body.windowMode != null && body.mode == null) {
       showToast(body.windowMode === 1 ? '已开启时段品可售窗口' : '已关闭时段品限制')
     } else if (body.mode === 1) {
-      showToast('已标今日估清 · 次日 06:00 自动恢复')
+      showToast('已标今日沽清 · 次日 06:00 自动恢复')
     } else if (body.mode === 2) {
-      showToast(`已设今日限量 ${body.qty} 份 · 售完自动估清`)
+      showToast(`已设今日限量 ${body.qty} 份 · 售完自动沽清`)
     } else {
       showToast('已恢复正常在售')
     }
@@ -347,7 +347,7 @@ export async function shopBatchSetSoldout(body: { skuIds: number[]; mode: number
       total += Number(await Api.batchSetSoldout({ skuIds: slice, mode: body.mode, qty: body.qty }) || 0)
       committed = true
     }
-    if (body.mode === 1) showToast(`已批量估清 ${total} 个规格`)
+    if (body.mode === 1) showToast(`已批量沽清 ${total} 个规格`)
     else if (body.mode === 2) showToast(`已批量设限量 ${body.qty} 份（${total} 个规格）`)
     else showToast(`已批量恢复在售（${total} 个规格）`)
     await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
@@ -364,7 +364,7 @@ export async function shopClearAllSoldout() {
   live.busy = true
   try {
     const n = await Api.clearAllSoldout()
-    showToast(n > 0 ? `已一键取消 ${n} 项当日估清` : '当前没有当日估清商品')
+    showToast(n > 0 ? `已恢复 ${n} 项当日沽清` : '当前没有当日沽清商品')
     await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
@@ -375,7 +375,7 @@ export async function shopToggleSoldOut(m: any) {
   live.busy = true
   try {
     await Api.soldOut(m.id, !m.soldOut)
-    showToast(m.soldOut ? `已恢复上架《${m.name}》` : `已一键沽清《${m.name}》（客人扫码端同步售罄）`, !m.soldOut)
+    showToast(m.soldOut ? `已恢复上架《${m.name}》` : `已沽清《${m.name}》（客人端同步售罄）`, !m.soldOut)
     await loadShopSoldout()
     refreshMenu().catch(() => {})
   } catch (e) { fail(e); loadShopSoldout() } finally { live.busy = false }

@@ -45,15 +45,15 @@ async function goClosingPoster() {
         </view>
         <view v-if="state.shift.closed || state.shift.pendingAccept" class="p-4 rounded-2xl card-crimson text-xs space-y-2.5">
           <view>
-            <view class="font-semibold text-[#F3F4F8]">待验收交班盲盘单 · {{ state.shift.closedAt }}</view>
+            <view class="font-semibold text-[#F3F4F8]">待验收交班单 · {{ state.shift.closedAt }}</view>
             <view class="text-[11px] text-[#CFD2DC] mt-1 font-mono-num">实点现金 {{ fmt(state.shift.actualCash) }} · 差额 {{ fmt(state.shift.diff) }}</view>
           </view>
-          <view v-if="canAcceptShift" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" @click="onAcceptShift()">{{ state.shift.pendingAccept ? '老板确认验收（签字留痕）' : '老板确认验收 · 开启下一营业班' }}</view>
+          <view v-if="canAcceptShift" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" @click="onAcceptShift()">确认验收</view>
         </view>
         <view v-else-if="justAccepted" class="p-4 rounded-2xl card-metal text-xs space-y-2.5" data-qa="audit-accepted-poster-card">
           <view>
             <view class="font-semibold text-[#E5E8F0]">✓ 交班单已验收留痕</view>
-            <view class="text-[11px] text-[#8E93A4] mt-1">今晚账目已清，顺手生成一张脱敏打烊战报发朋友圈？</view>
+            <view class="text-[11px] text-[#8E93A4] mt-1">今晚账目已清，顺手生成一张隐藏金额的打烊战报发朋友圈？</view>
           </view>
           <view class="flex items-center gap-2">
             <view class="as-btn flex-1 py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="closeOverlay()">稍后再说</view>

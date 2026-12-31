@@ -289,7 +289,7 @@ async function onWxGetPhone(e: any) {
 
 async function onWxClickH5() {
   if (loading.value) return
-  tip('请在微信小程序中使用微信一键登录，网页端请用手机验证码或账号密码登录')
+  tip('请在微信小程序中使用微信登录，网页端请用手机验证码或账号密码登录')
   enterAccountMode()
 }
 

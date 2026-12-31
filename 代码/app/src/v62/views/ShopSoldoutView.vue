@@ -2,7 +2,7 @@
 // 1.0.5 Batch 2 商品估清与时段品主屏：
 // - 每规格独立 3 键：估清（当日售罄）/ 限量（数量估清防超卖）/ 关闭（恢复在售）
 // - 管理层右上角：批量估清 / 一键取消估清；每规格可配「时段品（可售时段）」支持跨午夜
-// - 当日估清与限量次日 06:00 自动复原，0 脆弱定时任务
+// - 当日沽清与限量次日 06:00 自动复原，0 脆弱定时任务
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state, fmt, showToast } from '../core'
@@ -163,12 +163,12 @@ function pickWinTime(which: 's1' | 'e1' | 's2' | 'e2', e: any) {
   else winEnd2.value = v
 }
 const winPreviewText = computed(() => {
-  if (!winEnabled.value) return '未启用时段品（全天按正常/估清规则售卖）'
+  if (!winEnabled.value) return '未启用时段品（全天按正常/沽清规则售卖）'
   const segs = [`${winStart.value || '--:--'}–${winEnd.value || '--:--'}`]
   if (winHasSecond.value && winStart2.value && winEnd2.value) {
     segs.push(`${winStart2.value}–${winEnd2.value}`)
   }
-  return `每天 ${segs.join('、')} 可售，其余时间自动估清`
+  return `每天 ${segs.join('、')} 可售，其余时间自动沽清`
 })
 async function confirmWindowModal() {
   if (!winTargetRow.value) return
@@ -201,7 +201,7 @@ const batchMode = ref(false)
 const pickedSkuIds = ref<number[]>([])
 
 function toggleBatchMode() {
-  if (!isAdmin.value) return showToast('批量估清仅店长/老板可用', true)
+  if (!isAdmin.value) return showToast('批量沽清仅店长/老板可用', true)
   batchMode.value = !batchMode.value
   if (!batchMode.value) pickedSkuIds.value = []
 }
@@ -225,7 +225,7 @@ function pickAllVisible() {
 }
 function submitBatchManual(targetMode: 0 | 1) {
   if (!pickedSkuIds.value.length) return showToast('请先选择商品规格', true)
-  const label = targetMode === 1 ? '批量标为今日估清' : '批量恢复正常在售'
+  const label = targetMode === 1 ? '批量标为今日沽清' : '批量恢复正常在售'
   uni.showModal({
     title: '确认批量操作',
     content: `将对已选 ${pickedSkuIds.value.length} 个商品规格执行「${label}」，确定吗？`,
@@ -241,11 +241,11 @@ function submitBatchManual(targetMode: 0 | 1) {
   })
 }
 function confirmClearAll() {
-  if (!isAdmin.value) return showToast('一键取消估清仅店长/老板可用', true)
+  if (!isAdmin.value) return showToast('恢复全部沽清仅店长/老板可用', true)
   uni.showModal({
-    title: '一键取消当日估清',
-    content: '将清空全店所有当日手动估清与数量限量并恢复在售（时段品规则会保留），确定吗？',
-    confirmText: '一键恢复',
+    title: '恢复全部当日沽清',
+    content: '将清空全店所有当日手动沽清与数量限量并恢复在售（时段品规则会保留），确定吗？',
+    confirmText: '确认恢复',
     success: async (res) => {
       if (!res.confirm) return
       await shopClearAllSoldout()
@@ -254,8 +254,8 @@ function confirmClearAll() {
 }
 
 function reasonBadge(r: any) {
-  if (r.reason === 'MANUAL') return '今日已估清'
-  if (r.reason === 'QTY_ZERO') return '限量已售罄'
+  if (r.reason === 'MANUAL') return '今日已沽清'
+  if (r.reason === 'QTY_ZERO') return '限量已沽清'
   if (r.reason === 'WINDOW') return '非售卖时段'
   if (r.mode === 2 && r.remainQty != null) {
     return r.initQty != null ? `剩 ${r.remainQty}/${r.initQty} 份` : `仅剩 ${r.remainQty} 份`
@@ -277,8 +277,8 @@ function goBackSoldout() {
         <view class="flex items-center gap-2 min-w-0 flex-1">
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="soldout-back" @click="goBackSoldout()">‹</view>
           <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F4F6FA] truncate">商品估清</view>
-            <view class="text-[10px] text-[#8E95A8]">估清 {{ soldoutCnt }} · 限量 {{ qtyCnt }} · 时段品 {{ windowCnt }}</view>
+            <view class="text-sm font-semibold text-[#F4F6FA] truncate">商品沽清</view>
+            <view class="text-[10px] text-[#8E95A8]">沽清 {{ soldoutCnt }} · 限量 {{ qtyCnt }} · 时段品 {{ windowCnt }}</view>
           </view>
         </view>
         <view v-if="isAdmin" class="flex items-center gap-1.5 shrink-0">
@@ -293,7 +293,7 @@ function goBackSoldout() {
             class="as-btn so-top-btn"
             data-qa="soldout-clear-all"
             @click="confirmClearAll()"
-          >一键取消</view>
+          >全部恢复</view>
         </view>
       </view>
     </view>
@@ -314,13 +314,13 @@ function goBackSoldout() {
 
       <view class="k63-sm-chip-row no-scrollbar">
         <view class="k63-sm-chip" :class="statusTab === 0 ? 'k63-sm-chip-on' : ''" @click="statusTab = 0">全部 {{ allRows.length }}</view>
-        <view class="k63-sm-chip" :class="statusTab === 1 ? 'k63-sm-chip-on' : ''" @click="statusTab = 1">已估清 {{ soldoutCnt }}</view>
+        <view class="k63-sm-chip" :class="statusTab === 1 ? 'k63-sm-chip-on' : ''" @click="statusTab = 1">已沽清 {{ soldoutCnt }}</view>
         <view class="k63-sm-chip" :class="statusTab === 2 ? 'k63-sm-chip-on' : ''" @click="statusTab = 2">限量中 {{ qtyCnt }}</view>
         <view class="k63-sm-chip" :class="statusTab === 3 ? 'k63-sm-chip-on' : ''" @click="statusTab = 3">时段品 {{ windowCnt }}</view>
         <view class="k63-sm-chip" :class="statusTab === 4 ? 'k63-sm-chip-on' : ''" @click="statusTab = 4">正常</view>
       </view>
 
-      <view class="text-[10px] so-muted">当日估清与限量次日 06:00 自动复原 · 长期停卖请去商品管理下架</view>
+      <view class="text-[10px] so-muted">当日沽清与限量次日 06:00 自动复原 · 长期停卖请去商品管理下架</view>
     </view>
 
     <!-- 1.1.2 #5：左分类竖列 + 右商品/SKU 列表（零嵌套滚动） -->
@@ -392,19 +392,19 @@ function goBackSoldout() {
               :class="r.mode === 1 ? 'so-act-red' : ''"
               :data-qa="'soldout-manual-' + r.skuId"
               @click.stop="markManual(r)"
-            >{{ r.mode === 1 ? '已估清' : '商品估清' }}</view>
+            >{{ r.mode === 1 ? '已沽清' : '商品沽清' }}</view>
             <view
               class="as-btn flex-1 text-center so-act-btn"
               :class="r.mode === 2 ? 'so-act-silver' : ''"
               :data-qa="'soldout-qty-' + r.skuId"
               @click.stop="openQtyModal(r)"
-            >{{ r.mode === 2 && r.remainQty != null ? `限量(${r.remainQty})` : '数量估清' }}</view>
+            >{{ r.mode === 2 && r.remainQty != null ? `限量(${r.remainQty})` : '数量沽清' }}</view>
             <view
               class="as-btn flex-1 text-center so-act-btn"
               :class="r.mode === 0 ? 'so-act-dim' : 'so-act-restore'"
               :data-qa="'soldout-close-' + r.skuId"
               @click.stop="markRestore(r)"
-            >关闭估清</view>
+            >恢复在售</view>
           </view>
         </view>
 
@@ -419,7 +419,7 @@ function goBackSoldout() {
     <view v-if="batchMode" class="so-batch-bar k64-safe-b" data-qa="soldout-batch-bar">
       <view class="text-xs text-[#CFD6E6]">已选 <text class="font-mono-num font-semibold text-white">{{ pickedSkuIds.length }}</text> 项</view>
       <view class="flex items-center gap-1.5">
-        <view class="as-btn px-3 py-2 rounded-full btn-vapor text-[11px] font-semibold" @click="submitBatchManual(1)">批量估清</view>
+        <view class="as-btn px-3 py-2 rounded-full btn-vapor text-[11px] font-semibold" @click="submitBatchManual(1)">批量沽清</view>
         <view class="as-btn px-3 py-2 rounded-full btn-silver text-[11px] font-semibold" @click="openBatchQtyModal()">批量限量</view>
         <view class="as-btn px-3 py-2 rounded-full btn-dark text-[11px]" @click="submitBatchManual(0)">批量恢复</view>
       </view>
@@ -431,13 +431,13 @@ function goBackSoldout() {
       <view class="so-sheet k63-td-tall flex flex-col overflow-hidden k64-safe-b">
         <view class="flex items-center justify-between mb-3 shrink-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">
-            {{ qtyIsBatch ? `批量数量估清（${pickedSkuIds.length} 项）` : `数量估清 · ${qtyTargetRow ? qtyTargetRow.productName : ''}` }}
+            {{ qtyIsBatch ? `批量数量沽清（${pickedSkuIds.length} 项）` : `数量沽清 · ${qtyTargetRow ? qtyTargetRow.productName : ''}` }}
           </view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="qtyModalOpen = false">✕</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
           <view class="space-y-3 pb-4">
-            <view class="text-[11px] text-[#8E95A8]">设置今日可售份数，点单并发原子扣减、售完自动估清，次日 06:00 自动恢复</view>
+            <view class="text-[11px] text-[#8E95A8]">设置今日可售份数，点单并发扣减、售完自动沽清，次日 06:00 自动恢复</view>
             <view class="flex items-center gap-2">
               <view
                 v-for="p in [3, 5, 10, 20, 50]"
@@ -480,8 +480,8 @@ function goBackSoldout() {
           <view class="space-y-3 pb-4">
             <view class="flex items-center justify-between py-2.5 px-3 rounded-xl" style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
               <view>
-                <view class="text-xs font-medium text-[#F4F6FA]">按可售时段自动估清</view>
-                <view class="text-[10px] text-[#7D8498] mt-0.5">仅所设时段可点单，其余时间自动估清</view>
+                <view class="text-xs font-medium text-[#F4F6FA]">按可售时段自动沽清</view>
+                <view class="text-[10px] text-[#7D8498] mt-0.5">仅所设时段可点单，其余时间自动沽清</view>
               </view>
               <view
                 class="as-btn px-3 py-1 rounded-full text-[11px] font-semibold"

@@ -490,16 +490,16 @@ onUnmounted(() => {
             <text class="ob-lbl">邀请码</text>
             <input v-model="reg.inviteCode" class="ob-input" type="text" maxlength="16" placeholder="选填（渠道代理专属 8 位码）" placeholder-style="color:#545A6C" />
           </view>
-          <view class="ob-cta" @click="doRegister">{{ busy ? '正在初始化门店…' : '立即开店（送 5 天全功能试用）' }}</view>
+          <view class="ob-cta" @click="doRegister">{{ busy ? '正在初始化门店…' : '立即开店' }}</view>
         </view>
 
         <view v-if="step === 2" class="ob-stack">
           <view class="ob-card">
-            <view class="ob-sec-title">AI 拍酒单 / 粘贴酒单（核价后一键建库）</view>
+            <view class="ob-sec-title">拍酒单 / 粘贴酒单快速建库</view>
             <textarea v-model="menuText" class="ob-textarea" placeholder="每行一款：酒名 价格，可用【分类名】分组" placeholder-style="color:#545A6C" />
             <view class="ob-row-btns">
-              <view class="ob-btn-sec" @click="runMenuPreview">AI 解析预览</view>
-              <view v-if="menuItems.length > 0" class="ob-btn-pri" @click="runMenuConfirm">确认一键导入</view>
+              <view class="ob-btn-sec" @click="runMenuPreview">解析预览</view>
+              <view v-if="menuItems.length > 0" class="ob-btn-pri" @click="runMenuConfirm">确认导入</view>
             </view>
             <view v-if="menuItems.length > 0" class="ob-preview-list">
               <view v-for="(it, idx) in menuItems" :key="idx" class="ob-prev-row" :class="it.anomaly ? 'ob-prev-bad' : ''">

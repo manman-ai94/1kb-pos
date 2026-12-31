@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 6.3 服务员亮码请客人扫码买单：照母本 openStaffQrPaySheet(tid) 里 renderOverlay 的那一段原样搬的（白底高对比收款码）。
+// 6.3 服务员亮码请客人扫码结账：照母本 openStaffQrPaySheet(tid) 里 renderOverlay 的那一段原样搬的（白底高对比收款码）。
 // 打开：openOverlay('StaffQrPaySheet', { tid })（logic/tables63.ts 的 openStaffQrPaySheet）。
 // 现金隔离：这里没有任何手工收现的入口，客人要付现金只能"呼吧台"。
 import { computed } from 'vue'
@@ -64,7 +64,7 @@ function onCallCashier() {
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-4">
       <view class="flex items-center justify-between">
         <view>
-          <view class="text-sm font-semibold text-[#F4F6FA]">{{ t.id }} 桌 · 亮码请客人扫码买单</view>
+          <view class="text-sm font-semibold text-[#F4F6FA]">{{ t.id }} 桌 · 亮码请客人扫码结账</view>
           <view class="text-[11px] text-[#9298AA] mt-0.5">客人扫码直进系统通道 · 业绩提成 100% 归属 {{ t.staff || state.currentStaff }}</view>
         </view>
         <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" data-qa="staff-qr-close" @click="openTableDetail(t.id, { keepCashReturn: true, keepClearBoardReturn: true })">✕</view>
@@ -76,8 +76,8 @@ function onCallCashier() {
         <view style="width:152px;height:152px;padding:10px;border-radius:12px;background:#FFFFFF;border:1.5px solid #060609;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">
           <view v-for="(v, i) in QR" :key="i" :style="'background:' + (v ? '#060609' : '#FFFFFF') + ';border-radius:2px;'"></view>
         </view>
-        <view class="text-[11px] font-medium" style="color:#3A3E4A;">微信 / 支付宝扫一扫 · 绑定 {{ t.id }} 桌自动核销</view>
-        <view v-if="live.on && hasSetDue" class="text-[11px] font-medium" style="color:#3A3E4A;" data-qa="staff-qr-set-note">不含团购 {{ qrMasked ? '--' : fmt(state.qrSetDue) }}（交吧台核券）</view>
+        <view class="text-[11px] font-medium" style="color:#3A3E4A;">微信 / 支付宝扫一扫 · 绑定 {{ t.id }} 桌自动入账</view>
+        <view v-if="live.on && hasSetDue" class="text-[11px] font-medium" style="color:#3A3E4A;" data-qa="staff-qr-set-note">不含团购 {{ qrMasked ? '--' : fmt(state.qrSetDue) }}（交吧台验券）</view>
       </view>
 
       <!-- Helium P2-3 & P2-5：无单态/拉取失败/拉取中均严禁暴露可点击付款按钮 -->
@@ -85,8 +85,8 @@ function onCallCashier() {
       <view v-else-if="live.on && state.qrDue == null && state.qrLoadErr" class="as-btn w-full py-3 rounded-full btn-dark text-xs text-center text-[#FF8DA3]" data-qa="staff-qr-retry" @click="loadQrDue(t.id)">应付金额拉取失败 · 点此重试</view>
       <view v-else-if="live.on && state.qrDue == null" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-loading">正在计算应付金额…</view>
       <!-- 该收为 0：没有要扫码付的钱（只剩没核销的团购套餐，或者已经付清了），不出"模拟到账"，写明白 -->
-      <view v-else-if="live.on && !hasNormalDue" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-nothing">{{ hasOverDeposit ? '定金多出 · 请交吧台结清退余款' : hasSetDue ? '只剩团购套餐没核销 · 请交吧台核券' : '这张单现在没有要扫码付的钱' }}</view>
-      <view v-else class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟客人已扫码付款（自动到账）</view>
+      <view v-else-if="live.on && !hasNormalDue" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-nothing">{{ hasOverDeposit ? '定金多出 · 请交吧台结清退余款' : hasSetDue ? '只剩团购套餐未验券 · 请交吧台验券' : '这张单现在没有要扫码付的钱' }}</view>
+      <view v-else class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟扫码到账</view>
 
       <view class="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2">
         <view class="text-[10.5px] text-[#8E93A4]">服务员无手工收现权限 · 现金交吧台</view>

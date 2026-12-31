@@ -483,7 +483,7 @@ onShow(() => {
 
         <view class="od-sh-foot od-foot-row">
           <view class="od-cancel-btn" @click="bindOpen = false">取消</view>
-          <view class="od-add-btn od-flex1" data-qa="out-dept-bind-save" @click="onSaveBind">{{ saving ? '保存中…' : ('保存关联（' + bindSelectedIds.length + ' 款）') }}</view>
+          <view class="od-add-btn od-flex1" data-qa="out-dept-bind-save" @click="onSaveBind">{{ saving ? '保存中…' : ('保存关联 (' + bindSelectedIds.length + ')') }}</view>
         </view>
       </view>
     </view>

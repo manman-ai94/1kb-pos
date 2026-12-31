@@ -105,7 +105,7 @@ onMounted(async () => {
               :class="repayLoadedEmpty ? 'btn-dark opacity-50' : 'btn-silver'"
               :data-qa="'ctm-repay-' + c.id"
               @click="!repayLoadedEmpty && settleCreditTab(c.id)"
-            >核销 {{ hideOrderAmt ? '--' : fmt(c.amt) }}</view>
+            >回款 {{ hideOrderAmt ? '--' : fmt(c.amt) }}</view>
           </view>
         </view>
       </scroll-view>

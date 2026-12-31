@@ -23,7 +23,7 @@ const cur = computed<any>(() => roles.value.find((r: any) => r.id === roleId.val
 const curDesc = computed(() => {
   const r = cur.value
   if (!r) return '还没有可选的岗位'
-  return [r.canCash ? '可收现金/会员' : '仅扫码买单', r.canBooks ? '看营业账本' : '', r.canRefund ? '退单/撤充' : ''].filter(Boolean).join(' · ')
+  return [r.canCash ? '可收现金/会员' : '仅扫码结账', r.canBooks ? '看营业账本' : '', r.canRefund ? '退单/撤充' : ''].filter(Boolean).join(' · ')
 })
 // 做成以后要显示的：账号和临时密码
 const done = ref<any>(null)

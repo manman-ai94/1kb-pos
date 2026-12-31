@@ -235,7 +235,7 @@ function openBillBatches(bill: TableStatusBillRow) {
 }
 
 function billTitleText(bill: TableStatusBillRow): string {
-  if (bill.subBill) return `第 ${bill.turnNo} 轮 · 搭台 #${bill.subNo}`
+  if (bill.subBill) return `第 ${bill.turnNo} 轮 · 拼台 #${bill.subNo}`
   return `第 ${bill.turnNo} 轮开台`
 }
 
@@ -435,7 +435,7 @@ onShow(() => {
                     <text class="ts-tag">{{ tr.areaName }}</text>
                     <text class="ts-tag" :class="tr.settled ? 'ts-tag-settled' : 'ts-tag-unsettled'" :data-qa="'tables-settled-' + tr.tableNo">{{ tableSettleBadge(tr) }}</text>
                     <text v-if="tr.turnoverCount > 0" class="ts-tag ts-tag-turn ts-mono">翻台 ×{{ tr.turnoverCount }}</text>
-                    <text v-if="tr.subOrderCount > 0" class="ts-tag ts-tag-sub">含搭台</text>
+                    <text v-if="tr.subOrderCount > 0" class="ts-tag ts-tag-sub">含拼台</text>
                     <text v-if="tr.mainSittingCount === 0 && tr.prepayPendingAmount > 0" class="ts-tag ts-tag-prep">先付待付</text>
                   </view>
                   <text class="ts-row-meta">营销：{{ tableStaffText(tr) }} · 共 {{ (tr.bills && tr.bills.length) || tr.orderCount }} 轮账单</text>
@@ -489,7 +489,7 @@ onShow(() => {
                 <view class="ts-ord-head-l">
                   <text class="ts-ord-no">{{ billTitleText(bill) }}</text>
                   <text v-if="bill.onTable" class="ts-tag ts-tag-live">在座</text>
-                  <text v-if="bill.subBill" class="ts-tag ts-tag-sub">搭台 #{{ bill.subNo }}</text>
+                  <text v-if="bill.subBill" class="ts-tag ts-tag-sub">拼台 #{{ bill.subNo }}</text>
                   <text class="ts-ord-st" :class="bill.settled ? 'ts-st-ok' : 'ts-st-warn'">{{ bill.statusText }}</text>
                 </view>
                 <text class="ts-ord-time">{{ billTimeText(bill) }}</text>

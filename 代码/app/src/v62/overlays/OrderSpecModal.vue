@@ -213,7 +213,7 @@ function stepSwapItem(g: any, it: any, d: number) {
 }
 const comboMissingText = computed<string>(() => {
   if (!isCombo.value) return ''
-  if (m.value && m.value.comboAvailable === false) return m.value.comboUnavailableReason || '套餐含售罄固定项'
+  if (m.value && m.value.comboAvailable === false) return m.value.comboUnavailableReason || '套餐含已沽清固定项'
   for (const g of swapGroups.value) {
     const pickQty = Math.max(1, Number(g.pickQty) || 1)
     if (Number(g.groupType) === 3) {
@@ -339,7 +339,7 @@ function confirmAdd() {
   if (!m.value) return
   if (isCombo.value) {
     if (m.value.soldOut || m.value.comboAvailable === false) {
-      showToast(m.value.comboUnavailableReason || '该套餐已售罄或不在可售时段', true)
+      showToast(m.value.comboUnavailableReason || '该套餐已沽清或不在可售时段', true)
       return
     }
     if (comboMissingText.value) {
@@ -394,7 +394,7 @@ function confirmAdd() {
     return
   }
   if (pickedSku.value && pickedSku.value.soldOut) {
-    showToast('该规格已售罄或不在可售时段', true)
+    showToast('该规格已沽清或不在可售时段', true)
     return
   }
   // 校验所有必选做法组至少选 1 项
@@ -554,7 +554,7 @@ function confirmAdd() {
                 :class="sk.soldOut ? 'btn-dark opacity-50' : (pickedSku && pickedSku.id === sk.id ? 'btn-silver' : 'btn-dark')"
                 :data-qa="'spec-sku-' + (sk.id || sk.name)"
                 @click="!sk.soldOut && (tmp.specSkuId = sk.id)"
-              >{{ sk.name }} {{ fmt(sk.price) }}{{ sk.soldOut ? (sk.soldOutReason === 'WINDOW' ? ' · 非时段' : ' · 售罄') : (sk.remainQty != null ? ` · 剩${sk.remainQty}` : '') }}</view>
+              >{{ sk.name }} {{ fmt(sk.price) }}{{ sk.soldOut ? (sk.soldOutReason === 'WINDOW' ? ' · 非时段' : ' · 沽清') : (sk.remainQty != null ? ` · 剩${sk.remainQty}` : '') }}</view>
             </view>
           </view>
 

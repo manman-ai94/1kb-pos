@@ -958,7 +958,7 @@ export async function commitReopenTable(orderId: number, tid: string) {
     state.activeSubBillIdx = 0
     openOverlay('TableDetailSheet', {})
     const showName = landed ? landed.id : res.tableNo
-    showToast(res.spawnedTemp ? `原桌已占 · 已生成独立复台「${showName}」` : `${showName} 复台成功`)
+    showToast(res.spawnedTemp ? `原桌已占 · 已反结账至临时桌「${showName}」` : `${showName} 反结账成功`)
   } catch (e) {
     fail(e)
     refreshTables().catch(() => {})
@@ -1053,7 +1053,7 @@ export async function confirmCashDrawerIn(key: number) {
   const tblMasked = !!(row && (state.tables || []).some((t: any) => t && t._amountMasked && ((row.orderId && Number(t._orderId || 0) === Number(row.orderId)) || (rowCardId && String(t.id) === rowCardId))))
   // 1.1.0 Helium P1：严禁在金额脱敏模式下盲确认现金入箱或把脱敏 0 分传给 cashConfirm
   if ((row && row._amountMasked) || tblMasked || (ext && ext.hideOrderAmount)) {
-    showToast('当前账号处于金额脱敏模式，请交未遮罩吧台/老板确认现金入箱', true)
+    showToast('当前隐藏金额，请交吧台或老板确认收现', true)
     return
   }
   const tid = row ? row.tid : ''
@@ -1088,7 +1088,7 @@ export async function simulateGuestQrSettle(tid: string) {
   const preHasSet = !!(state as any).qrHasSetDue || Number((state as any).qrSetDue || 0) > 0
   const preOverDep = !!(state as any).qrHasOverDeposit || ((state as any).qrDue != null && Number((state as any).qrDue) < 0)
   if ((state as any).qrDue != null && !preHasNormal) {
-    return showToast(preOverDep ? '定金多出，请交吧台结清退余款' : preHasSet ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
+    return showToast(preOverDep ? '定金多出，请交吧台结清退余款' : preHasSet ? '这张单只剩团购套餐未验券，请交吧台验券' : `${tid} 现在没有要扫码付的钱`, true)
   }
   live.busy = true
   try {
@@ -1099,7 +1099,7 @@ export async function simulateGuestQrSettle(tid: string) {
     const canPayNow = masked ? !!info.hasNormalDue : got > 0
     if (!canPayNow) {
       const hasSet = masked ? !!info.hasSetDue : (info.setDue || 0) > 0
-      showToast(hasSet ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
+      showToast(hasSet ? '这张单只剩团购套餐未验券，请交吧台验券' : `${tid} 现在没有要扫码付的钱`, true)
       return
     }
     const autoClear = !!(state as any).autoClearAfterPay
@@ -1225,7 +1225,7 @@ export async function reorderOneMore(itemUid: string) {
   if (reqSkuId && Array.isArray(m._skus) && m._skus.length) {
     const matchedSku = m._skus.find((sk: any) => Number(sk.id) === reqSkuId)
     if (!matchedSku || matchedSku.soldOut) {
-      return showToast('原规格已售罄或变更，请进点单页重新选规格', true)
+      return showToast('原规格已沽清或变更，请进点单页重新选规格', true)
     }
   }
   const had = String(it.spec || '').split(' · ')
@@ -1647,13 +1647,13 @@ export async function confirmSubOpenTable(tid: string, goOrder = false) {
 }
 export function mergeSubBills() {
   const tid = state.activeTableId as any, l = K.ordersByNo[tid] || []
-  if (l.length < 2) return showToast('这桌没有搭台子单', true)
-  return tableOp(() => Api.mergeSubs(l[0].id), '已合并全部搭台子单', () => { state.activeSubBillIdx = 0 })
+  if (l.length < 2) return showToast('这桌没有拼台账单', true)
+  return tableOp(() => Api.mergeSubs(l[0].id), '已合并全部拼台账单', () => { state.activeSubBillIdx = 0 })
 }
 export function removeEmptySubBill(idx: number) {
   const o = (K.ordersByNo[state.activeTableId as any] || [])[idx]
   if (!o) return
-  return tableOp(() => Api.cancelOrder(o.id), '已撤除空搭台子单', () => { state.activeSubBillIdx = 0 })
+  return tableOp(() => Api.cancelOrder(o.id), '已取消空拼台', () => { state.activeSubBillIdx = 0 })
 }
 // 单上的酒都付过了（按品分账、扫码已付、全送掉），应收是 0：直接结清，不用走一遍 ¥0 的结账
 export async function finishAlreadyPaidSubBill() {
@@ -1693,7 +1693,7 @@ export async function markPrecheck() {
   const o = ord(tid)
   if (!o || live.busy) return
   live.busy = true
-  try { await Api.setPrecheck(o.id, true); await refreshTables(); closeOverlay(); showToast(`${tid} 已标记待买单`) } catch (e) { fail(e) } finally { live.busy = false }
+  try { await Api.setPrecheck(o.id, true); await refreshTables(); closeOverlay(); showToast(`${tid} 已打预结单`) } catch (e) { fail(e) } finally { live.busy = false }
 }
 export async function claimTableResponsibility(tid: string) {
   const o = ord(tid)
@@ -1865,8 +1865,8 @@ export async function cancelReservation(tid: string, mode: string) {
     await Api.cancelReservation(r.id, forfeit)
     await refreshTables()
     closeOverlay()
-    if (forfeit && r.deposit > 0) showToast(`${tid} 已释台 · 没收定金 ${fmt(yuan(r.deposit))} 计入实收`, true)
-    else showToast(r.deposit > 0 ? `${tid} 已释台 · 定金 ${fmt(yuan(r.deposit))} 请原路退回客人` : `${tid} 已释台`)
+    if (forfeit && r.deposit > 0) showToast(`${tid} 已取消预订 · 没收定金 ${fmt(yuan(r.deposit))} 计入实收`, true)
+    else showToast(r.deposit > 0 ? `${tid} 已取消预订 · 定金 ${fmt(yuan(r.deposit))} 请原路退回客人` : `${tid} 已取消预订`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 
@@ -1978,7 +1978,7 @@ export async function clearTablesBatchNow(tableIds?: number[]) {
     ;(state.tables || []).forEach((t: any) => {
       if (t.status === 'pending_clear') { t.status = 'empty'; t.subBills = []; t.vipHint = '' }
     })
-    showToast('已一键清台')
+    showToast('已全部清台')
     return { clearedTables: 1, clearedOrders: 1, clearedTableNos: [], skipped: [] }
   }
   live.busy = true
@@ -1989,7 +1989,7 @@ export async function clearTablesBatchNow(tableIds?: number[]) {
       const skipTxt = res.skipped.slice(0, 2).map((s) => `${s.tableNo}(${s.reason})`).join('、')
       showToast(`已清 ${res.clearedTables} 桌 · 跳过 ${skipTxt}`, true)
     } else if (res.clearedTables > 0) {
-      showToast(res.clearedTables === 1 && res.clearedTableNos.length ? `${res.clearedTableNos[0]} 已清台` : `已一键清台 ${res.clearedTables} 桌`)
+      showToast(res.clearedTables === 1 && res.clearedTableNos.length ? `${res.clearedTableNos[0]} 已清台` : `已全部清台 ${res.clearedTables} 桌`)
     } else if (res.skipped && res.skipped.length > 0) {
       const s = res.skipped[0]
       showToast(`${s.tableNo} 暂不可清台：${s.reason}`, true)

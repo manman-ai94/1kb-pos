@@ -196,7 +196,7 @@ function fmtFen(fen: number | null | undefined): string {
 }
 
 function channelModeHint(b: any): string {
-  if (b.voucher) return '释放已核销门店代金券并退回会员卡券包 · 不涉渠道实收'
+  if (b.voucher) return '释放已验门店代金券并退回会员卡券包 · 不涉渠道实收'
   if (b.credit) return '作废挂账应收 · 不扣今日实收'
   if (b.groupon) return '系统退券 · 请同步去美团/抖音后台退券'
   if (b.method === 5) return '原比例退回客人会员卡余额'
@@ -301,7 +301,7 @@ async function confirmRefundAllFinal() {
             <text class="font-display text-[24px] font-bold text-[#F4F6FA] leading-none">{{ o.table }}</text>
             <text class="text-xs font-medium text-[#CFD6E6]">订单详情</text>
             <text v-if="orderNo5Text" class="text-[10.5px] font-mono-num text-[#9DA4B8]">单号 {{ orderNo5Text }}</text>
-            <text v-if="o.reversed" class="od-pill-red">已冲回</text>
+            <text v-if="o.reversed" class="od-pill-red">已全退</text>
             <text v-else-if="o.tag" class="od-pill-silver">{{ o.tag }}</text>
           </view>
           <view class="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -411,7 +411,7 @@ async function confirmRefundAllFinal() {
             </view>
 
             <view v-if="canSwitchChannel" class="space-y-1.5">
-              <view class="text-[10px] text-[#8E93A4]">纯现金 / 自定义线下单原位修正（微信 / 支付宝 / 团购 / 会员卡不可直接修改，需走复台或全退）</view>
+              <view class="text-[10px] text-[#8E93A4]">仅现金 / 自定义线下单可直接改收款方式（其余渠道请反结账或整单退款）</view>
               <view v-if="!channels.length" class="text-[10.5px] text-[#6A6E80] py-1">暂无可用目标支付方式</view>
               <view v-else class="flex flex-wrap gap-2 text-xs">
                 <view v-for="ch in channels" :key="(ch.id || ch.k) + '-' + ch.l" class="as-btn px-3.5 py-2 rounded-full text-center" style="min-width:74px;flex:1 0 28%;" :class="(o.realPayLabel || o.pay) === ch.l ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l, ch.id)">{{ ch.l }}</view>
@@ -420,14 +420,14 @@ async function confirmRefundAllFinal() {
 
             <!-- 1.0.2 #6 复台 + 原位全退冲回 -->
             <view v-if="!o.reversed" class="space-y-2" style="padding-top:2px;">
-              <view v-if="live.on && o.canReopenTable" class="as-btn w-full py-2.5 rounded-full od-btn-reopen text-xs font-semibold text-center" data-qa="od-reopen-btn" @click="reopenAsk = true">复台（重新放回桌台续单/调账）</view>
-              <view v-else-if="live.on && o.reopenBlockReason" class="text-center text-[10.5px]" style="color:#6E7588;">不可复台：{{ o.reopenBlockReason }}</view>
+              <view v-if="live.on && o.canReopenTable" class="as-btn w-full py-2.5 rounded-full od-btn-reopen text-xs font-semibold text-center" data-qa="od-reopen-btn" @click="reopenAsk = true">反结账</view>
+              <view v-else-if="live.on && o.reopenBlockReason" class="text-center text-[10.5px]" style="color:#6E7588;">不可反结账：{{ o.reopenBlockReason }}</view>
 
               <view v-if="canRefundAll" class="as-btn w-full py-3 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-xs font-medium text-center" data-qa="od-refund-all-btn" @click="refundStep = 1">
-                原位全退冲回（整单商品全退 · 支付方式原路退回）
+                整单退款
               </view>
             </view>
-            <view v-else class="text-center text-xs text-[#E06478]">该单已冲回并写入风控审计</view>
+            <view v-else class="text-center text-xs text-[#E06478]">该单已全退，已记入风控日志</view>
           </template>
         </view>
       </scroll-view>
@@ -437,16 +437,16 @@ async function confirmRefundAllFinal() {
     <view v-if="reopenAsk" class="od-pop-mask" data-qa="od-reopen-confirm">
       <view class="od-pop-bg" @touchmove.stop.prevent @click="reopenAsk = false"></view>
       <view class="od-pop-box">
-        <view class="text-sm font-semibold text-[#F4F6FA]">确认将 {{ o.table }} 复台？</view>
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认对 {{ o.table }} 反结账？</view>
         <view v-if="o.tag === '签单'" class="od-wine-warn" data-qa="od-reopen-credit-warn">
-          该单含未回款签单，复台将同步撤销签单并恢复挂账人额度，落桌后订单恢复待支付状态。
+          该单含未回款签单，反结账将同步撤销签单并恢复挂账人额度，落桌后恢复未结状态。
         </view>
         <view class="text-xs text-[#9DA4B8] leading-relaxed">
-          复台将冲回上次结清记录并将本单恢复为进行中。若原桌空闲，将直接复回原桌；若原桌已有客人（含原拼台）或今晚已预订，将按顺序自动生成独立临时桌「{{ o.table }}-复1、复2…」。
+          反结账将撤销上次结清记录并将本单恢复为进行中。若原桌空闲，直接放回原桌；若原桌已有客人或今晚已预订，将自动生成临时桌「{{ o.table }}-复1、复2…」。
         </view>
         <view class="grid grid-cols-2 gap-2.5 pt-1">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="reopenAsk = false">取消</view>
-          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" :class="submitting ? 'opacity-50' : ''" data-qa="od-reopen-confirm-ok" @click="confirmReopenNow()">{{ submitting ? '复台中...' : '确认复台' }}</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" :class="submitting ? 'opacity-50' : ''" data-qa="od-reopen-confirm-ok" @click="confirmReopenNow()">{{ submitting ? '处理中…' : '确认反结账' }}</view>
         </view>
       </view>
     </view>
@@ -455,8 +455,8 @@ async function confirmRefundAllFinal() {
     <view v-if="refundStep === 1" class="od-pop-mask" data-qa="od-refund-confirm-1">
       <view class="od-pop-bg" @touchmove.stop.prevent @click="refundStep = 0"></view>
       <view class="od-pop-box">
-        <view class="text-sm font-semibold text-[#F4F6FA]">第 1 次确认 · 核对原位全退冲回</view>
-        <view class="text-[11px] text-[#9DA4B8]">原位全退冲回相当于整单 {{ (o.lines || []).length }} 项商品全退，以下支付方式将全部按原渠道退回：</view>
+        <view class="text-sm font-semibold text-[#F4F6FA]">第 1 次确认 · 核对整单退款</view>
+        <view class="text-[11px] text-[#9DA4B8]">整单 {{ (o.lines || []).length }} 项商品将全部退掉，以下款项按原渠道退回：</view>
         <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-2 text-xs">
           <view v-for="(b, idx) in breakdownRows" :key="idx" style="display:flex;flex-direction:column;gap:2px;">
             <view class="flex items-center justify-between gap-2">
@@ -482,15 +482,15 @@ async function confirmRefundAllFinal() {
       <view class="od-pop-box od-pop-danger">
         <view class="text-sm font-semibold" style="color:#FFE4E9;">第 2 次最终确认 · 不可撤销</view>
         <view class="text-xs leading-relaxed" style="color:#DCE1EC;">
-          确认立即对 <text class="font-display font-bold" style="color:#FFF5F7;">{{ o.table }}</text> 执行原位全退冲回？
+          确认立即对 <text class="font-display font-bold" style="color:#FFF5F7;">{{ o.table }}</text> 执行整单退款？
           <text v-if="totalRefundableYuan > 0"> 本次共退回 <text class="font-mono-num font-bold" style="color:#F08093;">{{ isOrdMasked ? '--' : fmt(totalRefundableYuan) }}</text></text>
           <text v-if="hasVoucherReleaseLine">（退回门店代金券 <text class="font-mono-num font-bold" style="color:#CFD6E6;">{{ isOrdMasked ? '--' : fmt(voucherReleaseYuan) }}</text> 至会员券包）</text>
-          <text v-if="hasCreditVoidLine">（同时作废未回款签单应收）</text>，冲回后将同步扣减今日渠道实收并写入风控审计。
+          <text v-if="hasCreditVoidLine">（同时作废未回款签单应收）</text>，退款后将扣减今日渠道实收并记入风控日志。
         </view>
         <view class="grid grid-cols-2 gap-2.5 pt-1">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="refundStep = 0">再想想</view>
           <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" :class="submitting ? 'opacity-50' : ''" data-qa="od-refund-confirm-2-ok" @click="confirmRefundAllFinal()">
-            {{ submitting ? '冲回中...' : '确认全退冲回' }}
+            {{ submitting ? '退款中…' : '确认退款' }}
           </view>
         </view>
       </view>

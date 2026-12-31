@@ -613,7 +613,7 @@ async function pickUnpaidCancel(mins: number) {
             >
               <view class="wb-duty-l">
                 <view v-if="isBoss && shiftWaiting" class="k63-wb-dot-red"></view>
-                <text class="wb-duty-name">交班盲盘</text>
+                <text class="wb-duty-name">交班对账</text>
               </view>
               <text class="wb-duty-sub" :class="isBoss && shiftWaiting ? 'wb-duty-sub-red' : ''">{{ isBoss && shiftWaiting ? '待验收 ›' : '去交班 ›' }}</text>
             </view>
@@ -863,7 +863,7 @@ async function pickUnpaidCancel(mins: number) {
               <view class="k63-wb-fsec-head k63-wb-fsec-first">
                 <view class="k63-wb-fsec-l">
                   <view class="k63-wb-tick"></view>
-                  <text class="k63-wb-fsec-name">预设卡片（一键展示到工作台）</text>
+                  <text class="k63-wb-fsec-name">预设卡片</text>
                 </view>
                 <text class="font-mono-num k63-wb-fsec-cnt">已开 {{ activePresetCards.length }}/{{ availablePresetCards.length }}</text>
               </view>
@@ -926,7 +926,7 @@ async function pickUnpaidCancel(mins: number) {
           </view>
         </scroll-view>
         <view class="k63-wb-sfoot">
-          <view class="k63-wb-btn-plat" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = false">完成（{{ favItems.length }}/{{ MAX_WB_PINS }}）</view>
+          <view class="k63-wb-btn-plat" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = false">完成</view>
         </view>
       </view>
     </view>

@@ -284,7 +284,7 @@ export function cashCallRows() {
       orderId: c.orderId,
       tid: c.tid,
       sub: c.sub || 0,
-      name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''),
+      name: c.tid + ' 桌' + (c.sub ? ' · 拼台 #' + c.sub : ''),
       staff: c.by,
       guests: c.guests,
       openedAt: c.openedAt,
@@ -332,7 +332,7 @@ export function cashCallRows() {
           orderId: oid,
           tid: t.id,
           sub: sbIdx > 0 ? sbIdx : 0,
-          name: t.id + ' 桌' + (sbIdx > 0 ? ' · 搭台 #' + sbIdx : ''),
+          name: t.id + ' 桌' + (sbIdx > 0 ? ' · 拼台 #' + sbIdx : ''),
           staff: t.staff || '值班',
           guests: t.guests || 2,
           openedAt: t.openedAt || '',
@@ -385,7 +385,7 @@ export function requestCashierForCash(tid) {
   t.status = 'precheck';
   t.cashCall = true;
   closeOverlay();
-  showToast(`已呼叫吧台收银处理 ${t.id} 现金买单（外场无手工收现权限）`, true);
+  showToast(`已呼叫吧台收银处理 ${t.id} 现金结账（外场无手工收现权限）`, true);
 }
 
 // 待收现金面板点"看账单"：打开那张桌的详情，并切到呼吧台的那一张单（搭了台的桌子，不一定是主单）

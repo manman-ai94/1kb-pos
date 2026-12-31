@@ -112,7 +112,7 @@ export const state = reactive({
     { id: 'm4', cat: '特调', name: '白桃乌龙费兹', en: 'White Peach Fizz', price: 68, soldOut: false, featured: false, sales: 15, abv: 1, sweet: 4, fresh: 5, desc: '微醺果香，适合第一杯慢饮', comm: '8%', specs: ['微甜', '零酒精版'] },
     { id: 'm5', cat: '整瓶', name: '麦卡伦 12 年双桶', en: 'Macallan 12Y Double Cask', price: 1280, isBottle: true, soldOut: false, featured: false, sales: 3, abv: 5, sweet: 2, fresh: 1, desc: '雪莉橡木桶陈酿 · 赠配饮与冰桶', comm: '固定 ¥80', specs: ['配苏打水×4+冰桶', '配汤力水×4+冰桶', '纯饮+老冰'] },
     { id: 'm6', cat: '小食', name: '黑松露薯条', en: 'Truffle Fries', price: 48, soldOut: false, featured: false, sales: 14, abv: 0, sweet: 0, fresh: 0, desc: '帕玛森芝士碎与黑松露蛋黄酱', comm: '5%', specs: ['现炸即上', '后上'] },
-    { id: 'm7', cat: '团购', name: '双人微醺特调套餐', en: 'Duo Cocktail Set', price: 128, isGroupPkg: true, platform: '美团', soldOut: false, featured: false, sales: 5, abv: 2, sweet: 3, fresh: 4, desc: '含任选特调×2 + 盐烤坚果×1（团购专享）', comm: '固定 ¥10', specs: ['美团券核销'] }
+    { id: 'm7', cat: '团购', name: '双人特调套餐', en: 'Duo Cocktail Set', price: 128, isGroupPkg: true, platform: '美团', soldOut: false, featured: false, sales: 5, abv: 2, sweet: 3, fresh: 4, desc: '含任选特调×2 + 盐烤坚果×1（团购专享）', comm: '固定 ¥10', specs: ['美团验券'] }
   ],
 
   tables: [
@@ -136,14 +136,14 @@ export const state = reactive({
       id: 'A3', area: '大厅', seats: 6, status: 'occupied', guests: 5, staff: '林夕', openedAt: '22:05', minSpend: 800, deposit: 0, linkedTo: null, vipHint: '',
       subBills: [
         {
-          label: '搭台 #1', partialPaid: 0, partialLogs: [],
+          label: '拼台 #1', partialPaid: 0, partialLogs: [],
           items: [
-            { uid: 'i4', name: '双人微醺特调套餐', spec: '美团券核销', qty: 1, price: 128, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false },
+            { uid: 'i4', name: '双人特调套餐', spec: '美团验券', qty: 1, price: 128, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false },
             { uid: 'i5', name: '烟熏教父', spec: '老冰球', qty: 2, price: 98, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false }
           ]
         },
         {
-          label: '搭台 #2', partialPaid: 0, partialLogs: [],
+          label: '拼台 #2', partialPaid: 0, partialLogs: [],
           items: [
             { uid: 'i6', name: '迷迭香金汤力', spec: '少冰', qty: 2, price: 78, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false }
           ]

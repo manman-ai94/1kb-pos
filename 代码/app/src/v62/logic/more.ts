@@ -37,7 +37,7 @@ export function commitBlindShift(expected) {
   if (isNaN(actual) || tmp.blindCashInput === '') { showToast('请输入实点现金金额', true); return; }
   const diff = actual - expected;
   state.shift.closed = true; state.shift.actualCash = actual; state.shift.diff = diff; state.shift.closedAt = '23:19';
-  state.auditLogs.unshift({ type: 'shift', title: `交班盲盘完成 · 现金差额 ${fmt(diff)}`, sub: `实点 ${fmt(actual)} / 应有 ${fmt(expected)} · ${state.currentStaff}` });
+  state.auditLogs.unshift({ type: 'shift', title: `交班对账完成 · 现金差额 ${fmt(diff)}`, sub: `实点 ${fmt(actual)} / 应有 ${fmt(expected)} · ${state.currentStaff}` });
   closeOverlay();
   showToast(`交班完成 · 现金差额 ${fmt(diff)} 已推老板验收`, diff !== 0);
 }

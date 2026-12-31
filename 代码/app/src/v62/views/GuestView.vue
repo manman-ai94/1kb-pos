@@ -219,7 +219,7 @@ function emblemChar(name: string): string {
 }
 function guestStatusBadge(m: any): string {
   if (!m) return ''
-  if (m.soldOut) return m.soldOutReason === 'WINDOW' ? (m.windowText || '暂未开售') : '今日售罄'
+  if (m.soldOut) return m.soldOutReason === 'WINDOW' ? (m.windowText || '暂未开售') : '已售罄'
   if (m.remainQty != null) return `仅剩 ${m.remainQty}`
   return ''
 }
@@ -306,7 +306,7 @@ function previewShopImg(url: string) {
       <view class="px-5 space-y-3.5 pb-28">
         <view class="grid grid-cols-3 gap-2">
           <view @click="openFlavorRadarModal()" class="col-span-2 p-3 rounded-2xl card-crimson text-left flex items-center justify-between">
-            <view><view class="font-serif-bar text-xs text-[#F3F4F8]">帮我选一杯</view><view class="text-[10px] text-[#8E93A4] mt-0.5">3 秒风味选酒雷达</view></view>
+            <view><view class="font-serif-bar text-xs text-[#F3F4F8]">帮我选一杯</view><view class="text-[10px] text-[#8E93A4] mt-0.5">按口味挑酒，3 秒选好</view></view>
             <text class="text-xs text-[#E06478]">›</text>
           </view>
           <view @click="openCrossTableGiftModal()" class="p-3 rounded-2xl card-metal text-left flex flex-col justify-between">
@@ -319,7 +319,7 @@ function previewShopImg(url: string) {
             <view class="text-[10px] text-[#8E93A4]">刚才喝过</view>
             <view class="font-serif-bar text-xs text-[#F3F4F8] truncate mt-0.5">{{ lastDrink.name }} · {{ fmt(lastDrink.price) }}</view>
           </view>
-          <view @click="guestAddCart(lastDrink.id)" class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0 text-center">一键续杯</view>
+          <view @click="guestAddCart(lastDrink.id)" class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0 text-center">再来一杯</view>
         </view>
 
         <scroll-view scroll-x enhanced enable-flex :show-scrollbar="false" class="w-full whitespace-nowrap border-b border-white/[0.06] no-scrollbar">

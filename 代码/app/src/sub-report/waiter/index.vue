@@ -608,7 +608,7 @@ onShow(() => {
                         <text class="wp-mini" :class="it.commissionable ? 'wp-mini-ok' : 'wp-mini-no'">{{ it.commTag }}</text>
                         <text v-if="detailData.showCommission && (it.fixedCommission || 0) > 0" class="wp-mini wp-mini-fix wp-mono">固定提成 {{ money(it.fixedCommission) }}</text>
                       </view>
-                      <text class="wp-d-imeta wp-mono">单号 {{ it.orderNo }}{{ it.subNo > 0 ? (' · 搭台#' + it.subNo) : '' }} · {{ it.settled ? '已结清' : '在座未结' }}{{ it.orderedAt ? (' · ' + fmtTimeHm(it.orderedAt)) : '' }}</text>
+                      <text class="wp-d-imeta wp-mono">单号 {{ it.orderNo }}{{ it.subNo > 0 ? (' · 拼台#' + it.subNo) : '' }} · {{ it.settled ? '已结清' : '在座未结' }}{{ it.orderedAt ? (' · ' + fmtTimeHm(it.orderedAt)) : '' }}</text>
                     </view>
                     <view class="wp-d-ir wp-mono">
                       <text class="wp-d-iamt">{{ money(it.netAmount) }}</text>

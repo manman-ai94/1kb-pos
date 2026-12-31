@@ -304,7 +304,7 @@ export function buildDiagnosticBundle(latencyMs: number | null, netOk: boolean):
   const localTs = `${nowD.getFullYear()}-${p2(nowD.getMonth() + 1)}-${p2(nowD.getDate())} ${p2(nowD.getHours())}:${p2(nowD.getMinutes())}:${p2(nowD.getSeconds())} (${tzStr})`
   const roleText = me.owner ? (view.ownSwitch && !me.ownDevice ? 'owner(public-lock)' : 'owner') : (me.perms && me.perms.positionName) || 'staff'
   const lines = [
-    '【1Kb 脱敏运行诊断】',
+    '【1Kb 运行诊断信息】',
     `版本: ${getAppVersionLabel()}`,
     `门店短号: S#${me.shopId || 0} | 角色: ${roleText}${me.readOnly ? ' (只读)' : ''}`,
     `设备: ${sysText} (${device.pad ? '平板' : '手机'})`,

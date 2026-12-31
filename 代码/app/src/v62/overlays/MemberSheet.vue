@@ -1128,7 +1128,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
               <view v-if="pg.comboSummary" class="text-[9.5px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;line-height:1.35;">含：{{ pg.comboSummary }}</view>
               <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }}</view>
             </view>
-            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCouponGroup(pg)">{{ redeemingBusy ? '核销中' : '核销' }}</view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCouponGroup(pg)">{{ redeemingBusy ? '验券中' : '验券' }}</view>
           </view>
         </view>
 
@@ -1181,7 +1181,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           </view>
           <view v-if="smsHint" class="k63-sms-tip font-mono-num" @click="smsCode = smsHint">
             <text>体验期测试验证码：{{ smsHint }}</text>
-            <text class="underline shrink-0">一键填入</text>
+            <text class="underline shrink-0">自动填入</text>
           </view>
         </template>
         <view v-else-if="picked" class="flex items-center justify-between px-1">
@@ -1309,7 +1309,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
 
       <view class="px-5 pt-3 pb-6 border-t border-white/[0.06] shrink-0 k64-safe-b">
         <view v-if="paying" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && !splitValidationError && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
-        <view v-else-if="cardOnlyMode" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="fullPhone ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-open-card-confirm" @click="fullPhone && !live.busy && openCardOnly()">{{ fullPhone ? ('确认仅办卡（' + (canPickHighLevel ? openLevelCode : 'V0') + '）') : '请先在上方输入 11 位手机号' }}</view>
+        <view v-else-if="cardOnlyMode" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="fullPhone ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-open-card-confirm" @click="fullPhone && !live.busy && openCardOnly()">{{ fullPhone ? '确认办卡' : '请先输入 11 位手机号' }}</view>
         <view v-else class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '请填写充值金额' }}</view>
       </view>
 
@@ -1318,7 +1318,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         <view class="absolute inset-0 bg-black/80" @click="skipTopupRedeem()"></view>
         <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.14] p-5 space-y-3 k64-safe-b">
           <view class="text-sm font-semibold text-[#F4F6FA]">充值已到账 · 是否立即验券出单？</view>
-          <view class="text-[11px] text-[#8E95A8]">本次充值获赠 {{ topupRedeemCoupons.length }} 张商品券，确认将自动核销出单（暂不核销则保留在会员券包）：</view>
+          <view class="text-[11px] text-[#8E95A8]">本次充值获赠 {{ topupRedeemCoupons.length }} 张商品券，确认将自动验券出单（暂不验券则留在会员券包）：</view>
           <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-1.5" style="max-height:130px;overflow-y:auto;">
             <view v-for="cp in topupRedeemCoupons" :key="'tr-' + cp.id" class="flex items-center justify-between text-xs">
               <text class="text-[#F4F6FA] truncate">{{ cp.productName }}</text>
@@ -1338,8 +1338,8 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             </view>
           </view>
           <view class="grid grid-cols-2 gap-2 pt-1">
-            <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="topup-redeem-skip" @click="skipTopupRedeem()">暂不核销，留存券包</view>
-            <view class="as-btn py-2.5 rounded-full text-xs text-center font-medium" :class="topupRedeemTable && !topupRedeemBusy ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="topup-redeem-confirm" @click="confirmTopupRedeem()">{{ topupRedeemBusy ? '出单中...' : '确认验券出单' }}</view>
+            <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="topup-redeem-skip" @click="skipTopupRedeem()">留存券包</view>
+            <view class="as-btn py-2.5 rounded-full text-xs text-center font-medium" :class="topupRedeemTable && !topupRedeemBusy ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="topup-redeem-confirm" @click="confirmTopupRedeem()">{{ topupRedeemBusy ? '出单中…' : '确认验券' }}</view>
           </view>
         </view>
       </view>

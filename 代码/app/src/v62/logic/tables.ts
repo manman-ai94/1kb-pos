@@ -343,9 +343,9 @@ export function cancelReservation(tid, mode) {
   if (mode === 'forfeit' && dep > 0) {
     adjustRevenue('wx', dep, 0);
     state.auditLogs.unshift({ type: 'void', title: `${tid} 预订爽约 · 没收定金 ${fmt(dep)}`, sub: `${t.reserveName} · 已并入实收 · 刚刚` });
-    showToast(`${tid} 已释台 · 没收定金 ${fmt(dep)} 计入实收`, true);
+    showToast(`${tid} 已取消预订 · 没收定金 ${fmt(dep)} 计入实收`, true);
   } else {
-    showToast(`${tid} 已释台 · 定金 ${fmt(dep)} 原路退回`);
+    showToast(`${tid} 已取消预订 · 定金 ${fmt(dep)} 原路退回`);
   }
   t.status = 'empty'; t.deposit = 0; t.guests = 0; t.reserveName = ''; t.vipHint = '';
   closeOverlay();
@@ -440,7 +440,7 @@ export function finishAlreadyPaidSubBill() {
     const label = sbCur ? sbCur.label : '子单';
     t.subBills.splice(state.activeSubBillIdx, 1);
     state.activeSubBillIdx = 0;
-    showToast(`${t.id} · ${label} 已付清结束（其余搭台继续在座）`);
+    showToast(`${t.id} · ${label} 已付清结束（其余拼台继续在座）`);
     renderTableDetailSheet();
   } else {
     unlinkPartnerSafely(t);
@@ -457,7 +457,7 @@ export function removeEmptySubBill(idx) {
   if (!t || t.subBills.length <= 1 || t.subBills[idx].items.length > 0) return;
   t.subBills.splice(idx, 1);
   state.activeSubBillIdx = 0;
-  showToast('已撤除空搭台子单');
+  showToast('已取消空拼台');
   renderTableDetailSheet();
 }
 
@@ -827,7 +827,7 @@ export async function openReopenTableModal(tid) {
       }));
   }
   if (!candidates.length) {
-    showToast(`${tid} 当营业日没有可复台账单`, true);
+    showToast(`${tid} 当营业日没有可反结账账单`, true);
     return;
   }
   openOverlay('ReopenTableModal', { tid, candidates });
@@ -871,7 +871,7 @@ export async function commitReopenTable(candidate, tid) {
   state.activeTableId = targetId;
   state.activeSubBillIdx = 0;
   openOverlay('TableDetailSheet', {});
-  showToast(isBusy ? `原桌已占 · 已生成独立复台「${targetId}」` : `${targetId} 复台成功`);
+  showToast(isBusy ? `原桌已占 · 已反结账至临时桌「${targetId}」` : `${targetId} 反结账成功`);
 }
 
 export function declineCrossTableGift(itemUid) {
@@ -1143,7 +1143,7 @@ export function mergeSubBills() {
   const sumPartial = t.subBills.reduce((s, sb) => s + (sb.partialPaid || 0), 0);
   t.subBills = [{ label: '主单', partialPaid: sumPartial, partialLogs: [], items: allItems }];
   state.activeSubBillIdx = 0;
-  showToast('已合并全部搭台子单');
+  showToast('已合并全部拼台账单');
   renderTableDetailSheet();
 }
 
@@ -1151,7 +1151,7 @@ export function markPrecheck() {
   if (live.on) return L.markPrecheck();
   const t = state.tables.find(x => x.id === state.activeTableId);
   t.status = 'precheck'; closeOverlay();
-  showToast(`${t.id} 已标记待买单`);
+  showToast(`${t.id} 已打预结单`);
 }
 
 export function cancelActiveTable() {

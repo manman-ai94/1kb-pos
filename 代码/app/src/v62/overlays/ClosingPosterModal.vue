@@ -22,7 +22,7 @@ const rankLine = computed(() => {
   if (guests > 0) return `第 ${n} 个营业夜 · 为 ${guests} 位熟客留住好酒`
   return `第 ${n} 个营业夜 · 今夜顺利打烊，明晚见`
 })
-const savePoster = () => { if (live.on) return notYet('保存成图片'); closeOverlay(); showToast('已保存脱敏战报海报至相册') }
+const savePoster = () => { if (live.on) return notYet('保存成图片'); closeOverlay(); showToast('已保存战报海报至相册') }
 </script>
 
 <template>
@@ -33,7 +33,7 @@ const savePoster = () => { if (live.on) return notYet('保存成图片'); closeO
       <view class="laser-line"></view>
       <view>
         <view class="font-mono-num text-4xl font-medium silver-text">{{ totalCups }} 份</view>
-        <view class="text-xs text-[#CFD2DC] mt-1">今夜送出微醺 · 金额已自动脱敏</view>
+        <view class="text-xs text-[#CFD2DC] mt-1">今晚收工 · 金额已隐藏</view>
       </view>
       <view class="p-3 rounded-xl bg-black/30 text-[11px] text-[#CFD6E6] space-y-1">
         <view>今晚最受欢迎 · {{ live.on ? (top && top.sales > 0 ? top.name : '还没开张') : ((top && top.name) || '迷迭香金汤力') }}</view>

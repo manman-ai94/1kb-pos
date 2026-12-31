@@ -40,8 +40,8 @@ function goDailyClose() {
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-4">
       <view class="flex items-center justify-between">
         <view>
-          <view class="text-sm font-semibold">交班盲盘对账</view>
-          <view class="text-[10px] text-[#8E93A4] mt-0.5">录入实点前隐藏应有现金 · 防止凑数</view>
+          <view class="text-sm font-semibold">交班对账</view>
+          <view class="text-[10px] text-[#8E93A4] mt-0.5">先点现金再核账，防凑数</view>
         </view>
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="closeBlindModal()">✕</view>
       </view>
@@ -56,7 +56,7 @@ function goDailyClose() {
       </view>
       <view class="flex items-center gap-2.5">
         <view v-if="canGoEod" class="as-btn shrink-0 px-5 py-3.5 rounded-full btn-silver text-xs text-center" data-qa="shift-go-eod" @click="goDailyClose()">日结</view>
-        <view class="as-btn flex-1 py-3.5 rounded-full btn-vapor text-xs text-center" @click="commitBlindShift(expectedCash)">确认交班并推送老板验收</view>
+        <view class="as-btn flex-1 py-3.5 rounded-full btn-vapor text-xs text-center" @click="commitBlindShift(expectedCash)">确认交班</view>
       </view>
     </view>
   </view>

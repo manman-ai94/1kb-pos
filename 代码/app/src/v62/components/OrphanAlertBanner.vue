@@ -51,7 +51,7 @@ function confirmRefund(row: Api.PayOrphan) {
   const tbl = row.tableNo ? `${row.tableNo}桌 ` : ''
   // 2A 细化：一键原路退回前必须弹出二次确认，且微信 showModal 按钮文案严守 ≤4 字
   uni.showModal({
-    title: '确认原路退回孤儿单？',
+    title: '确认退回该笔款项？',
     content: `${tbl}${amtText}（通道已扣款但本地未入账）。请先核实该笔未在线下补记，确认后将原路退回客人账户。`,
     confirmText: '确认退回',
     cancelText: '再想想',
@@ -109,7 +109,7 @@ defineExpose({ reload: loadOrphans })
       <view class="flex items-center gap-2 min-w-0">
         <view class="rounded-full shrink-0" style="width:8px;height:8px;background:#C4253D;" />
         <text class="text-xs font-semibold truncate" style="color:#F5C2CA;">
-          异常收款告警 · {{ orphans.length }} 笔通道已付未入账（孤儿单）
+          有 {{ orphans.length }} 笔已付款未入账，请核对
         </text>
       </view>
       <text class="text-xs shrink-0 ml-2" style="color:#CFD6E6;">{{ expanded ? '收起' : '去处理 ›' }}</text>

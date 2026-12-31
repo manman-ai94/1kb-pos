@@ -90,10 +90,10 @@ function onTapClearAll() {
   const nos = clearable.value.slice(0, 6).map((x) => x.tableNo).join('、')
   const suffix = clearable.value.length > 6 ? ` 等 ${clearable.value.length} 桌` : ''
   uni.showModal({
-    title: `一键清台（${ids.length} 桌）`,
+    title: `全部清台（${ids.length} 桌）`,
     content: `将一次性清空以下已结清桌台：${nos}${suffix}。有未结订单或待审的桌台会自动跳过。`,
     cancelText: '再想想',
-    confirmText: '一键清台',
+    confirmText: '全部清台',
     success: async (r) => {
       if (!r.confirm) return
       busy.value = true
@@ -163,7 +163,7 @@ onMounted(() => {
             :hover-stay-time="70"
             data-qa="wcb-clear-all"
             @click="onTapClearAll()"
-          >一键清台{{ clearCount > 0 ? ' (' + clearCount + ')' : '' }}</view>
+          >全部清台{{ clearCount > 0 ? ' (' + clearCount + ')' : '' }}</view>
         </view>
       </view>
 

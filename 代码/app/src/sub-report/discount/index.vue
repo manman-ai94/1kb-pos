@@ -57,12 +57,12 @@ const MAIN_TABS: { id: MainTab; label: string }[] = [
 
 const COUPON_SUB_TABS: { id: CouponSubTab; label: string }[] = [
   { id: 'issue', label: '发券' },
-  { id: 'redeem', label: '核销' },
+  { id: 'redeem', label: '验券' },
 ]
 
 const MEMBER_COUPON_TABS: { id: MemberCouponTab; label: string }[] = [
-  { id: 'used', label: '已核销' },
-  { id: 'unused', label: '未核销/其他' },
+  { id: 'used', label: '已验券' },
+  { id: 'unused', label: '未验券/其他' },
 ]
 
 const loading = ref(false)
@@ -400,7 +400,7 @@ onShow(() => {
                 <text class="dc-big dc-mono" data-qa="discount-total-amt">{{ money(data.totalDiscountAmount) }}</text>
               </view>
               <view class="dc-hero-r dc-mono">
-                <text class="dc-kicker">礼券核销</text>
+                <text class="dc-kicker">礼券验券</text>
                 <text class="dc-hero-cnt" data-qa="discount-redeem-cnt">{{ data.couponRedeemCount }} 张</text>
               </view>
             </view>
@@ -594,7 +594,7 @@ onShow(() => {
 
             <!-- 子切 2b：核销 -->
             <template v-else>
-              <view v-if="!data.redeemedOrders || !data.redeemedOrders.length" class="dc-empty" data-qa="discount-empty-redeem">该时间段暂无礼券核销记录</view>
+              <view v-if="!data.redeemedOrders || !data.redeemedOrders.length" class="dc-empty" data-qa="discount-empty-redeem">该时间段暂无礼券验券记录</view>
               <view v-else class="dc-list">
                 <view
                   v-for="(ord, idx) in data.redeemedOrders"
@@ -650,7 +650,7 @@ onShow(() => {
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="dc-sheet-scroll" style="height:0;min-height:0;">
           <view class="dc-sheet-body">
             <template v-if="memberCouponTab === 'used'">
-              <view v-if="!activeMember.usedCoupons.length" class="dc-empty-in">暂无已核销礼券</view>
+              <view v-if="!activeMember.usedCoupons.length" class="dc-empty-in">暂无已验礼券</view>
               <view
                 v-for="cp in activeMember.usedCoupons"
                 :key="cp.couponId"
@@ -665,13 +665,13 @@ onShow(() => {
                   <text>{{ cp.couponTypeText }} · {{ cp.issueSourceText }} · 券码 {{ cp.code }}</text>
                 </view>
                 <view class="dc-cp-meta dc-mono">
-                  <text>核销于 {{ fmtShortDt(cp.usedAt) }} · 单号 #{{ cp.usedOrderNo }}</text>
+                  <text>验券于 {{ fmtShortDt(cp.usedAt) }} · 单号 #{{ cp.usedOrderNo }}</text>
                   <text v-if="cp.couponType === 2 && cp.usedDiscountAmount > 0" class="dc-amt-inline">抵 {{ money(cp.usedDiscountAmount) }}</text>
                 </view>
               </view>
             </template>
             <template v-else>
-              <view v-if="!activeMember.unusedCoupons.length" class="dc-empty-in">暂无未核销礼券</view>
+              <view v-if="!activeMember.unusedCoupons.length" class="dc-empty-in">暂无未验礼券</view>
               <view v-for="cp in activeMember.unusedCoupons" :key="cp.couponId" class="dc-cp-row">
                 <view class="dc-cp-top">
                   <text class="dc-cp-name">{{ cp.couponName }}</text>

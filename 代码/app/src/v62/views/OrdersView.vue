@@ -400,7 +400,7 @@ onMounted(() => {
             <text class="text-[11px] text-[#8E93A4] font-mono-num">{{ activeFilterCount > 0 ? '筛选 ' + filteredOrders.length + ' / ' + allOrders.length + ' 笔' : '本班 ' + validOrders.length + ' 笔实收' }}</text>
             <text v-if="unpaidOrders.length > 0" class="ord-top-unpaid font-mono-num" data-qa="orders-unpaid-pill" @click="fPay = fPay === 'unpaid' ? '' : 'unpaid'">待收款 {{ unpaidOrders.length }}</text>
           </view>
-          <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ state.shift.name }} · {{ liveMode.on ? '大数字仅计已结实收，点待收款直进收款页' : '支持点待收款去结账，或已结单原位改方式/复台/全退' }}</view>
+          <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ state.shift.name }} · {{ liveMode.on ? '大数字仅计已结实收，点待收款直进收款页' : '支持点待收款去结账，或已结单改收款方式/反结账/整单退款' }}</view>
         </view>
       </view>
     </view>
@@ -562,8 +562,8 @@ onMounted(() => {
                 <text v-if="o.isUnpaid" class="ord-tag-unpaid">待收款</text>
                 <text v-else class="text-[11.5px] font-medium" style="color:#DCE1EC;">{{ o.pay }}</text>
                 <text v-if="!o.isUnpaid" class="text-[10.5px] font-mono-num text-[#CFD6E6] underline" data-qa="order-row-no5">单号 {{ o.orderNo5 || String(o._orderId || o.id || '').replace(/\D/g, '').slice(-5).padStart(5, '0') }} ›</text>
-                <text v-if="o.isUnpaid && !(o._isQuick && (qrOnlyStaff || o._amountMasked))" class="ord-go-pay">{{ (qrOnlyStaff || o._amountMasked) ? '去亮码 ›' : '去收款 ›' }}</text>
-                <text v-if="o.reversed" class="ord-tag-red">已冲回</text>
+                <text v-if="o.isUnpaid && !(o._isQuick && (qrOnlyStaff || o._amountMasked))" class="ord-go-pay">{{ (qrOnlyStaff || o._amountMasked) ? '去亮码 ›' : '去结账 ›' }}</text>
+                <text v-if="o.reversed" class="ord-tag-red">已全退</text>
                 <text v-else-if="o._refunded > 0" class="ord-tag-red">部分退</text>
                 <text v-if="o.tag" class="ord-tag-silver">{{ o.tag }}</text>
               </view>

@@ -180,7 +180,7 @@ function drawPoster(canvas: any) {
   fitText(ctx, heroNum, W / 2, 520, 148, '500', g, 720)
 
   const heroSub = mode.value === 'shop'
-    ? '今夜送出微醺 · 金额已自动脱敏'
+    ? '今晚收工 · 金额已隐藏'
     : `${staffName.value} · ${nowHHMM()} 收工打卡`
   fitText(ctx, heroSub, W / 2, 594, 30, '400', '#CFD6E6', 720)
 
@@ -201,12 +201,12 @@ function drawPoster(canvas: any) {
     fitText(ctx, shopStoryLine.value, W / 2, 954, 26, '400', '#AEB5C5', 640)
   } else {
     fitText(ctx, myTopDrink.value ? '今夜最顺手的一款' : shiftDateLabel.value, W / 2, 764, 24, '400', '#8E93A4', 640)
-    fitText(ctx, myTopDrink.value || '稳稳落桌 · 不负微醺', W / 2, 836, 42, '500', '#F3F4F8', 640)
+    fitText(ctx, myTopDrink.value || '稳稳收工 · 明晚继续', W / 2, 836, 42, '500', '#F3F4F8', 640)
     ctx.fillStyle = 'rgba(255, 255, 255, 0.07)'
     ctx.fillRect(180, 886, W - 360, 1.5)
     const monthLine = props.mineMonthOrders && props.mineMonthOrders > 0
-      ? `本月累计护航 ${props.mineMonthOrders} 单 · 金额已脱敏`
-      : `${shiftDateLabel.value} · 金额已自动脱敏`
+      ? `本月累计完成 ${props.mineMonthOrders} 单 · 金额已隐藏`
+      : `${shiftDateLabel.value} · 金额已隐藏`
     fitText(ctx, monthLine, W / 2, 954, 26, '400', '#AEB5C5', 640)
   }
 
@@ -306,7 +306,7 @@ function savePoster() {
   tapHaptic()
   // #ifdef MP-WEIXIN
   if (!ready.value || !cvs) {
-    showToast('战绩卡生成中…', true)
+    showToast('战报生成中…', true)
     return
   }
   saving.value = true
@@ -322,7 +322,7 @@ function savePoster() {
           filePath: r.tempFilePath,
           success: () => {
             saving.value = false
-            showToast('黑曜石战绩卡已存至相册')
+            showToast('收工战报已存至相册')
           },
           fail: saveFail,
         })
@@ -343,10 +343,10 @@ function savePoster() {
       document.body.removeChild(a)
       showToast('已开始下载，手机端也可长按图片保存')
     } catch (_) {
-      showToast('请长按上方战绩卡保存至相册')
+      showToast('请长按上方战报保存至相册')
     }
   } else {
-    showToast('请长按上方战绩卡保存至相册')
+    showToast('请长按上方战报保存至相册')
   }
   // #endif
 }
@@ -362,16 +362,16 @@ function openSetting() {
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k64-safe-b">
       <view class="flex items-center justify-between">
         <view>
-          <view class="text-sm font-semibold text-[#F4F6FA]">黑曜石收工战绩卡</view>
-          <view class="text-[10px] text-[#8E93A4] mt-0.5">金额已默认脱敏 · 适合凌晨发朋友圈留念</view>
+          <view class="text-sm font-semibold text-[#F4F6FA]">今日收工战报</view>
+          <view class="text-[10px] text-[#8E93A4] mt-0.5">金额已隐藏 · 适合打烊后发朋友圈留念</view>
         </view>
         <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" @click="closeOverlay()">✕</view>
       </view>
 
-      <!-- 双切胶囊（老板/店长可切“我今夜调的”或“全店脱敏战报”；普通店员直出“我今夜调的”） -->
+      <!-- 双切胶囊（老板/店长可切“我今夜调的”或“隐藏金额战报”；普通店员直出“我今夜调的”） -->
       <view v-if="canShopMode" class="sp-seg">
-        <view class="sp-seg-btn" :class="isMineMode ? 'sp-seg-on' : ''" data-qa="sp-mode-mine" @click="switchMode('mine')">我今夜调的</view>
-        <view class="sp-seg-btn" :class="isShopMode ? 'sp-seg-on' : ''" data-qa="sp-mode-shop" @click="switchMode('shop')">全店脱敏战报</view>
+        <view class="sp-seg-btn" :class="isMineMode ? 'sp-seg-on' : ''" data-qa="sp-mode-mine" @click="switchMode('mine')">我的战报</view>
+        <view class="sp-seg-btn" :class="isShopMode ? 'sp-seg-on' : ''" data-qa="sp-mode-shop" @click="switchMode('shop')">隐藏金额战报</view>
       </view>
 
       <view class="flex items-center justify-center">
@@ -395,7 +395,7 @@ function openSetting() {
         :class="ready && !saving ? 'btn-silver' : 'btn-dark text-[#8E93A4]'"
         data-qa="sp-save-btn"
         @click="savePoster()"
-      >{{ saving ? '保存中…' : '保存黑曜石战绩卡至相册' }}</view>
+      >{{ saving ? '保存中…' : '保存战报' }}</view>
     </view>
   </view>
 </template>

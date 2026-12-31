@@ -127,8 +127,8 @@ async function del() {
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll">
         <view class="space-y-3 pb-3">
           <view class="grid grid-cols-2 gap-2">
-            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="presetType === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="presetType = 1">按方案赠送（固定档）</view>
-            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="presetType === 2 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="presetType = 2">按比例赠送（区间）</view>
+            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="presetType === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="presetType = 1">按固定档赠送</view>
+            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="presetType === 2 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="presetType = 2">按比例赠送</view>
           </view>
 
           <view class="grid grid-cols-3 gap-2">
@@ -224,7 +224,7 @@ async function del() {
       </scroll-view>
 
       <view class="space-y-2 pt-2 border-t border-white/[0.06] shrink-0 k64-safe-b">
-        <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="shop-preset-save" @click="save()">保存方案（同步到收银充值面板）</view>
+        <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="shop-preset-save" @click="save()">保存方案</view>
         <view v-if="tr && plans.length > 1" class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center" :class="delAsk ? 'text-[#E5687D]' : ''" data-qa="shop-preset-del" @click="del()">{{ delAsk ? '再点一下确认删除' : '删除此方案' }}</view>
       </view>
     </view>

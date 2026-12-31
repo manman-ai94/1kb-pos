@@ -287,7 +287,7 @@ function onFixUnsettledRow(u: EodUnsettledTable) {
   }
   if (u.source === 'channel_orphan') {
     if (!canViewOrphan.value) {
-      toast('扫码孤儿单需店主或具备退款权限人员在工作台原路退回')
+      toast('已付款未入账订单需店主或具备退款权限人员在工作台原路退回')
       return
     }
     jumpBackLive62WithIntent('workbench')
@@ -316,7 +316,7 @@ function onFixUnsettled() {
   }
   if (list.some((it) => it.source === 'channel_orphan')) {
     if (!canViewOrphan.value) {
-      toast('扫码孤儿单需店主或具备退款权限人员在工作台原路退回')
+      toast('已付款未入账订单需店主或具备退款权限人员在工作台原路退回')
       return
     }
     jumpBackLive62WithIntent('workbench')
@@ -341,7 +341,7 @@ function onFixTopupRow(tp: EodPendingTopup) {
   }
   if (tp.source === 'channel_orphan') {
     if (!canViewOrphan.value) {
-      toast('扫码储值孤儿单需店主或具备退款权限人员在工作台原路退回')
+      toast('已付款未入账储值需店主或具备退款权限人员在工作台原路退回')
       return
     }
     jumpBackLive62WithIntent('workbench')
@@ -362,7 +362,7 @@ function onFixPendingTopups() {
   const list = (eodCheck.value && eodCheck.value.pendingTopups) || []
   if (list.some((tp) => tp.source === 'channel_orphan')) {
     if (!canViewOrphan.value) {
-      toast('扫码储值孤儿单需店主或具备退款权限人员在工作台原路退回')
+      toast('已付款未入账储值需店主或具备退款权限人员在工作台原路退回')
       return
     }
     jumpBackLive62WithIntent('workbench')
@@ -699,7 +699,7 @@ onShow(() => {
       <view class="rp-body">
         <view v-if="eodOnlyFallback" class="rp-card rp-eod-guide" data-qa="biz-eod-only-card">
           <text class="rp-card-t">收银日结模式</text>
-          <text class="rp-denied-d">当前账号未开启营业报表看数权限，您可以直接点击下方「收银日结」核对未完成项并完成盲盘日结。</text>
+          <text class="rp-denied-d">当前账号未开启营业报表看数权限，您可以直接点击下方「收银日结」核对未完成项并完成日结。</text>
         </view>
         <view v-else-if="accessDenied" class="rp-denied" data-qa="biz-denied">
           <text class="rp-denied-t">暂无营业报表查看权限</text>
@@ -890,7 +890,7 @@ onShow(() => {
     <view v-if="canDoEod" class="rp-eod-dock" data-qa="biz-eod-dock">
       <view class="rp-eod-dock-l">
         <text class="rp-eod-dock-t">收银日结</text>
-        <text class="rp-eod-dock-s rp-mono">营业日 {{ effectiveToday }} · 核对未完成项并盲盘结班</text>
+        <text class="rp-eod-dock-s rp-mono">营业日 {{ effectiveToday }} · 核对未完成项并结班日结</text>
       </view>
       <view
         class="rp-eod-btn"
@@ -1058,7 +1058,7 @@ onShow(() => {
         <view class="rp-modal-head">
           <view class="rp-modal-head-l">
             <text class="rp-modal-title">{{ eodCheck.hasOpenShift ? '收银日结 · 录入实点现金' : '确认收银日结' }}</text>
-            <text class="rp-modal-sub">{{ eodCheck.hasOpenShift ? '盲盘提交前隐藏应有现金 · 自动交班推老板验收 + 日结库存单 + 打日结小票' : '当前无进行中班次 · 记录今日收银日结台账（不锁死半夜继续营业）' }}</text>
+            <text class="rp-modal-sub">{{ eodCheck.hasOpenShift ? '先点现金再核账 · 自动交班推老板验收 + 日结库存单 + 打日结小票' : '当前无进行中班次 · 记录今日收银日结台账（不锁死半夜继续营业）' }}</text>
           </view>
           <view class="rp-modal-close" @click="closeEodCashModal()">✕</view>
         </view>
@@ -1092,7 +1092,7 @@ onShow(() => {
             data-qa="eod-cash-input"
             @input="eodCashInput = inputVal($event)"
           />
-          <text class="rp-eod-hint">日结后营业日将立即推进至下一天（不锁死半夜继续营业，新客到店自动开启下一营业日新班；次日 06:00 前再次交班请走普通盲盘交班）</text>
+          <text class="rp-eod-hint">日结后营业日将立即推进至下一天（不锁死半夜继续营业，新客到店自动开启下一营业日新班；次日 06:00 前再次交班请走普通交班对账）</text>
         </view>
 
         <view class="rp-modal-foot">
@@ -1125,7 +1125,7 @@ onShow(() => {
           </view>
           <view class="rp-eod-srow">
             <text class="rp-eod-sk">凌晨续营业交班</text>
-            <text class="rp-eod-sv">如有新开班次，请前往工作台走「盲盘交班」</text>
+            <text class="rp-eod-sv">如有新开班次，请前往工作台走「交班对账」</text>
           </view>
         </view>
         <view class="rp-modal-foot">
@@ -1153,7 +1153,7 @@ onShow(() => {
           </view>
           <view class="rp-eod-srow">
             <text class="rp-eod-sk">交班状态</text>
-            <text class="rp-eod-sv">{{ eodResult.shiftClosed ? ('盲盘交班 #' + eodResult.shiftId + '（已推老板验收）') : '无开放班次，已归档日结台账' }}</text>
+            <text class="rp-eod-sv">{{ eodResult.shiftClosed ? ('交班对账 #' + eodResult.shiftId + '（已推老板验收）') : '无开放班次，已归档日结台账' }}</text>
           </view>
           <view v-if="eodResult.shiftClosed" class="rp-eod-srow">
             <text class="rp-eod-sk">实点现金</text>

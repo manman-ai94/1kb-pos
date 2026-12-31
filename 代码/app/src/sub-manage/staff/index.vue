@@ -273,10 +273,10 @@ const TABLE_PERM_GROUPS: { title: string; items: TablePermItem[] }[] = [
       { source: 'ext', key: 'tableCheckout', label: '结账' },
       { source: 'base', key: 'canRefund', label: '原路退款' },
       { source: 'base', key: 'canCash', label: '经手现金/挂账' },
-      { source: 'ext', key: 'tableCreditSign', label: '签单挂账' },
+      { source: 'ext', key: 'tableCreditSign', label: '签单' },
       { source: 'ext', key: 'tableWipe', label: '结账抹零' },
       { source: 'ext', key: 'tableDiscount', label: '结账折扣' },
-      { source: 'base', key: 'canShift', label: '交班盲盘' },
+      { source: 'base', key: 'canShift', label: '交班对账' },
       { source: 'ext', key: 'tableViewTurnover', label: '看翻台单' },
     ],
   },
@@ -305,7 +305,7 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
       { id: 'category', label: '商品分类' },
       { id: 'promo_goods', label: '促销品' },
       { id: 'recipe', label: '做法管理' },
-      { id: 'soldout', label: '商品估清' },
+      { id: 'soldout', label: '商品沽清' },
       { id: 'time_window', label: '时段品' },
     ],
   },
@@ -383,7 +383,7 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
     id: 'shop',
     title: '门店',
     items: [
-      { id: 'shift_close', label: '交班盲盘' },
+      { id: 'shift_close', label: '交班对账' },
       { id: 'cash_expense', label: '记现金支出' },
       { id: 'my_approvals', label: '审批记录' },
       { id: 'audit_log', label: '风控验收' },
@@ -2150,7 +2150,7 @@ onShow(() => {
         </scroll-view>
         <view class="st-foot">
           <view class="st-grid2">
-            <view v-if="batchApproveResultModal.succeeded.length" class="st-mini-btn" style="height:40px;" data-qa="apply-batch-copy-all" @click="copyAllBatchPwds">一键复制全部</view>
+            <view v-if="batchApproveResultModal.succeeded.length" class="st-mini-btn" style="height:40px;" data-qa="apply-batch-copy-all" @click="copyAllBatchPwds">复制全部</view>
             <view class="st-primary-btn" :style="batchApproveResultModal.succeeded.length ? 'height:40px;' : 'grid-column:1 / -1;height:40px;'" @click="batchApproveResultModal = null">我知道了</view>
           </view>
         </view>
@@ -2277,7 +2277,7 @@ onShow(() => {
                   <text v-if="currentStaffPos.canVoid" class="st-chip st-chip-on">直退品</text>
                   <text v-if="currentStaffPos.canGift" class="st-chip st-chip-on">可赠酒</text>
                   <text v-if="currentStaffPos.canRefund" class="st-chip st-chip-on">原路退款</text>
-                  <text v-if="currentStaffPos.canShift" class="st-chip st-chip-on">交班盲盘</text>
+                  <text v-if="currentStaffPos.canShift" class="st-chip st-chip-on">交班对账</text>
                   <text v-if="currentStaffPos.canCash" class="st-chip st-chip-on">经手现金</text>
                   <text v-if="currentStaffPos.canSeeSales" class="st-chip st-chip-on">看营业</text>
                   <text v-if="currentStaffPos.canSeeBooks" class="st-chip st-chip-on">看账本</text>
@@ -2303,8 +2303,8 @@ onShow(() => {
               <view class="st-box">
                 <view class="st-sw-row" data-qa="staff-credit-toggle" @click="staffForm.creditSignEnabled = !staffForm.creditSignEnabled">
                   <view class="st-sw-info">
-                    <text class="st-sw-t">挂账签单（员工级授权）</text>
-                    <text class="st-sw-d">{{ staffForm.creditSignEnabled ? '已开通：超在途上限自动拦截，回款/全退自动释放额度' : '关闭后不可签单（须与职位「签单挂账」权限同时开通）' }}</text>
+                    <text class="st-sw-t">签单（员工级授权）</text>
+                    <text class="st-sw-d">{{ staffForm.creditSignEnabled ? '已开通：超在途上限自动拦截，回款/全退自动释放额度' : '关闭后不可签单（须与职位「签单」权限同时开通）' }}</text>
                   </view>
                   <view class="st-tog" :class="staffForm.creditSignEnabled ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
                 </view>

@@ -108,7 +108,7 @@ const PERM_ITEMS = [
   { key: 'canVoid', label: '直接退品', desc: '关闭后退品须挂「审」走管理审批', qa: 'shop-pos-perm-void' },
   { key: 'canRefund', label: '原路退款 / 撤充', desc: '配合退品权可直接原路退款，亦可撤销充值', qa: 'shop-pos-perm-refund' },
   { key: 'canGift', label: '赠酒权限', desc: '允许桌台改赠与赠送点单', qa: 'shop-pos-perm-gift' },
-  { key: 'canShift', label: '交班盲盘', desc: '允许发起当班现金盲盘交班', qa: 'shop-pos-perm-shift' },
+  { key: 'canShift', label: '交班对账', desc: '允许发起当班现金交班对账', qa: 'shop-pos-perm-shift' },
   { key: 'canSeeSales', label: '看营业数据', desc: '允许查看看板与营业统计', qa: 'shop-pos-perm-sales' },
   { key: 'canSeeBooks', label: '看账本与提成', desc: '允许查看支出、利润与全店提成明细', qa: 'shop-pos-perm-books' },
   { key: 'canPromo', label: '建优惠', desc: '允许新建、修改、停用预设优惠（打折由最低折扣控制）', qa: 'shop-pos-perm-promo' },
@@ -228,7 +228,7 @@ async function commitPosPerms() {
             <view class="flex items-center gap-1.5 flex-wrap">
               <template v-if="st.hasPos">
                 <text v-if="st.canCash" class="k63-sm-perm k63-sm-perm-amber">可收现金/会员</text>
-                <text v-else class="k63-sm-perm">仅扫码买单</text>
+                <text v-else class="k63-sm-perm">仅扫码结账</text>
                 <text v-if="st.canBooks" class="k63-sm-perm">看营业账本</text>
                 <text v-if="st.canRefund" class="k63-sm-perm k63-sm-perm-red">退单/撤充</text>
               </template>

@@ -220,7 +220,7 @@ function toggleGroupCatSelectAll() {
       exist.add(pid)
       added++
     }
-    if (added > 0) showToast(`已一键加入本类 ${added} 款单品`)
+    if (added > 0) showToast(`已加入本类 ${added} 款单品`)
   }
 }
 function removeGroupItem(gIdx: number, itemIdx: number) {
@@ -528,7 +528,7 @@ async function toggleEnabled() {
           </view>
 
           <view class="space-y-2 pt-1 border-t border-white/[0.06]">
-            <view class="text-[10.5px] text-[#8E95A8]">核销门槛与每桌限制</view>
+            <view class="text-[10.5px] text-[#8E95A8]">验券门槛与每桌限制</view>
             <view class="grid grid-cols-3 gap-1.5">
               <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="thresholdMode === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="thresholdMode = 0">不限门槛</view>
               <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="thresholdMode === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="thresholdMode = 1">应付满用 1 张</view>
@@ -554,11 +554,11 @@ async function toggleEnabled() {
           </view>
 
           <view class="space-y-1.5 pt-1 border-t border-white/[0.06]">
-            <view class="text-[10.5px] text-[#8E95A8]">核销渠道（默认全勾）</view>
+            <view class="text-[10.5px] text-[#8E95A8]">验券渠道（默认全勾）</view>
             <view class="grid grid-cols-3 gap-1.5">
               <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="allowScan ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="allowScan = !allowScan">{{ allowScan ? '✓ 扫码点单' : '扫码点单' }}</view>
-              <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="allowWaiter ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="allowWaiter = !allowWaiter">{{ allowWaiter ? '✓ 服务员核销' : '服务员核销' }}</view>
-              <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="allowCashier ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="allowCashier = !allowCashier">{{ allowCashier ? '✓ 收银台核销' : '收银台核销' }}</view>
+              <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="allowWaiter ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="allowWaiter = !allowWaiter">{{ allowWaiter ? '✓ 店员验券' : '店员验券' }}</view>
+              <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="allowCashier ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="allowCashier = !allowCashier">{{ allowCashier ? '✓ 收银台验券' : '收银台验券' }}</view>
             </view>
           </view>
 
@@ -594,7 +594,7 @@ async function toggleEnabled() {
                 :class="groupCatAllPicked ? 'btn-dark text-[#E5687D]' : 'btn-silver'"
                 data-qa="coupon-group-select-all"
                 @click="toggleGroupCatSelectAll()"
-              >{{ groupCatAllPicked ? '取消本类全选' : '本分类一键全选' }}</view>
+              >{{ groupCatAllPicked ? '取消本类全选' : '全选本类' }}</view>
             </view>
           </view>
           <view class="flex-1 flex gap-2 overflow-hidden" style="min-height:0;">
@@ -618,7 +618,7 @@ async function toggleEnabled() {
             </scroll-view>
           </view>
           <view class="pt-3 border-t border-white/[0.07] shrink-0 k64-safe-b">
-            <view class="as-btn w-full py-3 rounded-full btn-vapor text-sm font-semibold text-center" data-qa="coupon-group-pick-done" @click="groupPickerIdx = -1">完成选品（已选 {{ activeGroupDraft.items.length }} 款）</view>
+            <view class="as-btn w-full py-3 rounded-full btn-vapor text-sm font-semibold text-center" data-qa="coupon-group-pick-done" @click="groupPickerIdx = -1">完成选品</view>
           </view>
         </view>
       </view>

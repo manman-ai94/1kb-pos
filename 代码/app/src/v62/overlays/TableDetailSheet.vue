@@ -535,7 +535,7 @@ function resolvePaidLabel(items: any[]): { label: string; cls: string; couponCod
     (m === 'ali' || m === '支付宝') ? { label: '支付宝已付', cls: 'k63-td-ch-ali' } :
     (m === 'cash' || m === '现金') ? { label: '现金已付', cls: 'k63-td-ch-cash' } :
     (m === 'card' || m === 'member' || m === '会员卡') ? { label: '会员卡已付', cls: 'k63-td-ch-card' } :
-    (m === 'credit' || m === '签单') ? { label: '签单挂账', cls: 'k63-td-ch-cash' } :
+    (m === 'credit' || m === '签单') ? { label: '签单', cls: 'k63-td-ch-cash' } :
     (m === 'wx' || m === '微信') ? { label: '微信已付', cls: 'k63-td-ch-wx' } :
     m ? { label: m.endsWith('已付') ? m : `${m}已付`, cls: 'k63-td-ch-cash' } :
     { label: '已结清', cls: 'k63-td-ch-wx' }
@@ -682,7 +682,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.cardCls = ''
       c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
       c.payLabel = isWholeSettledBatch
-        ? ((sb.value && sb.value._hasCredit) ? '签单挂账' : (c.paidMethodSummary || '已结清'))
+        ? ((sb.value && sb.value._hasCredit) ? '签单' : (c.paidMethodSummary || '已结清'))
         : (hasMixedGroupAndSettled && pm.label === '团购已核' ? '团购+已结清' : pm.label)
       c.payDotCls = isWholeSettledBatch && (sb.value && sb.value._hasCredit) ? 'k63-td-ch-cash' : pm.cls
       c.couponCodes = pm.couponCodes || []
@@ -886,7 +886,7 @@ async function onCancelPrepayBatch(c: BatchCard) {
             const codes = Array.isArray(x.couponCodes) && x.couponCodes.length ? `（券码 ${x.couponCodes.join('、')}）` : ''
             return `• ${x.label}${codes}：${fmtMoney2((Number(x.amount) || 0) / 100)}`
           }).join('\n')
-          : '• 本单已有已结账或已核销款项'
+          : '• 本单已有已结账或已验券款项'
         const sumLine = chk.totalRefundAmount > 0 ? `\n合计涉及金额：${fmtMoney2(chk.totalRefundAmount / 100)}` : ''
         modalShown = true
         if (onlyDeposit) {
@@ -1735,7 +1735,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <view class="k63-td-top-btn" data-qa="td-move" @click="openTargetTablePicker('transfer')">转台</view>
             <view class="k63-td-top-btn" data-qa="td-split" @click="addSubBill()">拼台</view>
             <view class="k63-td-top-btn" data-qa="td-merge" @click="openTargetTablePicker('merge')">并台</view>
-            <view v-if="!t.isSubCard" class="k63-td-top-btn" data-qa="td-reopen" @click="openReopenTableModal(t.id)">复台</view>
+            <view v-if="!t.isSubCard" class="k63-td-top-btn" data-qa="td-reopen" @click="openReopenTableModal(t.id)">反结账</view>
           </view>
         </view>
 
@@ -1854,8 +1854,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
 
         <view v-if="!activeTurnBill && sb && sb._settled && sb._hasCredit" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between gap-2 text-xs" data-qa="td-credit-settled-bar">
           <view class="min-w-0 flex-1">
-            <view class="text-[#F3F4F8] font-medium font-mono-num">本单已签单挂账 {{ hideOrderAmt ? '--' : fmt(sb._creditAmount || 0) }}（未回款）</view>
-            <view class="text-[10px] text-[#9DA4B8] mt-0.5">可点清台离桌，或撤销签单恢复未结继续调整 / 重结</view>
+            <view class="text-[#F3F4F8] font-medium font-mono-num">本单已签单 {{ hideOrderAmt ? '--' : fmt(sb._creditAmount || 0) }}（未回款）</view>
+            <view class="text-[10px] text-[#9DA4B8] mt-0.5">可点清台，或撤销签单恢复未结继续调整 / 重结</view>
           </view>
           <view v-if="canRefundDirect()" class="as-btn px-3 py-1.5 rounded-full btn-vapor text-[11px] text-center shrink-0" data-qa="td-revoke-credit-btn" @click="revokeCreditConfirmOpen = true">撤销签单</view>
         </view>
@@ -1871,7 +1871,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view class="k63-td-batches">
           <!-- 若正在查看今晚已翻台结清的历史账单（0.9.5 #1 保留消费/充值/赠送三栏 + 显示营销与开台到清台间全部订单批次） -->
           <template v-if="activeTurnBill">
-            <view class="k63-td-turn-tip">本轮已翻台结清（仅查看记录，改收款/全退请前往「订单」页原位处理）</view>
+            <view class="k63-td-turn-tip">本轮已结清（仅查看记录，改收款或整单退款请前往「订单」页处理）</view>
             <view class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-2 text-[11px] font-mono-num" data-qa="td-turn-staff">
               <text class="text-[#9DA4B8] truncate">开台营销 <text class="text-[#F4F6FA] font-medium">{{ turnStaff || '自来客' }}</text></text>
               <text class="text-[#CFD6E6] shrink-0">{{ activeTurnBill.pay }} {{ hideOrderAmt ? '--' : fmtMoney2(activeTurnBill.total) }}</text>
@@ -1899,7 +1899,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         含：{{ comboDetailText(ln) }}
                       </view>
                       <view v-if="ln.isGroupPkg && ln.couponCodes && ln.couponCodes.length" class="text-[10px] text-[#9DA4B8] font-mono-num mt-0.5" style="padding-left:4px;" data-qa="td-turn-item-coupons">
-                        已核销{{ ln.couponCount ? ' ' + ln.couponCount + '/' + (ln.qty || 1) : '' }} · 券码 {{ ln.couponCodes.join(' / ') }}
+                        已验券{{ ln.couponCount ? ' ' + ln.couponCount + '/' + (ln.qty || 1) : '' }} · 券码 {{ ln.couponCodes.join(' / ') }}
                       </view>
                     </view>
                   </view>
@@ -2063,7 +2063,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     </view>
                     <!-- 0.9.11 Bug#6 团购已核销与券码直接展示在对应商品下方 -->
                     <view v-if="it.isGroupPkg && it._couponCodes && it._couponCodes.length" class="text-[10px] text-[#9DA4B8] font-mono-num mt-0.5" style="padding-left:24px;" data-qa="td-item-coupon-codes">
-                      已核销{{ it._couponCount ? ' ' + it._couponCount + '/' + (it.qty || 1) : '' }} · 券码 {{ it._couponCodes.join(' / ') }}
+                      已验券{{ it._couponCount ? ' ' + it._couponCount + '/' + (it.qty || 1) : '' }} · 券码 {{ it._couponCodes.join(' / ') }}
                     </view>
                     <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>
                       <text v-if="it.pendingReqType === 2" class="truncate">待审换品：换 {{ it.pendingSwapProductName }}{{ String(it.pendingSwapProductName || '').includes('×') ? '' : (' ×' + it.pendingSwapQty) }}{{ it.pendingSwapDiffAmount > 0 ? (hideOrderAmt ? '（补差 --）' : ('（补差 ' + fmt(it.pendingSwapDiffAmount) + '）')) : '（平价）' }}</text>
@@ -2127,7 +2127,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <view v-if="!consumeBatches.length && !takenWines.length && !storedWines.length" class="py-12 text-center space-y-2.5">
               <view class="text-xs text-[#525668]">本桌暂无消费记录</view>
               <view v-if="t.subBills.length > 1" class="flex justify-center">
-                <view class="as-btn px-3.5 py-1.5 rounded-full btn-dark text-[11px] text-[#E06478] text-center" @click="removeEmptySubBill(state.activeSubBillIdx)">撤除此空搭台子单</view>
+                <view class="as-btn px-3.5 py-1.5 rounded-full btn-dark text-[11px] text-[#E06478] text-center" @click="removeEmptySubBill(state.activeSubBillIdx)">取消拼台</view>
               </view>
             </view>
 
@@ -2386,9 +2386,9 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             class="as-btn k63-td-btn-pay font-mono-num"
             data-qa="table-detail-pay"
             @click="onClearTableBtn()"
-          >待支付 {{ hideOrderAmt ? '--' : fmt(payBtnAmt) }}</view>
+          >去结账 {{ hideOrderAmt ? '--' : fmt(payBtnAmt) }}</view>
         </view>
-        <view v-if="forceQrPay && !allOrdersPaid && (qrSetDue > 0 || (liveOn.on && state.qrHasSetDue))" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ hideOrderAmt ? '--' : fmt(qrSetDue) }}（交吧台核券）</view>
+        <view v-if="forceQrPay && !allOrdersPaid && (qrSetDue > 0 || (liveOn.on && state.qrHasSetDue))" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ hideOrderAmt ? '--' : fmt(qrSetDue) }}（交吧台验券）</view>
 
         <!-- 第 2 排（3 等分）：赠送 | 退品 | 换品（0.9.2 #1 赠送前置；0.9.11 #5 勾选取酒行时灰化禁用防误触） -->
         <view class="k63-td-row3">

@@ -103,7 +103,7 @@ export function simulateV63LiveOrder() {
   state.bossRange = 'today'
   adjustRevenue('wx', 188, 1)
   v63Surge('+¥188')
-  showToast('A3 客人微信扫码已付 +¥188 · 看板实收/脉搏/营销业绩已实时联动')
+  showToast('A3 客人微信扫码已付 +¥188 · 看板实收/走势/营销业绩已实时联动')
 }
 /** 让脉搏图的终点弹一下、冒出一个小标（真数据下 live.ts 收到新的到账时也可以调：v63Surge('+¥188')） */
 export function v63Surge(text) {
@@ -433,7 +433,7 @@ export function extendGuestLockers(tail, days = 30) {
 }
 
 export function batchRenewExpired(days = 30) {
-  if (live.on) return viaLive('batchRenewExpired', '一键全续', days)
+  if (live.on) return viaLive('batchRenewExpired', '全续', days)
   const expired = (state.wakeLockers || []).filter(l => l.occupied && l.expireDays <= 0)
   const guests = new Set(expired.map(l => l.tail))
   expired.forEach(l => { l.expireDays = days })
@@ -457,5 +457,5 @@ export function batchAssignLockerTab(tab) {
   const targets = tab === 'urgent' ? lists.urgent : tab === 'week' ? lists.week : lists.expired
   targets.forEach(g => { state.lockerRemindedGuests[g.tail] = 'assign' })
   openLockerExpiringModal(null)
-  showToast(`已将 ${targets.length} 位熟客按归属一键派给各自营销员微信跟进`)
+  showToast(`已将 ${targets.length} 位熟客按归属分派给各自营销员微信跟进`)
 }

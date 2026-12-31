@@ -78,7 +78,7 @@ export function verifyGroupVouchersNow() {
   m.groupItems.forEach(it => { it.paidOnline = true; it.spec += ' · 券已核'; });
   adjustRevenue('group', m.groupDue, 0);
   state.orders.unshift({ id: uid(), table: m.t.id + ' (团购)', time: '刚刚', total: m.groupDue, pay: '美团团购券', channel: 'group', staff: m.t.staff || state.currentStaff, tag: '团购', reversed: false, lines: m.groupItems.map(i => ({ name: i.name, qty: i.qty, price: i.price })) });
-  showToast(`已核销美团团购券 ${fmt(m.groupDue)} · 已持久落账`);
+  showToast(`已验美团团购券 ${fmt(m.groupDue)} · 已持久落账`);
 }
 
 export function openSplitTenderModal(maxDue) {
@@ -106,8 +106,8 @@ export function recordPartialTender(label, ch, maxDue) {
 export function openWhiteQrPaymentModal(due, initChannel?: 'wx' | 'ali') {
   if (live.on && L.checkoutLost()) return L.leaveLostCheckout();
   const m = calcCheckoutMetrics();
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
-  if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结账的酒水', true); return; }
+  if (m.groupDue > 0) { showToast('请先验团购套餐券', true); return; }
   const label = initChannel === 'ali' ? '支付宝' : '微信支付';
   const chKey = initChannel === 'ali' ? 'ali' : 'wx';
   tmp.pendingMixedScan = null;
@@ -171,7 +171,7 @@ export function payScanThenCallCash(cashAmt, chLabel, chKey, scanAmt) {
   const scan = Math.max(0, Number(scanAmt) || 0);
   if (live.on) return L.payScanThenCallCash(cash, chLabel, chKey, scan);
   const m = calcCheckoutMetrics();
-  if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  if (m.groupDue > 0) { showToast('请先验团购套餐券', true); return; }
   tmp.pendingMixedScan = null;
   tmp.pendingCashCall = { tid: m.t.id, cashYuan: cash, scanYuan: scan, chKey, chLabel };
   tmp.qrChannel = chKey === 'ali' ? '支付宝' : '微信支付';
@@ -203,8 +203,8 @@ export function payCashPlusChannel(cashAmt, chLabel, chKey, remAmt) {
   const rem = Math.max(0, Number(remAmt) || 0);
   if (live.on) return L.payCashPlusChannel(cash, chLabel, chKey, rem);
   const m = calcCheckoutMetrics();
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
-  if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结账的酒水', true); return; }
+  if (m.groupDue > 0) { showToast('请先验团购套餐券', true); return; }
   if (cash > 0) adjustRevenue('cash', cash, 0);
   if (rem > 0) adjustRevenue(chKey, rem, 1);
   else state.dashboardData.today.orders += 1;
@@ -221,7 +221,7 @@ export function openCreditSignerModal(due) {
   if (live.on) return L.openCreditSignerModal(due);
   const m = calcCheckoutMetrics();
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账的酒水', true); return; }
-  if (m.groupDue > 0) { showToast('团购套餐不可签单，请先核销团购券', true); return; }
+  if (m.groupDue > 0) { showToast('团购套餐不可签单，请先验团购券', true); return; }
   const staffList = [
     { userId: 1, name: '店主', staffNo: '001', owner: true, unlimited: true, creditSignCap: null, creditInFlight: 0, creditLeft: null },
     { userId: 2, name: '阿杰', staffNo: '002', owner: false, unlimited: false, creditSignCap: 500000, creditInFlight: 0, creditLeft: 500000 },
@@ -232,8 +232,8 @@ export function openCreditSignerModal(due) {
 export function commitCreditTab(creditStaffUserId, signerName, due) {
   if (live.on) return L.commitCreditTab(creditStaffUserId, signerName);
   const m = calcCheckoutMetrics();
-  state.creditTabs.unshift({ id: uid(), signer: signerName, table: m.t.id, amt: due, time: '刚刚', note: '台面签单挂账', settled: false });
-  finalizeTableAfterPay(m, '签单挂账 · ' + signerName, 'credit', due, !state.autoClearAfterPay ? false : true);
+  state.creditTabs.unshift({ id: uid(), signer: signerName, table: m.t.id, amt: due, time: '刚刚', note: '台面签单', settled: false });
+  finalizeTableAfterPay(m, '签单 · ' + signerName, 'credit', due, !state.autoClearAfterPay ? false : true);
   closeOverlay();
   showToast(`${m.t.id} 已挂账至 ${signerName} · 不计入今日实收`);
 }
@@ -241,8 +241,8 @@ export function commitCreditTab(creditStaffUserId, signerName, due) {
 export function payNormal(label, ch, due) {
   if (live.on) return L.payNormal(label, ch, due);
   const m = calcCheckoutMetrics();
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
-  if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结账的酒水', true); return; }
+  if (m.groupDue > 0) { showToast('请先验团购套餐券', true); return; }
   if (due > 0) adjustRevenue(ch, due, 1);
   else state.dashboardData.today.orders += 1;
 

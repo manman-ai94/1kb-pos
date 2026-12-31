@@ -25,7 +25,7 @@ function pickDrink() {
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view @click="closeOverlay()" class="absolute inset-0 bg-black/80 backdrop-blur-sm"></view>
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-4">
-      <view class="flex justify-between items-center"><text class="font-serif-bar text-base">3 秒风味选酒雷达</text><view @click="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center">✕</view></view>
+      <view class="flex justify-between items-center"><text class="font-serif-bar text-base">帮我选一杯</text><view @click="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center">✕</view></view>
       <view class="space-y-2 text-xs">
         <view class="text-[#8E93A4]">偏好口感</view>
         <view class="flex gap-2">

@@ -453,7 +453,7 @@ async function doConfirmDelete() {
                     @click="onClearCategoryIcon()"
                   >清除</view>
                 </view>
-                <view class="text-[10px] text-[#6A6E80]">支持 JPG/PNG/WEBP，≤4MB，建议 1:1 暗底或透明图标</view>
+                <view class="text-[10px] text-[#6A6E80]">支持常见图片，4MB 以内，建议 1:1 方图</view>
               </view>
             </view>
           </view>

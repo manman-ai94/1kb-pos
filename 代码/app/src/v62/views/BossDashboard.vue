@@ -31,7 +31,7 @@ const tmp = coreTmp as any
 
 const ALL_CARD_DEFS = [
   { key: 'hero', label: '核心营收与渠道' },
-  { key: 'pulse', label: '实收脉搏走势' },
+  { key: 'pulse', label: '营业走势' },
   { key: 'approval', label: '管理审批' },
   { key: 'wake_team', label: '存酒提醒 & 营销' },
   { key: 'table_rank', label: '桌台排行' },
@@ -112,11 +112,11 @@ const todayBizLagDays = computed<number>(() => (live.on ? Number(todayPulse.valu
 const todayPreAdvanced = computed<boolean>(() => (live.on ? !!todayPulse.value.preAdvanced : false))
 function openOneClickEodCatchup() {
   if (!live.on) {
-    showToast('演示模式：请切换至真店版前往经营参数一键日结')
+    showToast('演示模式：请切换至真店版前往经营参数补做日结')
     return
   }
   if (!me.owner || me.readOnly) {
-    showToast('当前营业日滞后，请联系店主在「门店设置 → 经营参数」执行一键日结')
+    showToast('当前营业日滞后，请联系店主在「门店设置 → 经营参数」补做日结')
     return
   }
   uni.navigateTo({ url: '/sub-manage/shop-setting/index?tab=params&openCatchup=1' })
@@ -507,7 +507,7 @@ function openGiftReportOrModal(staff?: any) {
         style="padding:2px 8px;border-radius:999px;background:rgba(196,37,61,0.2);border:0.5px solid rgba(196,37,61,0.55);font-size:10.5px;font-weight:500;color:#F07D92;flex-shrink:0;"
         data-qa="boss-biz-lag-tip"
         @click="openOneClickEodCatchup()"
-      >滞后 {{ todayBizLagDays }} 天 · 去一键日结 ›</view>
+      >滞后 {{ todayBizLagDays }} 天 · 去补日结 ›</view>
     </view>
 
     <!-- 1.0.0 Batch 1（2A）：本店孤儿单异常收款显著告警与二次确认原路退回 -->
@@ -606,7 +606,7 @@ function openGiftReportOrModal(staff?: any) {
     <view v-if="showCard('pulse')" class="k63-pulse-card" style="flex:1 0 auto;">
       <view class="k63-pulse-head">
         <view class="flex items-baseline gap-1.5 min-w-0">
-          <text class="shrink-0">实收脉搏</text>
+          <text class="shrink-0">营业走势</text>
           <!-- 1.5.0 #11：提前日结推进至 D+1 时脉搏角标明示「预结次日营业账」 -->
           <text
             v-if="state.bossRange === 'today' && todayPreAdvanced"

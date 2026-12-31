@@ -315,7 +315,7 @@ onShow(() => {
             </view>
             <view class="gf-hero-meta gf-mono">
               <text>涉及 {{ data.staffCount }} 人 · {{ data.tableCount }} 张桌</text>
-              <text class="gf-note">按原赠酒营业日净额核算，已排除商品券核销与预设优惠，并扣除送了又退</text>
+              <text class="gf-note">按原赠酒营业日净额核算，已排除商品券验券与预设优惠，并扣除送了又退</text>
             </view>
             <view v-if="data.deptRestricted" class="gf-scope-tip">当前仅展示你授权部门范围内的员工赠酒记录</view>
           </view>
@@ -398,7 +398,7 @@ onShow(() => {
                   <text class="gf-tcell-v gf-val-red">{{ money(card.giftAmount) }}（{{ card.giftQty }} 份）</text>
                 </view>
                 <view class="gf-tcell">
-                  <text class="gf-tcell-k">该桌总买单消费</text>
+                  <text class="gf-tcell-k">该桌总消费</text>
                   <text class="gf-tcell-v">{{ money(card.tableConsumeAmount) }}</text>
                 </view>
               </view>
@@ -476,7 +476,7 @@ onShow(() => {
                 <view class="gf-ord-head gf-mono">
                   <view class="gf-ord-hl">
                     <text class="gf-ord-no">单号 {{ ord.orderNo }}</text>
-                    <text v-if="ord.subNo > 0" class="gf-badge">搭台 #{{ ord.subNo }}</text>
+                    <text v-if="ord.subNo > 0" class="gf-badge">拼台 #{{ ord.subNo }}</text>
                     <text class="gf-ord-st" :class="ord.status === 1 && ord.creditAmount <= 0 ? 'gf-st-ok' : 'gf-st-warn'">{{ ord.statusText }}</text>
                   </view>
                   <text class="gf-ord-time">{{ fmtTimeHm(ord.openedAt) }}{{ ord.closedAt ? (' – ' + fmtTimeHm(ord.closedAt)) : '' }}</text>

@@ -608,7 +608,7 @@ async function confirmVerify() {
           <view class="k63-op-back" @click="onClose()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F3F4F8]">{{ tid }} {{ lockedTarget ? '验券抵扣' : '验券' }}</view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5">{{ lockedTarget ? '扫码或输码核销，直接抵扣已点团购商品' : '抖音券 / 美团券 / 系统赠送商品券统一核销，商品自动挂入本桌' }}</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">{{ lockedTarget ? '扫码或输码验券，直接抵扣已点团购商品' : '抖音券 / 美团券 / 系统赠送商品券统一验券，商品自动挂入本桌' }}</view>
           </view>
         </view>
       </view>
@@ -629,7 +629,7 @@ async function confirmVerify() {
             <input
               :value="code"
               :maxlength="32"
-              :placeholder="lockedTarget ? '扫一扫或输入抖音/美团核销码' : '输入抖音/美团/系统赠券码（如 1K...）'"
+              :placeholder="lockedTarget ? '扫一扫或输入抖音/美团券码' : '输入抖音/美团/系统赠券码（如 1K...）'"
               placeholder-style="color:#6A6E80"
               class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]"
               data-qa="groupon-code-input"
@@ -664,7 +664,7 @@ async function confirmVerify() {
             <view v-if="coupons.length" class="space-y-2">
               <view v-if="mergedVoucherGroups.length" class="space-y-1.5">
                 <view class="px-2.5 py-1.5 rounded-xl text-[10.5px]" :class="voucherCapYuan > 0 ? 'bg-[#C4253D]/15 text-[#E5687D]' : 'bg-white/[0.04] text-[#9DA4B8]'" data-qa="voucher-consume-hint">
-                  {{ voucherCapYuan > 0 ? ('本桌可抵未结/后结消费 ' + fmt(voucherCapYuan) + '，可点击下方代金券直接抵扣') : '本桌暂无可抵扣的非低消未结消费，需先点单后方可核销代金券' }}
+                  {{ voucherCapYuan > 0 ? ('本桌可抵未结/后结消费 ' + fmt(voucherCapYuan) + '，可点击下方代金券直接抵扣') : '本桌暂无可抵扣的非低消未结消费，需先点单后方可验代金券' }}
                 </view>
                 <view
                   v-for="vg in mergedVoucherGroups"
@@ -699,7 +699,7 @@ async function confirmVerify() {
                     <view v-if="pg.comboSummary" class="text-[10px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;line-height:1.35;">含：{{ pg.comboSummary }}</view>
                     <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }} · {{ fmtExpire(pg.first.expireDate || pg.first.expireAt) }}</view>
                   </view>
-                  <view class="as-btn btn-vapor px-3 py-1.5 rounded-full text-[11px] shrink-0" data-qa="member-coupon-redeem" @click="onTapCouponGroup(pg)">核销</view>
+                  <view class="as-btn btn-vapor px-3 py-1.5 rounded-full text-[11px] shrink-0" data-qa="member-coupon-redeem" @click="onTapCouponGroup(pg)">验券</view>
                 </view>
               </view>
             </view>
@@ -719,7 +719,7 @@ async function confirmVerify() {
               >
                 <view class="flex items-center justify-between text-xs gap-2">
                   <view class="flex items-center gap-1.5 min-w-0">
-                    <text v-if="m.specs && m.specs[0]" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#CFD6E6] shrink-0">{{ String(m.specs[0]).replace('券核销', '') }}</text>
+                    <text v-if="m.specs && m.specs[0]" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#CFD6E6] shrink-0">{{ String(m.specs[0]).replace(/券核销|验券/g, '') }}</text>
                     <text class="text-[#F3F4F8] font-medium truncate">{{ m.name }}</text>
                   </view>
                   <text class="font-mono-num text-[#F3F4F8] shrink-0">{{ fmt(m.price) }}</text>
@@ -736,7 +736,7 @@ async function confirmVerify() {
         :class="canSubmit ? 'btn-vapor' : 'btn-dark opacity-50'"
         data-qa="groupon-confirm-btn"
         @click="confirmVerify()"
-      >{{ lockedTarget ? '确认验券抵扣该团购商品' : isMemberCouponCode ? '确认核销系统商品券' : '确认验券并挂入本桌' }}</view>
+      >{{ lockedTarget ? '确认抵扣' : '确认验券' }}</view>
 
       <!-- 1.1.0 L3 P1-8：安全 3 按钮抵扣确认弹层（点蒙层或取消绝不触发核销写操作） -->
       <view v-if="offsetPrompt" class="fixed inset-0 z-50 flex items-center justify-center px-6" style="background:rgba(0,0,0,0.78);" @click="offsetPrompt = null">

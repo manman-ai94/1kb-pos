@@ -81,7 +81,7 @@ const RENEW_DAYS = [7, 15, 30, 60]
       <view class="space-y-2 pt-3">
         <view class="as-btn w-full py-3 rounded-full text-xs text-center" :class="doneWx ? 'btn-silver' : 'btn-vapor'" data-qa="wake-detail-copy" @click="copyGuestWakeWechat(g.tail, g)">{{ doneType === 'wx' ? '已复制话术 · 去微信粘贴发送 ✓' : '复制话术，去微信发给 TA' }}</view>
         <view class="grid grid-cols-2 gap-2">
-          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" data-qa="wake-detail-call2" @click="callGuestPhone(g.phone, g.guest)">☎ 一键拨打电话</view>
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" data-qa="wake-detail-call2" @click="callGuestPhone(g.phone, g.guest)">拨打电话</view>
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" data-qa="wake-detail-sms" @click="sendGuestWakeSms(g.tail, g)">{{ doneType === 'sms' ? '已发提醒短信 ✓' : '发提醒短信' }}</view>
         </view>
       </view>

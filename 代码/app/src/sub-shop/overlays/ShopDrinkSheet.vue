@@ -1175,7 +1175,7 @@ async function save() {
             {{ isCombo ? (m ? '编辑套餐 · ' + m.name : '新建商品套餐') : (m ? '编辑商品 · ' + m.name : '极速上新商品') }}
           </view>
           <view class="text-[10px] text-[#7D8498] mt-0.5">
-            {{ isCombo ? '配固定商品与换品组，暗场可 1 秒按默认入单或一键换选' : '填名称、分类与售价即可上架，进阶项按需展开' }}
+            {{ isCombo ? '配固定商品与换品组，点单可按默认入单或快速换选' : '填名称、分类与售价即可上架，进阶项按需展开' }}
           </view>
         </view>
       </view>
@@ -1319,7 +1319,7 @@ async function save() {
               </view>
             </view>
             <view v-if="comboQuickResetHint && comboGroups.length" class="sds-quick-hint" data-qa="shop-combo-quick-hint">
-              <text class="sds-quick-hint-txt">已沿用上一套分组明细，可直接微调或一键清空重配</text>
+              <text class="sds-quick-hint-txt">已沿用上一套分组明细，可直接微调或清空重配</text>
               <view class="as-btn sds-quick-hint-btn" data-qa="shop-combo-quick-clear" @click="clearComboGroupsQuick()">清空分组</view>
             </view>
             <view v-if="!comboGroups.length" class="sds-combo-empty">
@@ -1916,7 +1916,7 @@ async function save() {
               选择单品 · {{ currentPickerGroup ? currentPickerGroup.name : '' }}
             </view>
             <view class="text-[10px] text-[#7D8498] mt-0.5">
-              {{ currentPickerGroup && currentPickerGroup.groupType === 3 ? '点「加入」或按分类一键全选，选好点下方完成' : currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」或按分类一键全选换品，选好点下方完成' : '使用 − 数量 + 或按分类一键全选固定商品，选好点下方完成' }}
+              {{ currentPickerGroup && currentPickerGroup.groupType === 3 ? '点「加入」或全选本类，选好点下方完成' : currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」或全选本类换品，选好点下方完成' : '使用 − 数量 + 或全选本类固定商品，选好点下方完成' }}
             </view>
           </view>
         </view>
@@ -1937,7 +1937,7 @@ async function save() {
               :class="pickerAllCatSelected ? 'btn-silver font-semibold' : 'btn-dark text-[#E5E8F0]'"
               data-qa="shop-combo-picker-all-cat"
               @click="togglePickAllInPickerCat()"
-            >{{ pickerAllCatSelected ? '取消本类全选' : '本分类一键全选' }}</view>
+            >{{ pickerAllCatSelected ? '取消本类全选' : '全选本类' }}</view>
           </view>
         </view>
         <view class="flex-1 flex overflow-hidden" style="height:0;min-height:0;">

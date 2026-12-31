@@ -110,7 +110,7 @@ function onCancelCall(row: any) {
           <view class="k63-op-back" data-qa="cash-sheet-close" @click="closeOverlay()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">待收款 · {{ list.length }} 单</view>
-            <view class="text-[11px] text-[#9298AA] mt-0.5">{{ isCashier ? (isAllMode ? '点选桌台卡片核对后去收款或确认现金入箱' : '核对金额后去收款或确认现金入箱，盲盘严密对账') : '外场无收现权限，现金请交吧台收银确认' }}</view>
+            <view class="text-[11px] text-[#9298AA] mt-0.5">{{ isCashier ? (isAllMode ? '点选桌台核对后去收款或确认收现' : '核对金额后去收款或确认收现') : '外场无收现权限，现金请交吧台收银确认' }}</view>
           </view>
         </view>
       </view>
@@ -130,7 +130,7 @@ function onCancelCall(row: any) {
               @click="pickedKey = t.key"
             >
               <view class="flex items-center justify-between gap-1">
-                <text class="font-display text-base font-semibold text-[#F4F6FA] truncate">{{ t.tid }}{{ t.sub ? '·搭#' + t.sub : '' }}</text>
+                <text class="font-display text-base font-semibold text-[#F4F6FA] truncate">{{ t.tid }}{{ t.sub ? '·拼#' + t.sub : '' }}</text>
                 <text class="text-[10px] font-mono-num text-[#9DA4B8] shrink-0">{{ t.guests }}人</text>
               </view>
               <view class="font-mono-num text-lg font-medium text-[#FF8DA3] truncate">{{ isCashConfirmBlocked(t) ? '--' : fmt(t.amount) }}</view>
@@ -155,10 +155,10 @@ function onCancelCall(row: any) {
             <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + picked.key" @click="onOpenBill(picked)">看账单</view>
             <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-pay-' + picked.key" @click="onGoCheckout(picked)">{{ rowNeedsQrOnly(picked) ? '去亮码' : '去收款' }}</view>
           </view>
-          <view v-else-if="isCashier && isCashConfirmBlocked(picked)" class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">金额脱敏模式不可盲确认入箱，请交未遮罩吧台/老板处理</view>
+          <view v-else-if="isCashier && isCashConfirmBlocked(picked)" class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">金额已隐藏，请交吧台或老板确认收现</view>
           <view v-else-if="isCashier" class="grid grid-cols-3 gap-2">
             <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + picked.key" @click="onOpenBill(picked)">看账单</view>
-            <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + picked.key" @click="confirmCashDrawerIn(picked.key)">收到钞票 · 确认现金入箱</view>
+            <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + picked.key" @click="confirmCashDrawerIn(picked.key)">确认收现</view>
           </view>
           <view v-else class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">等待吧台收银员 / 老板确认收现入箱…</view>
         </view>
@@ -172,7 +172,7 @@ function onCancelCall(row: any) {
         <view v-for="t in list" :key="t.key" class="p-3.5 rounded-2xl card-crimson space-y-3" :data-qa="'cash-row-' + t.key">
           <view class="flex items-center justify-between gap-2">
             <view class="min-w-0 flex-1">
-              <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ t.name }} · {{ t.isPrepay ? '先结待收款订单' : ((t.staff || '值班') + '呼叫现金买单') }}</view>
+              <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ t.name }} · {{ t.isPrepay ? '先结待收款订单' : ((t.staff || '值班') + '呼叫现金结账') }}</view>
               <view class="text-[10.5px] text-[#9DA4B8] mt-0.5 font-mono-num">{{ t.guests }}人 · 开台 {{ t.openedAt }}</view>
             </view>
             <view class="flex flex-col shrink-0" style="align-items:flex-end;gap:2px;">
@@ -185,10 +185,10 @@ function onCancelCall(row: any) {
             <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.key" @click="onOpenBill(t)">看账单</view>
             <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-pay-' + t.key" @click="onGoCheckout(t)">{{ rowNeedsQrOnly(t) ? '去亮码' : '去收款' }}</view>
           </view>
-          <view v-else-if="isCashier && isCashConfirmBlocked(t)" class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">金额脱敏模式不可盲确认入箱，请交未遮罩吧台/老板处理</view>
+          <view v-else-if="isCashier && isCashConfirmBlocked(t)" class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">金额已隐藏，请交吧台或老板确认收现</view>
           <view v-else-if="isCashier" class="grid grid-cols-3 gap-2">
             <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.key" @click="onOpenBill(t)">看账单</view>
-            <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + t.key" @click="confirmCashDrawerIn(t.key)">收到钞票 · 确认现金入箱</view>
+            <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + t.key" @click="confirmCashDrawerIn(t.key)">确认收现</view>
           </view>
           <view v-else class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">等待吧台收银员 / 老板确认收现入箱…</view>
         </view>

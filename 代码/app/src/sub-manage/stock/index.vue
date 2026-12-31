@@ -310,7 +310,7 @@ function onRestockWarn() {
   if (acting.value) return
   if (warnCount.value <= 0) return toast('当前没有低于预警的商品')
   uni.showModal({
-    title: '一键进货草稿',
+    title: '预警补货草稿',
     content: `将按当前 ${warnCount.value} 款预警商品缺口自动生成待审核 CG 采购入库单，确认继续？`,
     confirmText: '生成草稿',
     cancelText: '取消',
@@ -377,7 +377,7 @@ onShow(() => { if (mounted) loadData() })
     <view class="sk-tool">
       <input class="sk-search" :value="keyword" placeholder="搜索酒水名称…" placeholder-style="color:#5B6172" @input="keyword = val($event)" />
       <view v-if="canEditCost" class="sk-mini-btn" data-qa="stock-batch-cost-btn" @click="openBatchCost">批量设进价</view>
-      <view class="sk-mini-red" @click="onRestockWarn">一键进货</view>
+      <view class="sk-mini-red" @click="onRestockWarn">预警补货</view>
     </view>
 
     <!-- #12a 左分类右商品双栏 -->

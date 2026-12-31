@@ -52,8 +52,8 @@ export function board63Demo() {
             { name: '烟熏教父', qty: 1, price: 92, comm: 7.4 },
             { name: '白桃乌龙费兹', qty: 1, price: 68, comm: 5.4 }
           ]},
-          { kind: 'order', table: 'B3', time: '20:22', pay: '团购核销', qr: false, amt: 120, salesAmt: 120, diffNote: '', summary: '双人微醺特调套餐×1', items: [
-            { name: '双人微醺特调套餐', qty: 1, price: 120, comm: 10 }
+          { kind: 'order', table: 'B3', time: '20:22', pay: '团购验券', qr: false, amt: 120, salesAmt: 120, diffNote: '', summary: '双人特调套餐×1', items: [
+            { name: '双人特调套餐', qty: 1, price: 120, comm: 10 }
           ]},
           { kind: 'member_spend', table: 'A1', time: '22:30', pay: '会员卡扣款', qr: false, amt: 0, salesAmt: 0, cardPaid: 420, diffNote: '会员卡消费不计业绩（充卡时已计）', summary: '林先生扣卡消费 ¥420', items: [
             { name: '桂花尼格罗尼', qty: 4, price: 352, comm: 0 },
@@ -83,7 +83,7 @@ export function board63Demo() {
         ]},
         { name: '阿哲', short: '哲', amt: 420, salesAmt: 420, orders: 2, bills: [
           { kind: 'order', table: 'B8', time: '21:50', pay: '微信', qr: true, amt: 240, salesAmt: 240, diffNote: '', summary: '迷迭香金汤力×3' },
-          { kind: 'order', table: 'T5', time: '20:40', pay: '团购核销', qr: false, amt: 180, salesAmt: 180, diffNote: '', summary: '双人套餐×1 · 小食×1' }
+          { kind: 'order', table: 'T5', time: '20:40', pay: '团购验券', qr: false, amt: 180, salesAmt: 180, diffNote: '', summary: '双人套餐×1 · 小食×1' }
         ]},
         { name: '米娅', short: '娅', amt: 240, salesAmt: 260, orders: 1, bills: [
           { kind: 'order', table: 'A7', time: '21:20', pay: '微信', qr: true, amt: 240, salesAmt: 260, diffNote: '抹零 −¥20', summary: '桂花尼格罗尼×2 · 薯条×1' }

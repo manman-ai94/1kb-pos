@@ -505,7 +505,7 @@ onMounted(() => {
                 <input v-model="editForm.name" class="rsv-inp" placeholder="如 王先生" placeholder-style="color:#6E7588;" maxlength="32" />
               </view>
               <view class="space-y-1.5">
-                <view class="rsv-lbl">到店时间 (HH:mm)</view>
+                <view class="rsv-lbl">到店时间（如 21:30）</view>
                 <input v-model="editForm.time" class="rsv-inp font-mono-num" placeholder="21:30" placeholder-style="color:#6E7588;" maxlength="5" />
               </view>
             </view>
@@ -586,11 +586,11 @@ onMounted(() => {
         <!-- 有定金：明选退还定金（不动账需人工退）或没收定金（计入今日实收） -->
         <template v-else>
           <view class="text-[11px] text-[#9DA4B8] leading-relaxed">
-            请选择定金处理方式：选择「退还定金」后系统释台不动账，请人工将 {{ fmt(cancelTarget.deposit) }} 退还客人；选择「没收定金」将把定金计入今日实收。
+            请选择定金处理方式：选择「退定金取消」后系统释放桌台不动账，请人工将 {{ fmt(cancelTarget.deposit) }} 退还客人；选择「没收定金取消」将把定金计入今日实收。
           </view>
           <view class="space-y-2 pt-1">
-            <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs font-medium text-center" :class="canceling ? 'opacity-50' : ''" data-qa="rsv-cancel-refund" @click="confirmCancel('refund')">退还定金并取消（人工退 {{ fmt(cancelTarget.deposit) }}）</view>
-            <view v-if="canForfeitDeposit" class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" :class="canceling ? 'opacity-50' : ''" data-qa="rsv-cancel-forfeit" @click="confirmCancel('forfeit')">没收定金并取消（计入今日实收）</view>
+            <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs font-medium text-center" :class="canceling ? 'opacity-50' : ''" data-qa="rsv-cancel-refund" @click="confirmCancel('refund')">退定金取消</view>
+            <view v-if="canForfeitDeposit" class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" :class="canceling ? 'opacity-50' : ''" data-qa="rsv-cancel-forfeit" @click="confirmCancel('forfeit')">没收定金取消</view>
             <view class="as-btn w-full py-2 rounded-full text-[11.5px] text-[#8E95A8] text-center" @click="cancelTarget = null">暂不取消</view>
           </view>
         </template>

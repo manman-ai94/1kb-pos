@@ -437,8 +437,8 @@ onShow(() => {
 
               <view class="pm-sw-row" @click="form.allowRefund = !form.allowRefund">
                 <view class="pm-sw-info">
-                  <text class="pm-sw-t">允许退款 / 冲回</text>
-                  <text class="pm-sw-d">关闭后该方式收到的款项禁止单笔退款或原位全退冲回</text>
+                  <text class="pm-sw-t">允许退款</text>
+                  <text class="pm-sw-d">关闭后该方式收到的款项禁止单笔退款或整单退款</text>
                 </view>
                 <view class="pm-tog" :class="form.allowRefund ? 'pm-tog-on' : ''"><view class="pm-knob"></view></view>
               </view>
@@ -446,7 +446,7 @@ onShow(() => {
               <view class="pm-sw-row" :class="isMemberEdit ? 'pm-sw-locked' : ''" @click="!isMemberEdit && (form.countInRev = !form.countInRev, !form.countInRev && (form.posTopupOn = false))">
                 <view class="pm-sw-info">
                   <text class="pm-sw-t">计入营业实收</text>
-                  <text class="pm-sw-d">{{ isMemberEdit ? '会员卡扣款锁定不计实收（充卡当日已计入进账）' : '关闭则不计入今日实收与脉搏曲线，在对账单单列「非实收/优惠」（同时不可用于会员充卡）' }}</text>
+                  <text class="pm-sw-d">{{ isMemberEdit ? '会员卡扣款锁定不计实收（充卡当日已计入进账）' : '关闭则不计入今日实收与营业走势，在对账单单列「非实收/优惠」（同时不可用于会员充卡）' }}</text>
                 </view>
                 <view class="pm-tog" :class="form.countInRev ? 'pm-tog-on' : ''"><view class="pm-knob"></view></view>
               </view>
@@ -457,7 +457,7 @@ onShow(() => {
               <view class="pm-sw-row" @click="form.posOrderOn = !form.posOrderOn">
                 <view class="pm-sw-info">
                   <text class="pm-sw-t">收银端点单收款</text>
-                  <text class="pm-sw-d">{{ isGrouponEdit ? '关闭后该平台团购券核销将被拦截' : '开启后出现在结账页收款区' }}</text>
+                  <text class="pm-sw-d">{{ isGrouponEdit ? '关闭后该平台团购验券将被拦截' : '开启后出现在结账页收款区' }}</text>
                 </view>
                 <view class="pm-tog" :class="form.posOrderOn ? 'pm-tog-on' : ''"><view class="pm-knob"></view></view>
               </view>

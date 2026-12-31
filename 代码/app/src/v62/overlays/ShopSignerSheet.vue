@@ -33,7 +33,7 @@ async function del(s: any) {
       <view class="flex items-center justify-between">
         <view>
           <view class="text-sm font-semibold text-[#F4F6FA]">常用签单人 · {{ list.length }} 人</view>
-          <view class="text-[10px] text-[#8E95A8] mt-0.5">签单挂账时一点即填 · 点名字删除</view>
+          <view class="text-[10px] text-[#8E95A8] mt-0.5">签单时一点即填 · 点名字删除</view>
         </view>
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" data-qa="shop-signer-close" @click="closeOverlay()">✕</view>
       </view>

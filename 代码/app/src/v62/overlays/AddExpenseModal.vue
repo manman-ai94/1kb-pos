@@ -24,7 +24,7 @@ const cats = [{ v: 1, l: '进货' }, { v: 2, l: '冰块水果' }, { v: 3, l: '�
       <view v-if="live.on" class="flex gap-1.5">
         <view v-for="c in cats" :key="c.v" class="as-btn flex-1 py-1.5 rounded-full text-[10px] text-center" :class="tmp.expCat === c.v ? 'btn-silver' : 'btn-dark'" @click="tmp.expCat = c.v">{{ c.l }}</view>
       </view>
-      <view class="as-btn w-full py-3 rounded-full btn-silver text-xs text-center" @click="commitAddExpense()">保存（自动扣减交班应有现金）</view>
+      <view class="as-btn w-full py-3 rounded-full btn-silver text-xs text-center" @click="commitAddExpense()">保存支出</view>
     </view>
   </view>
 </template>

@@ -49,7 +49,7 @@ export interface WbPresetCardDef {
 export const WB_ICON_PATH = (name: string): string => `/static/wb-icons/${name}.png`
 
 export const WB_GROUPS: WbGroupDef[] = [
-  { id: 'goods', name: '商品', icon: 'goods', summary: '商品 · 分类 · 套餐 · 促销品 · 做法 · 估清' },
+  { id: 'goods', name: '商品', icon: 'goods', summary: '商品 · 分类 · 套餐 · 促销品 · 做法 · 沽清' },
   { id: 'member', name: '会员', icon: 'member_card', summary: '列表 · 办卡 · 充值 · 发券' },
   { id: 'mkt', name: '营销', icon: 'voucher', summary: '礼券 · 折扣 · 拼桌 · 抽奖' },
   { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
@@ -66,7 +66,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'combo', group: 'goods', name: '商品套餐', desc: '店内酒水组合套餐与打包定价', icon: 'combo', live: false, staff: false },
   { id: 'promo_goods', group: 'goods', name: '促销品', desc: '批量设促销商品、促销员与双轨提成', icon: 'discount', live: true, staff: false, needShopAdmin: true },
   { id: 'recipe', group: 'goods', name: '做法管理', desc: '加冰、甜度、加料加价与关联商品', icon: 'recipe', live: true, staff: false, needShopAdmin: true },
-  { id: 'soldout', group: 'goods', name: '商品估清', desc: '缺货酒水估清、限量防超卖与时段品', icon: 'soldout', live: true, staff: true },
+  { id: 'soldout', group: 'goods', name: '商品沽清', desc: '缺货酒水沽清、限量防超卖与时段品', icon: 'soldout', live: true, staff: true },
   { id: 'time_window', group: 'goods', name: '时段品', desc: '按可售时段批量配置商品与分类自动售卖', icon: 'soldout', live: true, staff: false, needShopAdmin: true },
   // 会员 (6)
   { id: 'member_list', group: 'member', name: '会员列表', desc: '查看全部会员资料、余额与消费', icon: 'member_list', live: true, staff: true, needMemberModule: true },
@@ -82,12 +82,12 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'lottery', group: 'mkt', name: '抽奖', desc: '扫码付款抽礼券，带动现场复购', icon: 'lottery', live: false, staff: false },
   // 存酒 (5)
   { id: 'wine_mgr', group: 'wine', name: '存酒管理', desc: '帮客人拍照存酒并生成取酒凭证', icon: 'wine_mgr', live: true, staff: true },
-  { id: 'wine_take', group: 'wine', name: '取酒', desc: '进入智能取酒核销客人存酒并出酒上桌', icon: 'wine_take', live: true, staff: true },
+  { id: 'wine_take', group: 'wine', name: '取酒', desc: '进入智能取酒核验客人存酒并出酒上桌', icon: 'wine_take', live: true, staff: true },
   { id: 'wine_audit', group: 'wine', name: '入库审核', desc: '审核店员提交的存酒入库申请', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
   { id: 'wine_status', group: 'wine', name: '存酒唤醒', desc: '查看在存、临期与即将到期酒水', icon: 'wine_status', live: true, staff: true },
   { id: 'wine_vault', group: 'wine', name: '存酒', desc: '登记客人存酒并生成存酒黑卡（可选桌台）', icon: 'wine_vault', live: true, staff: true },
   // 库存 (5) — 1.1.0 Batch 3 全量点亮（Helium P2-17：补 needShopAdmin:true 并在可见性中放行 approveStock / 白名单授权仓管）
-  { id: 'stock', group: 'stock', name: '库存', desc: '实时余量、负库存/预警一键看与流水穿透', icon: 'stock', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'stock', group: 'stock', name: '库存', desc: '实时余量、负库存与预警速查及流水明细', icon: 'stock', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'stock_in', group: 'stock', name: '采购入库', desc: 'CG/TL/BY 入库多规格折算与双审核', icon: 'stock_in', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'stock_out', group: 'stock', name: '商品出库', desc: 'TH/BS/LY 退货报损领用出库与双审核', icon: 'stock_out', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'stock_check', group: 'stock', name: '盘点', desc: '按分类实盘校准与盘亏盘盈自动分析', icon: 'stock_check', live: true, staff: false, needShopAdmin: true, liveOnly: true },
@@ -100,7 +100,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'rpt_mkt', group: 'report', name: '营销业绩', desc: '营销业绩报表，追踪礼券、活动与带单转化', icon: 'rpt_mkt', live: true, staff: false },
   { id: 'rpt_staff', group: 'report', name: '点单业绩', desc: '点单业绩报表，核算点单计提与固定提成', icon: 'rpt_staff', live: true, staff: false },
   { id: 'rpt_promo', group: 'report', name: '促销报表', desc: '按桌台与人员/部门树汇总促销金额与提成', icon: 'discount', live: true, staff: false },
-  { id: 'rpt_discount', group: 'report', name: '优惠汇总', desc: '核查代金券、折扣、抹零及礼券发券与核销', icon: 'voucher', live: true, staff: false },
+  { id: 'rpt_discount', group: 'report', name: '优惠汇总', desc: '核查代金券、折扣、抹零及礼券发券与验券', icon: 'voucher', live: true, staff: false },
   { id: 'rpt_order', group: 'report', name: '订单报表', desc: '按营业日回溯全部结清与退款单', icon: 'rpt_order', live: true, staff: false },
   { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因、月度限额与金额', icon: 'rpt_gift', live: true, staff: false },
   { id: 'ai_copilot', group: 'report', name: 'AI副驾驶', desc: '智能叫回熟客、查账异动与建议', icon: 'ai_copilot', live: false, staff: false, accent: true },
@@ -112,11 +112,11 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '6 大区精细权限矩阵与金额隐私遮罩', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'comm_rule', group: 'staff', name: '提成规则', desc: '点单业绩阶梯提成比例与单品固定提成', icon: 'rpt_staff', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   // 门店 (14；v1.3.0 #15 开台例送已迁入桌台管理顶栏；v1.4.0 #10 记现金支出/风控验收/打烊战报迁入门店)
-  { id: 'shift_close', group: 'shop', name: '交班盲盘', desc: '实点当班现金并提交盲盘交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
+  { id: 'shift_close', group: 'shop', name: '交班对账', desc: '先点当班现金再核账，提交交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
   { id: 'cash_expense', group: 'shop', name: '记现金支出', desc: '登记冰块、水果、采购等当班零散现金支出', icon: 'pay_way', live: true, staff: true, needCash: true },
   { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
-  { id: 'audit_log', group: 'shop', name: '风控与验收', desc: '验收交班盲盘单与核查退品赠酒风控日志', icon: 'wine_audit', live: true, staff: false, liveOnly: true },
-  { id: 'closing_poster', group: 'shop', name: '打烊战报', desc: '生成脱敏版今晚营业战报海报，一键发圈', icon: 'rpt_biz', live: true, staff: false, liveOnly: true },
+  { id: 'audit_log', group: 'shop', name: '风控与验收', desc: '验收交班单与核查退品赠酒风控日志', icon: 'wine_audit', live: true, staff: false, liveOnly: true },
+  { id: 'closing_poster', group: 'shop', name: '打烊战报', desc: '生成隐藏金额的今晚营业战报，方便发朋友圈', icon: 'rpt_biz', live: true, staff: false, liveOnly: true },
   // v1.4.0 #21（K3）：签单人已收口为员工额度模型，工作台隐藏「常用签单人」入口（保留后端只读兼容）
   { id: 'shop_set', group: 'shop', name: '门店设置', desc: '门店资料、定位营业时段、宣传图与证照公示', icon: 'shop_set', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'param_set', group: 'shop', name: '参数设置', desc: '自动抹零、审批开关、桌台配色与定时清台日结', icon: 'param_set', live: true, staff: false, needShopAdmin: true },

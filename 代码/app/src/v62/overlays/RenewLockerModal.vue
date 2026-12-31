@@ -25,7 +25,7 @@ const names = computed(() => (g.value ? g.value.bottles.map((b: any) => `${b.slo
       <view class="grid grid-cols-2 gap-2">
         <view class="as-btn py-2.5 rounded-xl btn-dark text-xs font-mono-num text-center" data-qa="wake-renew-7" @click="extendGuestLockers(tail, 7)">续 7 天</view>
         <view class="as-btn py-2.5 rounded-xl btn-dark text-xs font-mono-num text-center" data-qa="wake-renew-15" @click="extendGuestLockers(tail, 15)">续 15 天</view>
-        <view class="as-btn py-2.5 rounded-xl btn-vapor text-xs font-mono-num text-center" data-qa="wake-renew-30" @click="extendGuestLockers(tail, 30)">续 30 天（推荐）</view>
+        <view class="as-btn py-2.5 rounded-xl btn-vapor text-xs font-mono-num text-center" data-qa="wake-renew-30" @click="extendGuestLockers(tail, 30)">续 30 天</view>
         <view class="as-btn py-2.5 rounded-xl btn-dark text-xs font-mono-num text-center" data-qa="wake-renew-60" @click="extendGuestLockers(tail, 60)">续 60 天</view>
       </view>
     </view>

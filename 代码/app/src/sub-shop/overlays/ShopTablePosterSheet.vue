@@ -156,7 +156,7 @@ function draw(canvas: any) {
   drewReal = usedReal
 
   // 5) 引导文案、落款；体验码的说明只在画的是本机体验码时写（真码时那一行空着）
-  centerText(ctx, '微信扫一扫 · 点酒买单', 1408, 54, '500', '#F4F6FA', 900)
+  centerText(ctx, '微信扫一扫 · 点酒结账', 1408, 54, '500', '#F4F6FA', 900)
   centerText(ctx, '1Kb', 1486, 40, '500', '#CFD6E6', 400)
   if (decided && !usedReal) centerText(ctx, NOTE, 1540, 26, '400', '#9DA4B8', 900)
 }

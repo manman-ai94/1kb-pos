@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 1.0.5 Batch 1 商品管理主屏：
-// - 展示封面缩略图、多规格起价/规格数、出品档口、存酒类型、停售/禁扫码/下架/估清状态
+// - 展示封面缩略图、多规格起价/规格数、出品档口、存酒类型、停售/禁扫码/下架/沽清状态
 // - 右上角「批量调整」进入多选模式，支持高频项批量设置并在保存前强制二次确认防误触
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
@@ -405,8 +405,8 @@ function submitBatch() {
                   <text v-if="!m.isCombo && m.storagePolicy > 0" class="k63-sm-perm" data-qa="shop-menu-storage-days-tag">{{ m.storageDays > 0 ? m.storageDays + '天' : '默认天数' }}</text>
                   <text v-if="m.off" class="k63-sm-perm k63-sm-perm-red">已下架</text>
                   <text v-else-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
-                  <text v-else-if="m.isCombo && m.comboAvailable === false" class="k63-sm-perm k63-sm-perm-red">组件售罄</text>
-                  <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-sm-perm k63-sm-perm-amber">默认估清</text>
+                  <text v-else-if="m.isCombo && m.comboAvailable === false" class="k63-sm-perm k63-sm-perm-red">组件沽清</text>
+                  <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-sm-perm k63-sm-perm-amber">默认沽清</text>
                   <text v-if="!m.allowSale" class="k63-sm-perm k63-sm-perm-red">禁售</text>
                   <text v-else-if="!m.allowQrOrder" class="k63-sm-perm">禁扫码</text>
                 </view>

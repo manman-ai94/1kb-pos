@@ -203,7 +203,7 @@ function confirmDelete(r: any) {
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-[18px] py-3 pb-8 space-y-2.5">
         <view class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[10.5px] text-[#9DA4B8]">
-          仅在所选时间段内可点单（含客人扫码点单），其余时段自动估清；勾选分类后，以后新增到该分类的商品也自动按此时段可售。
+          仅在所选时间段内可点单（含客人扫码点单），其余时段自动沽清；勾选分类后，以后新增到该分类的商品也自动按此时段可售。
         </view>
         <view v-if="!rules.length" class="k63-sm-card py-10 text-center text-xs text-[#7D8498]">暂无时段品规则，点右上角「+ 新增时段」</view>
         <view v-for="r in rules" :key="r.id" class="k63-sm-card space-y-2" :data-qa="'tw-rule-' + r.id" @click="openEdit(r)">

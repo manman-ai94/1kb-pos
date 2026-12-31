@@ -400,7 +400,7 @@ async function submitBatchSave() {
           :class="dirtyEntries.length ? 'btn-vapor' : 'btn-dark text-[#6A6E80]'"
           data-qa="wf-save-btn"
           @click="submitBatchSave()"
-        >{{ dirtyEntries.length ? `一键批量保存（已改 ${dirtyEntries.length} 款）` : '勾选批量填入或逐行填写后保存' }}</view>
+        >{{ dirtyEntries.length ? `保存修改 (${dirtyEntries.length} 款)` : '请先修改后保存' }}</view>
       </view>
     </view>
     <view v-else class="wf-foot k64-safe-b text-center text-[11px] text-[#7D8498]">

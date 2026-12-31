@@ -336,7 +336,7 @@ export function validateAndBuildItemPicks(
         if (rawQ > 0) {
           const it = bySku[sid]
           if (it && it.soldOut) {
-            return { error: `「${it.productName || '该商品'}」已估清，请换选其他项`, itemPicks: [] }
+            return { error: `「${it.productName || '该商品'}」已沽清，请换选其他项`, itemPicks: [] }
           }
           const q = isPick ? Math.max(1, Number((it && it.qty) || rawQ)) : rawQ
           const needTotal = (usedBySku[sid] || 0) + q * entryMult
@@ -409,7 +409,7 @@ export function validateAndBuildGroupPicks(
     for (const pid of uniqIds) {
       const it = byPid[pid]
       if (!it) return { error: `「${g.name}」包含无效选项，请重选`, groupPicks: [] }
-      if (it.soldOut) return { error: `「${it.productName}」已估清，请换选其他商品`, groupPicks: [] }
+      if (it.soldOut) return { error: `「${it.productName}」已沽清，请换选其他商品`, groupPicks: [] }
       const needTotal = (usedByPid[pid] || 0) + it.quantity * mult
       if (it.remainQty != null && needTotal > it.remainQty) {
         return { error: `「${it.productName}」今日余量不足（余 ${it.remainQty} 份，共需 ${needTotal} 份）`, groupPicks: [] }

@@ -119,7 +119,7 @@ export function quickAddDraft(
     ? availSkus.find((s: any) => Number(s.id) === Number(skuId))
     : (availSkus.find((s: any) => s.isDefault && !s.soldOut) || availSkus.find((s: any) => !s.soldOut) || availSkus[0])
   if (!allowHiddenSku && skus.length > 0 && !pickedSku) { showToast(`${m.name} 仅作存酒/赠送，不可直接点单售卖`, true); return }
-  if (pickedSku && pickedSku.soldOut) { showToast(`${m.name}（${pickedSku.name}）已售罄`, true); return }
+  if (pickedSku && pickedSku.soldOut) { showToast(`${m.name}（${pickedSku.name}）已沽清`, true); return }
   const picks = specsFor(m, spec)
   // 1.0.5 Batch 3 & 1.0.9 #10：做法解析（存酒选酒 mode='store' 严禁弹做法框也不带默认做法；点单/赠送按用户所选或自动带入默认做法）
   const isStoreMode = state.orderingMode === 'store'
@@ -326,7 +326,7 @@ export async function submitGiftDraft() {
 export async function toggleSoldOut(menuId: string) {
   const m: any = state.menu.find((x: any) => x.id === menuId)
   if (!m) return
-  if (m.isGroupPkg) return showToast('团购套餐要停售，到店铺后台把这个团购项目停用', true)
+  if (m.isGroupPkg) return showToast('团购套餐如需停用，请到店铺后台停用该项目', true)
   const to = !m.soldOut
   try {
     await Api.soldOut(m._id, to)
@@ -951,7 +951,7 @@ export function paidCheckoutPayments() {
           method: 6,
           payMethodId: null,
           countInRev: false,
-          label: '签单挂账',
+          label: '签单',
           netFen: Number(c.amount),
           netYuan: yuan(c.amount),
           paidAt: c.signedAt ? hhmm(c.signedAt) : '',
@@ -997,7 +997,7 @@ export async function undoCheckoutPayment(p: any) {
       checkoutUndoRid.done()
       await loadPay()
       await refreshTables()
-      showToast(res && res.autoVoidedItem ? `已撤销验券 · 新挂团购已自动作废` : `已撤销验券 · 团购商品已恢复待核销`)
+      showToast(res && res.autoVoidedItem ? `已撤销验券 · 新挂团购已自动作废` : `已撤销验券 · 团购商品已恢复待验券`)
       return true
     }
     await Api.refund(p.id, p.netFen, '结账页撤销收款', checkoutUndoRid.get())
@@ -1140,7 +1140,7 @@ export async function afterMoney(tid: string, label: string, amount: number) {
     state.subScreen = null
     ;(state as any).activeTableId = tid; state.activeSubBillIdx = 0; state.selectedItemUid = null
     openOverlay('TableDetailSheet', {})
-    showToast(`${tid} 这一张子单已结清 · ${label} ${fmt(amount)}（其余搭台继续在座）`)
+    showToast(`${tid} 拼台账单已结清 · ${label} ${fmt(amount)}（其余拼台继续在座）`)
   } else if (P.info.status === 1) {
     ;(tmp as any).returnToWorkClearBoard = null
     closeOverlay()
@@ -1174,7 +1174,7 @@ export async function refreshOrders() {
       if (hasVoucher && mNames.length > 0) return mNames.join('+')
       if (hasVoucher) return '代金券'
       if (realMethodNames.length > 1 || ms.length > 1) return '混合支付'
-      if (ms[0] === 6) return '签单挂账'
+      if (ms[0] === 6) return '签单'
       return realMethodNames[0] || LABEL[ms[0]] || '未收款'
     })()
     const channel = (realMethodNames.length > 1 || ms.length > 1)
@@ -1419,7 +1419,7 @@ export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean>
   const o: any = state.orders.find((x: any) => x.id === oid)
   if (!o || !o._orderId || live.busy) return false
   if (!live.on) {
-    showToast('演示模式暂不支持复台')
+    showToast('演示模式暂不支持反结账')
     return false
   }
   live.busy = true
@@ -1441,7 +1441,7 @@ export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean>
     state.activeSubBillIdx = subIdx >= 0 ? subIdx : 0
     state.selectedItemUid = null
     openOverlay('TableDetailSheet', {})
-    showToast(res && res.spawnedTemp ? `已复台至临时桌 ${landCard}` : `已复台至 ${landCard}`)
+    showToast(res && res.spawnedTemp ? `已反结账至临时桌 ${landCard}` : `已反结账至 ${landCard}`)
     return true
   } catch (e) {
     fail(e)
@@ -1456,7 +1456,7 @@ export async function reverseOrderInPlace(oid: string) {
   if (!o || o.reversed || live.busy) return
   live.busy = true
   try {
-    const back = await Api.refundAll(o._orderId, '原位全退冲回', reverseRid.get())
+    const back = await Api.refundAll(o._orderId, '整单退款', reverseRid.get())
     reverseRid.done()
     markStale()
     await refreshOrders()
@@ -1475,7 +1475,7 @@ export async function reverseOrderInPlace(oid: string) {
 export async function openCreditSignerModal(due: number) {
   if (checkoutLost()) return leaveLostCheckout()
   if (state.checkout.splitMode) return showToast('按品分账的不能签单：先退出分账', true)
-  if (P.info && P.info.setDue > 0) return showToast('团购套餐不可签单，请先核销团购券', true)
+  if (P.info && P.info.setDue > 0) return showToast('团购套餐不可签单，请先验团购券', true)
   if (P.link && state.checkout.includeLinked) return showToast('联台合并结账时不能签单：先点"已合并"取消合并，逐桌签单', true)
   if (due <= 0) return showToast('这张单没有要签的钱', true)
   try {
@@ -1495,7 +1495,7 @@ export async function commitCreditTab(creditStaffUserId: number, signerName: str
   const autoClear = !!(state as any).autoClearAfterPay
   live.busy = true
   try {
-    await Api.signCredit(P.orderId, creditStaffUserId, signerName, '台面签单挂账', creditRid.get(), autoClear)
+    await Api.signCredit(P.orderId, creditStaffUserId, signerName, '台面签单', creditRid.get(), autoClear)
     creditRid.done()
     markStale()
     await refreshTables()

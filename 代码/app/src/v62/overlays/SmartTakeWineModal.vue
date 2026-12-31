@@ -25,7 +25,7 @@ const pickedTid = ref<string>(props.tid || '')
 const openTables = computed<any[]>(() =>
   (state.tables || []).filter((x: any) => x && x.status !== 'empty' && x.status !== 'reserved' && x.status !== 'sharing'),
 )
-const tablePickerLabels = computed<string[]>(() => ['不选桌台（核销取完）', ...openTables.value.map((x: any) => String(x.id))])
+const tablePickerLabels = computed<string[]>(() => ['不选桌台（直接取走）', ...openTables.value.map((x: any) => String(x.id))])
 const tablePickerIdx = computed<number>(() => {
   if (!pickedTid.value) return 0
   const idx = openTables.value.findIndex((x: any) => String(x.id) === pickedTid.value)
@@ -605,7 +605,7 @@ async function doSubmitTake(chosen: WineRow[]) {
       } else {
         closeOverlay()
       }
-      showToast(activeTid.value ? ('已核验取出 ' + cnt + ' 瓶到 ' + activeTid.value + '（已核销）') : ('已核验取完 ' + cnt + ' 瓶存酒'))
+      showToast(activeTid.value ? ('已核验取出 ' + cnt + ' 瓶到 ' + activeTid.value) : ('已核验取完 ' + cnt + ' 瓶存酒'))
     } else {
       chosen.forEach((row) => {
         const l = row.raw
@@ -624,7 +624,7 @@ async function doSubmitTake(chosen: WineRow[]) {
       } else {
         closeOverlay()
       }
-      showToast(activeTid.value ? ('已核验取出 ' + chosen.length + ' 瓶到 ' + activeTid.value + '（已核销）') : ('已核验取完 ' + chosen.length + ' 瓶存酒'))
+      showToast(activeTid.value ? ('已核验取出 ' + chosen.length + ' 瓶到 ' + activeTid.value) : ('已核验取完 ' + chosen.length + ' 瓶存酒'))
     }
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) takeRid.done()
@@ -760,7 +760,7 @@ onUnmounted(() => {
           <picker mode="selector" :range="tablePickerLabels" :value="tablePickerIdx" @change="onPickTargetTable">
             <view class="px-4 py-3 rounded-2xl bg-[#09090D] border border-white/[0.16] flex items-center justify-between" data-qa="tw-table-picker">
               <text class="text-[13px] font-medium text-[#9DA4B8]">目标桌台</text>
-              <text class="font-mono-num text-[14px] font-semibold text-[#F4F6FA]">{{ activeTid || '不选桌台（核销取完）' }} ▾</text>
+              <text class="font-mono-num text-[14px] font-semibold text-[#F4F6FA]">{{ activeTid || '不选桌台（直接取走）' }} ▾</text>
             </view>
           </picker>
         </view>
@@ -930,14 +930,14 @@ onUnmounted(() => {
 
           <!-- 1.1.3 #1（1B）：取酒即核销出库，不再保留暂挂态；喝剩重新登记存酒 -->
           <view v-if="foundWines.length > 0" class="px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[10.5px] text-[#8E93A4]">
-            核验取出后将立即核销出库（不可重复取酒）；若客人未饮完请重新办理存酒。
+            核验取出后将立即出库（不可重复取酒）；若客人未饮完请重新办理存酒。
           </view>
         </view>
       </scroll-view>
 
       <view class="k63-op-foot-pin k64-safe-b">
         <view class="as-btn k63-op-btn-open" data-qa="tw-confirm-btn" @click="confirmTake()">
-          {{ submitting ? '核验取酒中…' : (pickedKeys.length > 0 ? ('确认核验并取酒（已选 ' + pickedKeys.length + ' 瓶）') : '核验并取酒') }}
+          {{ submitting ? '取酒中…' : (pickedKeys.length > 0 ? ('确认取酒 (' + pickedKeys.length + '瓶)') : '确认取酒') }}
         </view>
       </view>
     </view>

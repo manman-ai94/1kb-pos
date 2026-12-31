@@ -85,8 +85,8 @@ const customPayModal = ref<PayMethodItem | null>(null)
 const customPayInput = ref<string>('')
 function openCustomPayModal(pm: PayMethodItem) {
   if (!m.value) return
-  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (m.value.groupDue > 0) return showToast('请先验团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结账的酒水', true)
   customPayModal.value = pm
   customPayInput.value = dueNum.value > 0 ? String(dueNum.value) : '0'
 }
@@ -336,12 +336,12 @@ function openCheckoutGrouponVerify() {
 }
 function onTapUndoPaid(p: any) {
   if (!p || !hasRefundPerm.value || p.isDeposit) return
-  const title = p.isCredit ? '撤销签单挂账' : p.isGroupon ? '撤销团购验券' : `撤销${p.label}收款`
+  const title = p.isCredit ? '撤销签单' : p.isGroupon ? '撤销团购验券' : `撤销${p.label}收款`
   const amtTxt = fmt(p.netYuan)
   const content = p.isCredit
-    ? `确认撤销签单挂账 ${amtTxt}（挂账人：${p.creditStaffName || p.signer || '未知'}）？撤销后将释放挂账员工额度、冲红签单流水、回补库存占用，订单恢复待付 ${amtTxt}。`
+    ? `确认撤销签单 ${amtTxt}（挂账人：${p.creditStaffName || p.signer || '未知'}）？撤销后将释放挂账员工额度、冲红签单流水、回补库存占用，订单恢复待付 ${amtTxt}。`
     : p.isGroupon
-      ? `请务必先前往美团 / 抖音商家后台同步撤销券码${p.couponCode ? '「' + p.couponCode + '」' : ''}！确认撤销本笔 ${amtTxt} 团购核销？（抵扣已点团购将恢复待核销；扫码新挂团购将自动作废）`
+      ? `请务必先前往美团 / 抖音商家后台同步撤销券码${p.couponCode ? '「' + p.couponCode + '」' : ''}！确认撤销本笔 ${amtTxt} 团购验券？（抵扣已点团购将恢复待验券；扫码新挂团购将自动作废）`
       : p.method === 3
         ? `确认撤销现金收款 ${amtTxt}？撤销后将从本班应有现金扣回，订单恢复待付 ${amtTxt}。`
         : p.method === 5
@@ -360,7 +360,7 @@ const disableCashSplit = computed<boolean>(() => !!(m.value && m.value.linkedT))
 
 function openWipeModal() {
   if (!m.value) return
-  if (c.value && c.value.splitMode) return showToast('按单分账暂不支持抹零，请从桌台总「待支付」整单抹零', true)
+  if (c.value && c.value.splitMode) return showToast('按单分账暂不支持抹零，请从桌台总「去结账」整单抹零', true)
   if (m.value.linkedT) return showToast('联台合并结账请取消合并后逐桌抹零', true)
   const autoWipe = Number(m.value.autoWipeOff || 0)
   const baseDue = Math.max(0, Math.round((dueNum.value + wipeCur.value + autoWipe) * 100) / 100)
@@ -408,8 +408,8 @@ const cashToConfirm = computed<number>(() => (cashNum.value > 0 ? cashNum.value 
 
 function onTapMemberPay() {
   if (!m.value) return
-  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (m.value.groupDue > 0) return showToast('请先验团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结账的酒水', true)
   openMemberPaySheet(dueNum.value)
 }
 
@@ -419,8 +419,8 @@ function onCashInput(e: any) {
 
 function onTapCash() {
   if (!m.value) return
-  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (m.value.groupDue > 0) return showToast('请先验团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结账的酒水', true)
   if (!cashier.value) {
     if (state.checkout.splitMode) return showToast('按品分账请扫码收；现金请整单呼吧台', true)
     if (dueNum.value <= 0) return showToast('这张单现在没有要收的现金', true)
@@ -446,8 +446,8 @@ function doConfirmCash() {
 
 function onTapChannel(ch: 'wx' | 'ali') {
   if (!m.value) return
-  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (m.value.groupDue > 0) return showToast('请先验团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结账的酒水', true)
   const label = ch === 'ali' ? '支付宝' : '微信'
   if (cashNum.value > 0) {
     if (remNum.value <= 0) {
@@ -463,13 +463,13 @@ function onTapChannel(ch: 'wx' | 'ali') {
 
 function onTapCredit() {
   if (!m.value) return
-  if (m.value.groupDue > 0) return showToast('含未核销团购套餐，请先验券后再签单', true)
+  if (m.value.groupDue > 0) return showToast('含未验券团购套餐，请先验券后再签单', true)
   if (m.value.linkedT) return showToast('联台合并结账不可直接签单，请先取消合并逐桌签单', true)
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结账的酒水', true)
   if (live.on && !me.owner) {
-    // 1.4.0 #21（K3）：操作员只需具备结账收银+签单挂账按钮权限，不再强制操作员本人开通挂账额度（额度校验改归选中挂账员工）
+    // 1.4.0 #21（K3）：操作员只需具备结账收银+签单按钮权限，不再强制操作员本人开通挂账额度（额度校验改归选中挂账员工）
     if (me.perms && me.perms.extPerms && me.perms.extPerms.tableCreditSign === false) {
-      return showToast('当前职位未开通签单挂账权限，请联系店主', true)
+      return showToast('当前职位未开通签单权限，请联系店主', true)
     }
   }
   openCreditSignerModal(dueNum.value)
@@ -706,7 +706,7 @@ async function confirmRedeemVoucher() {
 }
 async function undoRedeemedVoucher(couponId: number) {
   if (live.busy || voucherRedeeming.value) return
-  if (!hasRefundPerm.value) return showToast('需退款权限才可撤销已核销代金券', true)
+  if (!hasRefundPerm.value) return showToast('需退款权限才可撤销已验代金券', true)
   voucherRedeeming.value = true
   try {
     await unredeemVoucherNow(couponId)
@@ -724,7 +724,7 @@ async function undoRedeemedVoucher(couponId: number) {
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="onCheckoutBack()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold truncate">{{ m.t.id }} 结账 {{ !m.isSingleSubBill ? '· ' + m.sb.label : '' }}</view>
-            <view class="text-[10px] text-[#8E93A4] truncate">{{ m.isQuick ? '吧台直点 · 收完款自动结清' : m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结算本搭台，其余搭台保留在座' : c.splitMode ? '按勾选订单金额结账' : '单桌结算' }}</view>
+            <view class="text-[10px] text-[#8E93A4] truncate">{{ m.isQuick ? '吧台直点 · 收完款自动结清' : m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结账本拼台，其余拼台保留在座' : c.splitMode ? '按勾选订单金额结账' : '单桌结账' }}</view>
           </view>
         </view>
         <view v-if="!m.isQuick" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0 whitespace-nowrap" :class="c.splitMode ? 'btn-silver' : 'btn-dark'" @click="state.checkout.splitMode = !state.checkout.splitMode; state.checkout.splitSelected = []">按品分账</view>
@@ -788,7 +788,7 @@ async function undoRedeemedVoucher(couponId: number) {
                 <view class="flex items-center gap-1.5 min-w-0">
                   <text v-if="m.linkedT && vg._ownerTableId" class="text-[10px] text-[#9DA4B8] shrink-0">{{ vg._ownerTableId }}</text>
                   <text class="truncate text-[#CFD6E6]">{{ vg.name }} ×{{ vg._couponCount || vg.qty }}</text>
-                  <text class="text-[9px] px-1.5 py-0.5 rounded shrink-0" style="background:rgba(82,196,138,0.14);color:#7CE0AC;">已核销 {{ vg._couponCount || vg.qty }}/{{ vg.qty }}</text>
+                  <text class="text-[9px] px-1.5 py-0.5 rounded shrink-0" style="background:rgba(82,196,138,0.14);color:#7CE0AC;">已验券 {{ vg._couponCount || vg.qty }}/{{ vg.qty }}</text>
                 </view>
                 <text class="font-mono-num shrink-0 text-[#8E93A4]">{{ fmt(vg.price * (vg._couponCount || vg.qty)) }}</text>
               </view>
@@ -807,7 +807,7 @@ async function undoRedeemedVoucher(couponId: number) {
         <view v-if="m.groupDue > 0" class="p-3.5 rounded-2xl card-crimson flex items-center justify-between gap-2">
           <view>
             <view class="text-xs font-medium text-[#F3F4F8]">① 团购套餐专段（不参与折扣）</view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5">核销后立即标已付，退出不丢账 · {{ fmt(m.groupDue) }}</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">验券后立即标已付，退出不丢账 · {{ fmt(m.groupDue) }}</view>
           </view>
           <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" data-qa="checkout-groupon-card-btn" @click="openCheckoutGrouponVerify()">抖音/美团验券</view>
         </view>
@@ -913,7 +913,7 @@ async function undoRedeemedVoucher(couponId: number) {
           <view v-if="!c.splitMode" class="flex items-center justify-between">
             <text class="text-[#8E93A4]">{{ wipeCur > 0 ? '已抹零 −' + fmt(wipeCur) : '抹零减免' }}</text>
             <view class="flex items-center gap-1.5">
-              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-voucher-btn" @click="openVoucherModal()">核销代金券</view>
+              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-voucher-btn" @click="openVoucherModal()">验代金券</view>
               <view v-if="wipeCur > 0 || m.autoWipeOff > 0" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="checkout-wipe-clear" @click="clearWipe()">取消抹零</view>
               <view class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center" :class="wipeCur > 0 ? 'btn-silver' : 'btn-dark'" data-qa="checkout-wipe-btn" @click="openWipeModal()">{{ wipeCur > 0 ? '改抹零' : '抹零' }}</view>
             </view>
@@ -923,7 +923,7 @@ async function undoRedeemedVoucher(couponId: number) {
             <text class="truncate">按单分账模式</text>
             <view class="flex items-center gap-1.5 shrink-0">
               <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10px] text-center" data-qa="checkout-split-verify-btn" @click="openCheckoutGrouponVerify()">验券</view>
-              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-split-voucher-btn" @click="openVoucherModal()">核销代金券</view>
+              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-split-voucher-btn" @click="openVoucherModal()">验代金券</view>
             </view>
           </view>
           <view v-if="m.autoWipeOff > 0 && !c.splitMode" class="flex items-center justify-between text-[#CFD6E6]" data-qa="checkout-auto-wipe">
@@ -955,7 +955,7 @@ async function undoRedeemedVoucher(couponId: number) {
     <!-- #14 全新结算控制坞：现金 + 右侧金额输入框 -> 微信/支付宝金额实时联动 + 会员卡验证码扣款 + 签单 -->
     <view class="p-4 border-t border-white/[0.08] bg-[#0B0B10] space-y-2.5 k64-safe-b">
       <view class="flex items-baseline justify-between">
-        <text class="text-xs text-[#8E93A4]">{{ m.groupDue > 0 ? '请先核销团购券 · 单点应收' : m.depositRefund > 0 ? '定金足够 · 结清并退余款' : cashNum > 0 ? '总应收 ' + fmt(dueNum) + ' · 减现后余' : '本笔应收' }}</text>
+        <text class="text-xs text-[#8E93A4]">{{ m.groupDue > 0 ? '请先验团购券 · 单点应收' : m.depositRefund > 0 ? '定金足够 · 结清并退余款' : cashNum > 0 ? '总应收 ' + fmt(dueNum) + ' · 减现后余' : '本笔应收' }}</text>
         <text class="font-mono-num text-2xl font-medium silver-text">{{ fmt(cashNum > 0 ? remNum : dueNum) }}</text>
       </view>
 
@@ -976,7 +976,7 @@ async function undoRedeemedVoucher(couponId: number) {
           <text v-if="cashInput" class="k63-pay-cash-clr" @click="cashInput = ''">✕</text>
         </view>
         <view v-else class="flex-1 text-[11px] text-[#8E93A4] truncate">
-          {{ m.linkedT ? '联台合并请直接整笔结算' : '按单/分账结算请选全额渠道' }}
+          {{ m.linkedT ? '联台合并请整笔结账' : '分账结账请选全额渠道' }}
         </view>
       </view>
 
@@ -1003,7 +1003,7 @@ async function undoRedeemedVoucher(couponId: number) {
       <!-- 会员卡（查余额+验证码扣款） / 签单 -->
       <view v-if="memberBtn || cashier" :class="memberBtn && cashier ? 'k63-pay-grid2' : 'space-y-2'">
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
-        <view v-if="cashier" class="as-btn k63-pay-sub" @click="onTapCredit()">签单挂账</view>
+        <view v-if="cashier" class="as-btn k63-pay-sub" @click="onTapCredit()">签单</view>
       </view>
     </view>
     </view>
@@ -1158,13 +1158,13 @@ async function undoRedeemedVoucher(couponId: number) {
       <view class="absolute inset-0 bg-black/80" @click="voucherModal = false"></view>
       <view class="k63-cfm-card" style="max-height:80vh;display:flex;flex-direction:column;" data-qa="checkout-voucher-modal">
         <view class="flex items-center justify-between">
-          <view class="text-sm font-semibold text-[#F3F4F8]">核销会员代金券 / 商品券</view>
+          <view class="text-sm font-semibold text-[#F3F4F8]">验会员代金券 / 商品券</view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="voucherModal = false">✕</view>
         </view>
         <view class="text-[11px] text-[#8E93A4]">可输券码或输入 11 位会员手机号查券（商品券先转 ¥0 赠饮，代金券纯优惠抵扣不计实收）</view>
         <view class="flex items-center gap-2">
           <input :value="voucherCode" placeholder="输入券码（如 1K...）" placeholder-style="color:#5E667A" class="flex-1 px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-xs text-[#F3F4F8]" @input="onVoucherInput" />
-          <view class="as-btn px-3.5 py-2 rounded-xl btn-vapor text-xs shrink-0" @click="confirmRedeemVoucher()">核销券码</view>
+          <view class="as-btn px-3.5 py-2 rounded-xl btn-vapor text-xs shrink-0" @click="confirmRedeemVoucher()">验券</view>
         </view>
         <view class="pt-2 border-t border-white/[0.08] space-y-2">
           <view class="flex items-center gap-2">
@@ -1196,7 +1196,7 @@ async function undoRedeemedVoucher(couponId: number) {
                   <view v-if="pg.comboSummary" class="text-[10px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;line-height:1.35;">含：{{ pg.comboSummary }}</view>
                   <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }}</view>
                 </view>
-                <view class="as-btn px-3 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemVoucherGroup(pg)">核销</view>
+                <view class="as-btn px-3 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemVoucherGroup(pg)">验券</view>
               </view>
             </view>
           </scroll-view>

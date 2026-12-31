@@ -390,7 +390,7 @@ const defaultTabOptions = computed<Array<{ id: DefaultTabPref; label: string; de
     { id: 'workbench', label: '工作台', desc: '高频查审批、订单、存酒与交班' },
   ]
   if (canPickDashboard.value) {
-    list.splice(1, 0, { id: 'dashboard', label: '老板看板', desc: '一进来直接看今晚实收与脉搏' })
+    list.splice(1, 0, { id: 'dashboard', label: '老板看板', desc: '一进来直接看今晚实收与走势' })
   }
   return list.map((x) => ({ ...x, on: devicePrefs.defaultTab === x.id }))
 })
@@ -426,7 +426,7 @@ const isOrderOnlyMode = computed(() => devicePrefs.tableOrderMode === 'order_onl
 const tableOrderModeLabel = computed(() => (isOrderOnlyMode.value ? '仅点单' : '仅桌台点单'))
 const tableOrderModeOptions = computed<Array<{ id: TableOrderModePref; label: string; desc: string; on: boolean }>>(() => [
   { id: 'table_only', label: '仅桌台点单', desc: '底部显示「桌台」，按桌开台点单、支持先落单或直接结账', on: devicePrefs.tableOrderMode !== 'order_only' },
-  { id: 'order_only', label: '仅点单', desc: '底部「桌台」变为「点单」，进点单页直走结账付款（无先落单）', on: devicePrefs.tableOrderMode === 'order_only' },
+  { id: 'order_only', label: '仅点单', desc: '底部「桌台」变为「点单」，选完直进结账', on: devicePrefs.tableOrderMode === 'order_only' },
 ])
 function pickTableOrderMode(mode: TableOrderModePref) {
   const prev = devicePrefs.tableOrderMode
@@ -502,7 +502,7 @@ const permRows = computed(() => {
       { label: '整单手动打折', val: '不限折扣', on: true },
       { label: '当班赠酒额度', val: '不限额度', on: true },
       { label: '经手现金与签单', val: '已开通', on: true },
-      { label: '交班盲盘与验收', val: '已开通', on: true },
+      { label: '交班对账与验收', val: '已开通', on: true },
       { label: '查看营业数据', val: '已开通', on: true },
       { label: '查看成本与经营账本', val: '已开通', on: true },
       { label: '门店后台配置权限', val: '已开通', on: true },
@@ -527,7 +527,7 @@ const permRows = computed(() => {
     { label: '整单手动打折', val: discText, on: Number.isFinite(rawDf) && rawDf < 100 },
     { label: '当班赠酒额度', val: giftText, on: !!p.canGift },
     { label: '经手现金与签单', val: p.canCash ? '已开通' : '未开通', on: !!p.canCash },
-    { label: '交班盲盘操作', val: p.canShift ? '已开通' : '未开通', on: !!p.canShift },
+    { label: '交班对账操作', val: p.canShift ? '已开通' : '未开通', on: !!p.canShift },
     { label: '查看营业数据', val: !isPublicLocked.value && p.canSeeSales ? '已开通' : '未开通', on: !isPublicLocked.value && !!p.canSeeSales },
     { label: '查看成本与经营账本', val: !isPublicLocked.value && p.canSeeBooks ? '已开通' : '未开通', on: !isPublicLocked.value && !!p.canSeeBooks },
     { label: '门店后台配置权限', val: !isPublicLocked.value && p.canAdmin ? '已开通' : '未开通', on: !isPublicLocked.value && !!p.canAdmin },
@@ -632,7 +632,7 @@ function copyDiagBundle() {
   const text = buildDiagnosticBundle(pingLatency.value, pingOk.value)
   uni.setClipboardData({
     data: text,
-    success: () => showToast('已复制脱敏诊断信息（不含密码与金额）'),
+    success: () => showToast('已复制故障信息（不含密码与金额）'),
   })
 }
 
@@ -784,8 +784,8 @@ onUnmounted(() => {
         <view v-if="showCompactOwnerPerf" class="mine-card" data-qa="mine-perf-compact">
           <view class="mine-row" hover-class="k63-press" :hover-stay-time="70" data-qa="mine-poster-trigger" @click="openShiftPoster()">
             <view class="mine-row-stack">
-              <text class="mine-row-lbl">黑曜石收工战绩卡</text>
-              <text class="mine-row-hint">生成脱敏战报海报发朋友圈 · 金额默认隐藏</text>
+              <text class="mine-row-lbl">今日收工战报</text>
+              <text class="mine-row-hint">生成隐藏金额战报发朋友圈 · 金额默认隐藏</text>
             </view>
             <text class="mine-poster-pill">生成 ›</text>
           </view>
@@ -801,7 +801,7 @@ onUnmounted(() => {
               data-qa="mine-poster-trigger"
               @click="openShiftPoster()"
             >
-              <text class="mine-poster-chip-txt">收工战绩卡 ›</text>
+              <text class="mine-poster-chip-txt">收工战报 ›</text>
             </view>
           </view>
 
@@ -1286,7 +1286,7 @@ onUnmounted(() => {
           </view>
           <view class="mine-row mine-row-sep" hover-class="k63-press" :hover-stay-time="70" data-qa="mine-diag-copy" @click="copyDiagBundle()">
             <view class="mine-row-stack">
-              <text class="mine-row-lbl">复制脱敏诊断包</text>
+              <text class="mine-row-lbl">复制故障信息</text>
               <text class="mine-row-hint">仅含版本/机型/错误码，不含密码与金额</text>
             </view>
             <text class="mine-row-val mine-txt-plat">复制 ›</text>
@@ -1316,7 +1316,7 @@ onUnmounted(() => {
           退出后返回登录页重新选择账号或门店登录。店内未结桌台、营业账单与已存酒水数据均实时云端保留。
         </view>
         <view v-if="shiftStillOpen" class="text-[11px] text-[#CFD6E6]">
-          提示：当前营业班尚未交班，换班或打烊前记得在「工作台 → 交班盲盘」核对现金。
+          提示：当前营业班尚未交班，换班或打烊前记得在「工作台 → 交班对账」核对现金。
         </view>
         <view class="flex items-center gap-2 pt-1">
           <view class="flex-1 py-2.5 rounded-full btn-dark text-center text-xs text-[#CFD6E6]" @click="logoutOpen = false">取消</view>

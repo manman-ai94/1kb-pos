@@ -152,26 +152,26 @@ function saveReserveEdit() {
       <view class="as-btn w-full py-3.5 rounded-full btn-vapor text-sm text-center" data-qa="res-arrive-btn" @click="arriveReservedTable(tid)">客人到店 · 立即开台</view>
 
       <view class="grid grid-cols-2 gap-2">
-        <view class="as-btn k63-res-btn-move" data-qa="res-move-btn-bottom" @click="openReserveMovePicker(tid)">转预订换桌</view>
-        <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#E06478]" data-qa="res-cancel-btn" @click="showCancelCfm = true">取消预订释台</view>
+        <view class="as-btn k63-res-btn-move" data-qa="res-move-btn-bottom" @click="openReserveMovePicker(tid)">预订换桌</view>
+        <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#E06478]" data-qa="res-cancel-btn" @click="showCancelCfm = true">取消预订</view>
       </view>
 
-      <!-- P1-12：取消预订二次确认（含定金展示与退还/没收双选项，防止误点直接释台丢定金） -->
+      <!-- P1-12：取消预订二次确认（含定金展示与退还/没收双选项，防止误点直接丢定金） -->
       <view v-if="showCancelCfm" class="k63-cfm-mask">
         <view class="absolute inset-0 bg-black/80" @click="showCancelCfm = false"></view>
         <view class="k63-cfm-card">
           <view class="text-sm font-semibold text-[#F3F4F8]">确认取消 {{ tid }} 预订？</view>
           <view class="text-xs text-[#8E93A4]">
-            {{ t.deposit > 0 ? ('该预订已预收定金 ' + fmt(t.deposit) + '，请选择退还定金释台或按爽约没收定金。') : ('取消后将立即释放 ' + tid + ' 桌台，可供其他客人开台。') }}
+            {{ t.deposit > 0 ? ('该预订已预收定金 ' + fmt(t.deposit) + '，请选择退还定金或按爽约没收定金。') : ('取消后将立即释放 ' + tid + ' 桌台，可供其他客人开台。') }}
           </view>
           <view v-if="t.deposit > 0" class="space-y-2">
-            <view class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" data-qa="res-cancel-refund" @click="showCancelCfm = false; cancelReservation(tid, 'refund')">退定金 {{ fmt(t.deposit) }} 并释台</view>
-            <view class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs text-center" data-qa="res-cancel-forfeit" @click="showCancelCfm = false; cancelReservation(tid, 'forfeit')">爽约没收 {{ fmt(t.deposit) }} 计入实收</view>
+            <view class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" data-qa="res-cancel-refund" @click="showCancelCfm = false; cancelReservation(tid, 'refund')">退定金取消</view>
+            <view class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs text-center" data-qa="res-cancel-forfeit" @click="showCancelCfm = false; cancelReservation(tid, 'forfeit')">没收定金取消</view>
             <view class="as-btn w-full py-2 rounded-full btn-dark text-xs text-center" @click="showCancelCfm = false">再想想</view>
           </view>
           <view v-else class="k63-pay-grid2">
             <view class="as-btn k63-pay-sub" @click="showCancelCfm = false">再想想</view>
-            <view class="as-btn k63-pay-wx" data-qa="res-cancel-confirm" @click="showCancelCfm = false; cancelReservation(tid, 'refund')">确认释台</view>
+            <view class="as-btn k63-pay-wx" data-qa="res-cancel-confirm" @click="showCancelCfm = false; cancelReservation(tid, 'refund')">确认取消</view>
           </view>
         </view>
       </view>

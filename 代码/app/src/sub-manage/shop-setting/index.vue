@@ -677,7 +677,7 @@ async function refreshCatchupCheck(openModal: boolean) {
 
 function onTapOpenCatchup() {
   if (!isOwner.value || me.readOnly) {
-    toast('一键日结仅店主可操作')
+    toast('补做日结仅店主可操作')
     return
   }
   refreshCatchupCheck(true)
@@ -825,7 +825,7 @@ async function executeCatchupSubmit(payload: { target: string; cashCountedFen?: 
   } catch (e: any) {
     catchupShiftConfirmOpen.value = false
     const code = e && e.code
-    const msg = (e && (e.msg || e.message)) || '一键日结失败，请稍后重试'
+    const msg = (e && (e.msg || e.message)) || '补做日结失败，请稍后重试'
     if (code === EOD_REQUEST_ID_REUSED_CODE || code === EOD_CATCHUP_DATE_INVALID_CODE) {
       catchupRid.done()
       toast(msg)
@@ -1101,7 +1101,7 @@ onMounted(async () => {
               <view class="ss-tog" :class="params.autoClearAfterPay ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="params.showTableAmount = !params.showTableAmount">
-              <view class="ss-sw-info"><text class="ss-sw-title">点单桌台显示金额总开关</text><text class="ss-sw-desc">关闭后全员桌台卡片消费金额脱敏为 --</text></view>
+              <view class="ss-sw-info"><text class="ss-sw-title">点单桌台显示金额总开关</text><text class="ss-sw-desc">关闭后全员桌台卡片消费金额隐藏为 --</text></view>
               <view class="ss-tog" :class="params.showTableAmount ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="params.postpayAllowCancel = !params.postpayAllowCancel">
@@ -1109,7 +1109,7 @@ onMounted(async () => {
               <view class="ss-tog" :class="params.postpayAllowCancel ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="params.allowDeleteProduct = !params.allowDeleteProduct">
-              <view class="ss-sw-info"><text class="ss-sw-title">允许删除商品档案</text><text class="ss-sw-desc">关闭后防止误删历史酒水，仅可下架停售</text></view>
+              <view class="ss-sw-info"><text class="ss-sw-title">允许删除商品档案</text><text class="ss-sw-desc">关闭后防止误删历史酒水，仅可下架</text></view>
               <view class="ss-tog" :class="params.allowDeleteProduct ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" :class="!isOwner ? 'ss-row-dim' : ''" @click="isOwner ? (params.allowChannelRefund = !params.allowChannelRefund) : toast('该高危开关仅店主可修改')">
@@ -1164,7 +1164,7 @@ onMounted(async () => {
             <view class="ss-sw-row ss-catchup-row" :class="!isOwner || me.readOnly ? 'ss-row-dim' : ''">
               <view class="ss-sw-info">
                 <view class="ss-catchup-head">
-                  <text class="ss-sw-title">一键日结{{ isOwner ? '' : '（仅店主）' }}</text>
+                  <text class="ss-sw-title">补做日结{{ isOwner ? '' : '（仅店主）' }}</text>
                   <text
                     v-if="catchupCheck && catchupCheck.bizLagDays && catchupCheck.bizLagDays > 0"
                     class="ss-lag-tag ss-mono"
@@ -1180,7 +1180,7 @@ onMounted(async () => {
                 :class="catchupChecking ? 'ss-btn-busy' : ''"
                 data-qa="shop-setting-eod-catchup-btn"
                 @click="onTapOpenCatchup()"
-              >{{ catchupChecking ? '体检中…' : '一键日结' }}</view>
+              >{{ catchupChecking ? '检查中…' : '补做日结' }}</view>
             </view>
           </view>
         </view>
@@ -1242,7 +1242,7 @@ onMounted(async () => {
               <view class="ss-tog" :class="sms.memberSpendVerify ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="sms.memberCouponVerify = !sms.memberCouponVerify">
-              <view class="ss-sw-info"><text class="ss-sw-title">会员验券短信验证</text><text class="ss-sw-desc">核销会员礼券时触发短信校验</text></view>
+              <view class="ss-sw-info"><text class="ss-sw-title">会员验券短信验证</text><text class="ss-sw-desc">验会员礼券时触发短信校验</text></view>
               <view class="ss-tog" :class="sms.memberCouponVerify ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
           </view>
@@ -1306,7 +1306,7 @@ onMounted(async () => {
               <view class="ss-tog" :class="sms.memberManualCoupon ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="sms.creditSignGuest = !sms.creditSignGuest">
-              <view class="ss-sw-info"><text class="ss-sw-title">签单挂账通知</text></view>
+              <view class="ss-sw-info"><text class="ss-sw-title">签单通知</text></view>
               <view class="ss-tog" :class="sms.creditSignGuest ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="sms.creditRepayGuest = !sms.creditRepayGuest">
@@ -1314,7 +1314,7 @@ onMounted(async () => {
               <view class="ss-tog" :class="sms.creditRepayGuest ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
             <view class="ss-sw-row" @click="sms.voucherRedeemGuest = !sms.voucherRedeemGuest">
-              <view class="ss-sw-info"><text class="ss-sw-title">礼券核销通知</text></view>
+              <view class="ss-sw-info"><text class="ss-sw-title">礼券验券通知</text></view>
               <view class="ss-tog" :class="sms.voucherRedeemGuest ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
           </view>
@@ -1391,7 +1391,7 @@ onMounted(async () => {
       <view class="ss-modal-sheet">
         <view class="ss-modal-head">
           <view class="ss-modal-head-l">
-            <text class="ss-modal-title">一键日结（补齐滞留营业日）</text>
+            <text class="ss-modal-title">补做日结</text>
             <text class="ss-modal-sub ss-mono">当前营业日 {{ catchupCheck.bizDate }} · 自然营业日 {{ catchupCheck.naturalBizDate || '' }}</text>
           </view>
           <view class="ss-modal-close" @click="closeCatchupModal()">✕</view>
@@ -1485,7 +1485,7 @@ onMounted(async () => {
 
             <!-- B. 已超前自然营业日且无历史缺口 -->
             <view v-else-if="catchupPreAdvancedBlocked" class="ss-eod-card">
-              <text class="ss-blk-tip">当前营业日（{{ catchupCheck.bizDate }}）已提前推进至自然营业日次日，次日 06:00 前无需再执行一键日结；凌晨续营业交班请走「盲盘交班」。</text>
+              <text class="ss-blk-tip">当前营业日（{{ catchupCheck.bizDate }}）已提前推进至自然营业日次日，次日 06:00 前无需再补做日结；凌晨续营业交班请走「交班对账」。</text>
             </view>
 
             <!-- C. 0 阻断：目标营业日选择 + 盲盘现金录入 -->
@@ -1535,9 +1535,9 @@ onMounted(async () => {
               <!-- 本次补结覆盖当前开放班次时：红字强提示 + 盲盘录入实点现金 + 二次确认（UX-3） -->
               <view v-if="catchupWillCloseOpenShift" class="ss-eod-card ss-eod-warn-card" data-qa="catchup-open-shift-box">
                 <text class="ss-txt-crimson ss-eod-warn-txt ss-mono" data-qa="catchup-open-shift-warn">
-                  将盲盘关闭当前班次，当晚已发生流水归属 {{ catchupCheck.bizDate }}
+                  将关闭当前班次并核对现金，当晚已发生流水归属 {{ catchupCheck.bizDate }}
                 </text>
-                <text class="ss-label">开放班盲盘 · 录入实点现金（元）</text>
+                <text class="ss-label">当前班次 · 录入实点现金（元）</text>
                 <input
                   type="digit"
                   class="ss-input ss-mono"
@@ -1547,7 +1547,7 @@ onMounted(async () => {
                   data-qa="catchup-cash-input"
                   @input="catchupCashInput = val($event)"
                 />
-                <text class="ss-hint-inline">盲盘提交前隐藏应有现金；提交后将自动盲盘结班、生成日结库存单并补齐空营业日台账</text>
+                <text class="ss-hint-inline">提交前隐藏应有现金；提交后将自动结班、生成日结库存单并补齐空营业日台账</text>
               </view>
             </view>
           </view>
@@ -1562,7 +1562,7 @@ onMounted(async () => {
             :class="catchupSubmitting || !catchupDateValid ? 'ss-btn-busy' : ''"
             data-qa="catchup-confirm-btn"
             @click="confirmCatchupSubmit()"
-          >{{ catchupSubmitting ? '补结执行中…' : '确认一键日结' }}</view>
+          >{{ catchupSubmitting ? '处理中…' : '确认补结' }}</view>
           <view v-else-if="catchupCheck.totalBlockerCount > 0" class="ss-mbtn-silver" @click="closeCatchupModal()">我知道了</view>
         </view>
       </view>
@@ -1582,7 +1582,7 @@ onMounted(async () => {
         <view class="ss-modal-body">
           <view class="ss-eod-card ss-eod-warn-card">
             <text class="ss-txt-crimson ss-eod-warn-txt ss-mono" data-qa="catchup-shift-confirm-warn">
-              将盲盘关闭当前班次，当晚已发生流水归属 {{ catchupCheck.bizDate }}
+              将关闭当前班次并核对现金，当晚已发生流水归属 {{ catchupCheck.bizDate }}
             </text>
             <view class="ss-eod-row">
               <text class="ss-eod-k">录入实点现金</text>
@@ -1616,7 +1616,7 @@ onMounted(async () => {
       <view class="ss-modal-sheet ss-modal-sheet-compact">
         <view class="ss-modal-head">
           <view class="ss-modal-head-l">
-            <text class="ss-modal-title">一键日结已完成</text>
+            <text class="ss-modal-title">补做日结已完成</text>
             <text class="ss-modal-sub ss-mono">已推进至营业日 {{ catchupResult.targetBizDate }}{{ catchupResult.alreadyDone ? '（幂等回执）' : '' }}</text>
           </view>
           <view class="ss-modal-close" @click="catchupResult = null">✕</view>
@@ -1636,7 +1636,7 @@ onMounted(async () => {
               <text class="ss-eod-v ss-txt-ok ss-mono">{{ catchupResult.targetBizDate }}</text>
             </view>
             <view v-if="catchupResult.shiftClosed" class="ss-eod-row">
-              <text class="ss-eod-k">盲盘结班</text>
+              <text class="ss-eod-k">交班结班</text>
               <text class="ss-eod-v ss-mono">#{{ catchupResult.shiftId }} · 实点 {{ fmtFenLocal(catchupResult.cashCountedFen) }} · 差额 {{ fmtFenLocal(catchupResult.cashDiffFen, true) }}</text>
             </view>
           </view>

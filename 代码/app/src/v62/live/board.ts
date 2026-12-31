@@ -325,13 +325,13 @@ export function riskLogs(log: any, audit: any[], tm: (ms: number) => string) {
   ;(audit || []).forEach((a: any) => {
     const at = a.at || 0, t = at ? tm(at) : ''
     if (a.kind === 'method') logs.push({ at, type: 'void', title: `改收款方式 · ${fmt(yuan(a.amount))}`, sub: `${a.fromPayMethodName || LABEL[a.fromMethod] || ''} → ${a.toPayMethodName || LABEL[a.toMethod] || ''} · ${a.who || ''} · ${t}` })
-    else if (a.kind === 'credit') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 签单挂账 · ${a.signer} ${fmt(yuan(a.amount))}`, sub: `${a.status === 1 ? '已回款' : a.status === 2 ? '已作废' : '未回款'} · 经手 ${a.who || ''} · ${t}` })
+    else if (a.kind === 'credit') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 签单 · ${a.signer} ${fmt(yuan(a.amount))}`, sub: `${a.status === 1 ? '已回款' : a.status === 2 ? '已作废' : '未回款'} · 经手 ${a.who || ''} · ${t}` })
     else if (a.kind === 'reserve') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 预订${a.status === 3 ? '爽约 · 没收定金' : '取消 · 退回定金'} ${fmt(yuan(a.amount))}`, sub: `${a.signer || ''} · ${a.who || ''} · ${t}` })
     else if (a.kind === 'topupUndo') logs.push({ at, type: 'void', title: `撤回会员充值 · ${a.signer || ''} ${fmt(yuan(a.amount))}`, sub: `${a.fromPayMethodName || LABEL[a.fromMethod] || ''} · ${a.who || ''} · ${t}` })
     else if (a.kind === 'topupGift') logs.push({ at, type: 'gift', title: `${a.tableNo ? a.tableNo + ' ' : ''}会员充卡赠金 · 送 ${fmt(yuan(a.amount))}`, sub: `充 ${fmt(yuan(a.cashCounted))}（${a.fromPayMethodName || LABEL[a.fromMethod] || ''}）· ${a.signer || ''} · ${a.who || ''} · ${t}` })
     else if (a.kind === 'manualGroupon') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 手填团购券 · ${fmt(yuan(a.amount))}`, sub: `${a.signer || '未填券码'} · 经手 ${a.who || ''} · ${t}` })
     else if (a.kind === 'floatChange') logs.push({ at, type: 'shift', title: `开班备用金异动 · ${fmt(yuan(a.cashCounted))} → ${fmt(yuan(a.amount))}`, sub: `开班人 ${a.who || ''} · ${t}` })
-    else if (a.kind === 'shift') logs.push({ at, type: 'shift', title: `交班盲盘${a.pending ? '（待验收）' : ''} · 现金差额 ${fmt(yuan(a.amount))}`, sub: `实点 ${fmt(yuan(a.cashCounted))} · ${a.who || ''} · ${t}` })
+    else if (a.kind === 'shift') logs.push({ at, type: 'shift', title: `交班对账${a.pending ? '（待验收）' : ''} · 现金差额 ${fmt(yuan(a.amount))}`, sub: `实点 ${fmt(yuan(a.cashCounted))} · ${a.who || ''} · ${t}` })
   })
   return logs.sort((a, b) => b.at - a.at)
 }
@@ -419,7 +419,7 @@ export async function refreshCredit() {
   const gen = sessionGen()
   const list = await Api.getCreditList()
   if (seq !== creditSeq || gen !== sessionGen()) return
-  state.creditTabs = list.map((c) => ({ id: 'c' + c.id, _id: c.id, signer: c.signer, table: c.tableNo, amt: yuan(c.amount), time: md(c.signedAt), note: c.note || '台面签单挂账', settled: c.settled }))
+  state.creditTabs = list.map((c) => ({ id: 'c' + c.id, _id: c.id, signer: c.signer, table: c.tableNo, amt: yuan(c.amount), time: md(c.signedAt), note: c.note || '台面签单', settled: c.settled }))
 }
 export let boardSeqAll = 0
 let booksSeq = 0

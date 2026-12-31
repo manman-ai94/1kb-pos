@@ -34,7 +34,7 @@ export function memberReady() {
 }
 // 0.8.0 #13 放开按单/分账结算支持会员卡扣款（并支持自填金额）
 export function memberPayAllowed() {
-  if (P.info && P.info.setDue > 0) { showToast('请先核销团购套餐券', true); return false }
+  if (P.info && P.info.setDue > 0) { showToast('请先验团购套餐券', true); return false }
   if (P.link && state.checkout.includeLinked) { showToast('联台一起结的，先用别的方式收；要扣卡请改成"仅结本桌"', true); return false }
   if (!P.info || yuan(P.info.normalDue) <= 0) { showToast('这张单现在没有要收的钱', true); return false }
   return true
@@ -257,7 +257,7 @@ export async function memberUndoNow(txnId: number, phone: string) {
     const c = await Api.findMemberCard(phone)
     await refreshTables().catch(() => {})
     if (state.role === 'boss') { refreshBoard().catch(() => {}); if ((state as any).teamRank) loadTeamRank().catch(() => {}) }
-    showToast('这笔充值已撤回，业绩和提成已冲回')
+    showToast('这笔充值已撤回，业绩和提成已同步撤回')
     return c ? cardOf(c) : null
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) undoRid.done(); fail(e); return null } finally { live.busy = false }
 }
@@ -388,7 +388,7 @@ export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKe
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
-  if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
+  if (P.info && P.info.setDue > 0) return showToast('请先验团购套餐券', true)
   if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) {
     return showToast('联台合并结账暂不支持混合拆笔，请直接整笔收或取消合并', true)
   }
@@ -528,7 +528,7 @@ export async function payScanThenCallCash(cashYuan: number, chLabel: string, chK
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
-  if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
+  if (P.info && P.info.setDue > 0) return showToast('请先验团购套餐券', true)
   if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) return showToast('联台合并结账请逐桌收：先取消合并', true)
   if (!(scanYuan > 0) || !(cashYuan > 0)) return showToast('请填现金金额，剩下的再扫码', true)
   let paymentId: number | undefined
@@ -656,7 +656,7 @@ export async function paySplit(label: string, ch: string, payMethodId?: number) 
     return
   }
   const picked = sb ? sb.items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i._batchSettled) : []
-  if (!picked.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (!picked.length) return showToast('请先勾选要分账结账的酒水', true)
   live.busy = true
   try {
     const method = METHOD[ch]
@@ -697,7 +697,7 @@ export async function payNormal(label: string, ch: string, due: number, payMetho
   if (checkoutLost()) return leaveLostCheckout()
   if (state.checkout.splitMode) return paySplit(label, ch, payMethodId)
   const tid = state.activeTableId as any
-  if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
+  if (P.info && P.info.setDue > 0) return showToast('请先验团购套餐券', true)
   const isOffline = ch === 'cash' || ch === 'custom'
   // 0.8.0 #14 门店关闭「付款后自动清台」时，纯单点全额付款走 payItems 标已付留桌（变消费红卡，不自动清台，可继续加单）
   if (due > 0 && shouldKeepOpenMarkPaid(tid)) {
@@ -747,7 +747,7 @@ export async function payNormal(label: string, ch: string, due: number, payMetho
         showToast('正式通道扫码请取消联台合并后逐桌扫码', true)
         return
       }
-      if (P.link.setDue > 0) { live.busy = false; return showToast('联着的那一桌有团购套餐没核销，先到那一桌处理', true) }
+      if (P.link.setDue > 0) { live.busy = false; return showToast('联着的那一桌有团购套餐未验券，先到那一桌处理', true) }
       let back = 0
       if (overDeposit(P.link) > 0) back += yuan(await Api.settleDeposit(P.linkId, autoClear))
       else if (other > 0) { onLink = true; await collectFor(P.linkId, ch, other, payMethodId); onLink = false }

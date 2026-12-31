@@ -3,7 +3,7 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.3 存酒到期唤醒的列表：照母本 openLockerExpiringModal() 里拼的那一段原样搬的。
 // 四个分段（3天内 / 7天内 / 已过期 / 已唤醒）、同一位客人的几瓶合成一行、每人下面的手机号点了直拨、
-// 过期的那一行右边是"续期"、过期分段底下有"一键全续 30 天"。母本里没有"派给营销"，这里也没有。
+// 过期的那一行右边是"续期"、过期分段底下有"全续 30 天"。母本里没有"派给营销"，这里也没有。
 // 原型里能滚的那一层（flex-1 overflow-y-auto）换成了 scroll-view，space-y-2 和 pb-3 挪到了里面包的一层 view 上。
 import { computed } from 'vue'
 import { state as coreState, closeOverlay } from '../core'
@@ -84,7 +84,7 @@ const doneType = (g: any) => (state.lockerRemindedGuests || {})[g.tail]
       <view v-if="tab !== 'done' && list.length > 0" class="k63-wake-batch shrink-0">
         <text class="text-[10.5px] text-[#9298AA] font-mono-num">本组 {{ list.length }} 位待处理</text>
         <view class="flex items-center gap-2">
-          <view v-if="tab === 'expired'" class="as-btn px-3.5 py-2 rounded-full btn-silver text-[11px] text-center" data-qa="wake-renew-all-30" @click="batchRenewExpired(30)">一键全续 30 天</view>
+          <view v-if="tab === 'expired'" class="as-btn px-3.5 py-2 rounded-full btn-silver text-[11px] text-center" data-qa="wake-renew-all-30" @click="batchRenewExpired(30)">全续 30 天</view>
           <view class="as-btn px-4 py-2 rounded-full btn-vapor text-[11px] text-center" data-qa="wake-sms-batch" @click="batchSmsLockerTab(tab)">批量发短信 ({{ list.length }})</view>
         </view>
       </view>
