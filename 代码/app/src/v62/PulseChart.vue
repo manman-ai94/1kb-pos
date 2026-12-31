@@ -12,19 +12,54 @@ defineOptions({ options: { virtualHost: true } })
 //   3. 手指：母本用 pointer 事件；小程序里是 touchstart / touchmove / touchend（按住时不让页面跟着上下滚，对应母本的 touch-action: none）
 // 母本直接改页面上两行字（右上角的读数、右下角的提示），这里把按住的位置（0 到 1，松手是 null）交给看板页，字由它写。
 // 组件拿掉、页面藏起来时停掉动画，露出来再接着画。
-import { getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ui as coreUi } from './core'
 import { onHide, onShow } from '@dcloudio/uni-app'
 
 const props = defineProps<{
-  pts: { t: string; rev: number; future?: boolean }[] // 主线的点（元；0.9.4 #5 future=true 表示今日未到的未来刻度，横轴照画但实线截断）
+  pts: { t: string; rev: number; future?: boolean }[] // 主线的点（元；0.9.4 #5 future=true 表示未到的未来刻度，横轴照画但实线截断）
   baseVals: number[] // 对比基准每个点的数（元），没有就传空数组：不画虚线和光晕带
   introKey: string // 换了时间段、换了对比基准就变：重新从左到右画出来一遍
   surge?: { n: number; text: string } | null // 进了新单：终点弹一下、冒一个小标（n 变了才算一次）
   settled?: boolean // 不要进场动画（截图对比用，对应母本网址上的 settled=1）
   grow?: boolean // 2026-12-17：外面的卡有富余高度时曲线跟着长高（最高 220），老板首页用；不传照旧固定高
+  loading?: boolean // 1.5.1：加载骨架态（隐藏画布并暂停 rAF，避免画出无刻度的裸红线）
+  layoutKey?: string // 1.5.1：同页其它卡片高度变化时变更，驱动小程序即时复量画布防拉伸压缩
 }>()
 const emit = defineEmits<{ (e: 'scrub', ratio: number | null): void }>()
+
+const PAD_L = 16
+const PAD_R = 16
+const PAD_T = 13
+const PAD_B = 12
+
+// 1.5.1 原生 DOM 横轴刻度（与画布 PAD_L/PAD_R 逐像素对齐，彻底免受 Canvas 位图拉伸变形与小数像素模糊影响）
+const axisLabels = computed(() => {
+  if (props.loading) return []
+  const pts = props.pts || []
+  if (!pts.length) return []
+  let lastReal = pts.length - 1
+  while (lastReal > 0 && pts[lastReal] && pts[lastReal].future) lastReal--
+  const dense = pts.length > 9
+  const activeMajorIdx = dense ? Math.floor(lastReal / 4) * 4 : lastReal
+  const denom = Math.max(pts.length - 1, 1)
+  const out: { idx: number; t: string; left: string; active: boolean; future: boolean }[] = []
+  for (let i = 0; i < pts.length; i++) {
+    if (dense && i % 4 !== 0 && i !== pts.length - 1) continue
+    const p = pts[i]
+    const t = String((p && p.t) || '').trim()
+    if (!t) continue
+    const active = i === lastReal || (dense && i === activeMajorIdx)
+    out.push({
+      idx: i,
+      t,
+      left: `${((i / denom) * 100).toFixed(4)}%`,
+      active,
+      future: !!(p && p.future),
+    })
+  }
+  return out
+})
 
 // ==================== 6.3 Portable Canvas 2D Pulse Engine ====================
 const v63Pulse: any = {
@@ -43,6 +78,8 @@ const surgePop = ref(false)
 const surgeText = ref('+¥188')
 let popTimer: any = null
 let remeasureTimer: any = null
+let remeasureTimer2: any = null
+let tickMeasureQueued = false
 
 function v63SampleSmooth(points: any[], keyY: string, steps = 26) {
   const out: any[] = []
@@ -65,8 +102,8 @@ function v63SampleSmooth(points: any[], keyY: string, steps = 26) {
 
 function buildPulseCache(W: number, H: number, tipSpringY: number) {
   const pts = v63Pulse.pts, bVals = v63Pulse.baseVals
-  const padL = 14, padR = 14, padT = 13, padB = 20
-  const bottomY = H - padB, usableW = W - padL - padR, usableH = H - padT - padB
+  const padL = PAD_L, padR = PAD_R, padT = PAD_T, padB = PAD_B
+  const bottomY = H - padB, usableW = Math.max(1, W - padL - padR), usableH = Math.max(1, H - padT - padB)
   let lastReal = pts.length - 1
   while (lastReal > 0 && pts[lastReal] && pts[lastReal].future) lastReal--
   let maxV = 100
@@ -74,19 +111,23 @@ function buildPulseCache(W: number, H: number, tipSpringY: number) {
     const r = Number(pts[i] && pts[i].rev) || 0
     if (r > maxV) maxV = r
   }
-  for (let i = 0; i < bVals.length; i++) {
-    const r = Number(bVals[i]) || 0
-    if (r > maxV) maxV = r
+  const hasFullBase = pts.length >= 2 && bVals.length === pts.length
+  if (hasFullBase) {
+    for (let i = 0; i < bVals.length; i++) {
+      const r = Number(bVals[i]) || 0
+      if (r > maxV) maxV = r
+    }
   }
   maxV *= 1.1
   const denom = Math.max(pts.length - 1, 1)
   const cs = pts.map((p: any, i: number) => {
     const isActiveEnd = i === lastReal
+    const rev = Number(p && p.rev) || 0
     const x = padL + (i * usableW) / denom
-    const y = padT + usableH - (p.rev / maxV) * usableH + (isActiveEnd ? tipSpringY : 0)
-    const bRev = bVals[i] != null ? bVals[i] : null
+    const y = padT + usableH - (rev / maxV) * usableH + (isActiveEnd ? tipSpringY : 0)
+    const bRev = hasFullBase && bVals[i] != null ? (Number(bVals[i]) || 0) : null
     const bY = bRev !== null ? padT + usableH - (bRev / maxV) * usableH : null
-    return { x, y, rev: p.rev, t: p.t, baseY: bY, future: !!p.future }
+    return { x, y, rev, t: p && p.t, baseY: bY, future: !!(p && p.future) }
   })
   const clampY = (list: any[]) => {
     for (let i = 0; i < list.length; i++) list[i].y = Math.min(bottomY, Math.max(padT, list[i].y))
@@ -97,13 +138,11 @@ function buildPulseCache(W: number, H: number, tipSpringY: number) {
   const mainSamples = realCs.length >= 2
     ? clampY(v63SampleSmooth(realCs, 'y', smoothSteps))
     : clampY([{ x: realCs[0].x, y: realCs[0].y }])
-  const hasBase = cs.every((c: any) => c.baseY !== null)
+  const hasBase = hasFullBase && cs.every((c: any) => c.baseY !== null)
   const baseSamples = hasBase ? clampY(v63SampleSmooth(cs, 'baseY', smoothSteps)) : []
-  const dense = cs.length > 9
-  const activeMajorIdx = dense ? Math.floor(lastReal / 4) * 4 : lastReal
   v63Pulse.mainSamples = mainSamples
   v63Pulse.baseSamples = baseSamples
-  return { padL, padR, padT, padB, bottomY, usableW, usableH, lastReal, cs, mainSamples, hasBase, baseSamples, dense, activeMajorIdx }
+  return { padL, padR, padT, padB, bottomY, usableW, usableH, lastReal, cs, mainSamples, hasBase, baseSamples }
 }
 
 function getGrads(ctx: any, W: number, H: number, padL: number, padR: number, padT: number, bottomY: number) {
@@ -142,8 +181,9 @@ function drawPulse63Frame(now: number) {
     cv.gradKey = ''
   }
   const ctx = cv.ctx || (cv.ctx = canvas.getContext('2d'))
+  if (!ctx) return
   const pts = v63Pulse.pts
-  if (pts.length < 2) {
+  if (props.loading || pts.length < 1) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, W, H)
     return
@@ -174,7 +214,7 @@ function drawPulse63Frame(now: number) {
     v63Pulse.cache = buildPulseCache(W, H, v63Pulse.tipSpringY)
     v63Pulse.cacheKey = ck
   }
-  const { padL, padR, padT, bottomY, usableW, lastReal, cs, mainSamples, hasBase, baseSamples, dense, activeMajorIdx } = v63Pulse.cache
+  const { padL, padR, padT, bottomY, usableW, lastReal, mainSamples, hasBase, baseSamples } = v63Pulse.cache
   const grads = getGrads(ctx, W, H, padL, padR, padT, bottomY)
 
   // Swiss Watch Bottom Rail Ticks（33 次独立 stroke 合并为 2 次批处理，视觉完全一致）
@@ -340,17 +380,6 @@ function drawPulse63Frame(now: number) {
     ctx.beginPath(); ctx.arc(mp.x, mp.y, 4.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
     ctx.restore()
   }
-
-  // X-axis Labels（0.9.5 #11 25 个整点逐小时数据时，横轴每 4 小时均匀标 7 个刻度防 375px 屏叠字；滑动仍精确到每小时）
-  ctx.textAlign = 'center'
-  for (let i = 0; i < cs.length; i++) {
-    if (dense && i % 4 !== 0 && i !== cs.length - 1) continue
-    const c = cs[i]
-    const isActiveEnd = i === lastReal || (dense && i === activeMajorIdx)
-    ctx.font = `${isActiveEnd ? '500' : '400'} 9.5px Outfit, -apple-system, sans-serif`
-    ctx.fillStyle = isActiveEnd ? '#CFD6E6' : c.future ? '#454A5B' : '#7D8498'
-    ctx.fillText(c.t, c.x, H - 5)
-  }
 }
 
 // ==================== 母本的 mountV63BoardInteractive()、stopV63BoardLoops() ====================
@@ -359,10 +388,10 @@ function stopLoop() {
   v63Pulse.rafId = null
 }
 function startLoop() {
-  if (!cv.alive || !cv.shown || !cv.canvas || !cv.raf || v63Pulse.rafId != null || (coreUi as any).overlay) return
+  if (!cv.alive || !cv.shown || !cv.canvas || !cv.raf || v63Pulse.rafId != null || (coreUi as any).overlay || props.loading) return
   const tick = () => {
     v63Pulse.rafId = null
-    if (!cv.alive || !cv.shown || !cv.canvas || (coreUi as any).overlay) return
+    if (!cv.alive || !cv.shown || !cv.canvas || (coreUi as any).overlay || props.loading) return
     try { drawPulse63Frame(clock()) } catch (e) { /* 这一帧画坏了不连累下一帧 */ }
     v63Pulse.rafId = cv.raf(tick)
   }
@@ -370,14 +399,14 @@ function startLoop() {
 }
 // 把页面给的数放进引擎。replay：重新从左到右画一遍（换了时间段、换了对比基准）
 function feed(replay: boolean) {
-  const hadPts = v63Pulse.pts.length >= 2
+  const hadPts = v63Pulse.pts.length >= 1
   const nextPts = props.pts || []
   v63Pulse.pts = nextPts
   v63Pulse.baseVals = props.baseVals || []
   v63Pulse.cache = null
   v63Pulse.cacheKey = ''
   v63Pulse.lastDrawMs = 0
-  if (replay || (!hadPts && nextPts.length >= 2)) {
+  if (replay || (!hadPts && nextPts.length >= 1)) {
     setScrub(null, true)
     v63Pulse.introStart = props.settled ? clock() - 5000 : clock()
     v63Pulse.drawProgress = props.settled ? 1 : 0
@@ -388,35 +417,51 @@ function setScrub(r: number | null, quiet = false) {
   if (!quiet || r === null) emit('scrub', r)
 }
 const scrubAt = (cx: number) => {
-  setScrub(Math.max(0, Math.min(1, (cx - cv.left - 14) / Math.max(cv.width - 28, 1))))
+  setScrub(Math.max(0, Math.min(1, (cx - cv.left - PAD_L) / Math.max(cv.width - PAD_L - PAD_R, 1))))
 }
 const scrubEnd = () => {
   if (v63Pulse.scrubbing) { v63Pulse.scrubbing = false; setScrub(null) }
 }
 
 const inst = getCurrentInstance()
-// 小程序：量一下框在屏幕上的左边和宽（手指的位置要靠它换算）。页面只会上下滚，左右不变，量一次就够，按下时再量一次保险
-function measure() {
+// 小程序：量一下框在屏幕上的左边和宽（手指的位置要靠它换算），并同步画布宽高防拉伸/压缩
+function measure(forceRedraw = false) {
   // #ifndef H5
+  if (!cv.alive) return
   uni.createSelectorQuery().in(inst && inst.proxy).select('#v63PulseWrap').boundingClientRect((r: any) => {
-    if (r && r.width) { cv.left = r.left; cv.width = r.width }
-    // 曲线会跟着卡片长高（grow）：高宽变了就按新的画，不然画布被拉伸、线会变形（画的那一帧发现尺寸不对会自己重设画布）
-    if (r && r.width && r.height && cv.canvas) { cv.W = r.width; cv.H = r.height }
+    if (!cv.alive || !r || !(r.width > 10) || !(r.height > 10)) return
+    cv.left = r.left
+    cv.width = r.width
+    if (cv.canvas) {
+      const changed = Math.abs(cv.W - r.width) >= 0.5 || Math.abs(cv.H - r.height) >= 0.5
+      if (changed) {
+        cv.W = r.width
+        cv.H = r.height
+        v63Pulse.cache = null
+        v63Pulse.cacheKey = ''
+        v63Pulse.lastDrawMs = 0
+        if (forceRedraw && !props.loading && !(coreUi as any).overlay && cv.shown) {
+          try { drawPulse63Frame(clock()) } catch (e) {}
+        }
+      }
+    }
   }).exec()
   // #endif
 }
 // 手指（小程序、App）。网页版用下面挂的 pointer 事件，这三个在网页版里什么都不做
 function onTouchStart(e: any) {
   // #ifndef H5
+  if (props.loading) return
   const t = e.touches && e.touches[0]
   if (!t) return
-  measure()
+  measure(true)
   v63Pulse.scrubbing = true
   if (cv.width) scrubAt(t.clientX != null ? t.clientX : t.pageX)
   // #endif
 }
 function onTouchMove(e: any) {
   // #ifndef H5
+  if (props.loading) return
   const t = e.touches && e.touches[0]
   if (t && v63Pulse.scrubbing && cv.width) scrubAt(t.clientX != null ? t.clientX : t.pageX)
   // #endif
@@ -430,6 +475,32 @@ function onTouchEnd() {
 // #ifdef H5
 let h5Move: any = null, h5Up: any = null
 // #endif
+// #ifndef H5
+let grabTimer: any = null
+let grabTries = 0
+function ensureCanvasNode() {
+  if (!cv.alive || cv.canvas) return
+  clearTimeout(grabTimer)
+  uni.createSelectorQuery().in(inst && inst.proxy).select('#v63PulseCanvas').fields({ node: true, size: true } as any, (res: any) => {
+    if (!cv.alive || cv.canvas) return
+    if (res && res.node) {
+      const canvas = res.node
+      cv.canvas = canvas; cv.ctx = null
+      if (res.width > 10 && res.height > 10) { cv.W = res.width; cv.H = res.height }
+      let pr = 2
+      try { const wi: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync(); pr = wi.pixelRatio || 2 } catch (e) {}
+      cv.dpr = Math.min(pr, 2) // 0.9.10 封顶 2 倍像素比（直降 55.6% 填充像素，高端机一样锐利且零掉帧）
+      cv.raf = (f: any) => canvas.requestAnimationFrame(f)
+      cv.caf = (id: any) => canvas.cancelAnimationFrame(id)
+      feed(true) // 画布到手才算开始：进场动画从这一刻起
+      startLoop()
+      scheduleMeasure(true, 260)
+    } else if (++grabTries < 16) {
+      grabTimer = setTimeout(ensureCanvasNode, 120)
+    }
+  }).exec()
+}
+// #endif
 function mount() {
   cv.alive = true
   feed(true)
@@ -438,15 +509,15 @@ function mount() {
   if (!wrapEl) return
   const canvas = document.createElement('canvas')
   canvas.id = 'v63PulseCanvas'
-  canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;' // 0.6.4：画布不占地方（不然它自带的 150 高会把弹性高度的卡撑大）
+  canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;opacity:' + (props.loading ? '0' : '1') + ';' // 0.6.4：画布不占地方（不然它自带的 150 高会把弹性高度的卡撑大）
   wrapEl.insertBefore(canvas, wrapEl.firstChild)
   cv.wrapEl = wrapEl; cv.canvas = canvas; cv.ctx = null
   cv.dpr = window.devicePixelRatio || 2
   cv.raf = (f: any) => window.requestAnimationFrame(f)
   cv.caf = (id: any) => window.cancelAnimationFrame(id)
   const at = (cx: number) => { const r = wrapEl.getBoundingClientRect(); cv.left = r.left; cv.width = r.width; scrubAt(cx) }
-  wrapEl.onpointerdown = (e: any) => { v63Pulse.scrubbing = true; at(e.clientX) }
-  h5Move = (e: any) => { if (v63Pulse.scrubbing) at(e.clientX) }
+  wrapEl.onpointerdown = (e: any) => { if (props.loading) return; v63Pulse.scrubbing = true; at(e.clientX) }
+  h5Move = (e: any) => { if (v63Pulse.scrubbing && !props.loading) at(e.clientX) }
   h5Up = () => scrubEnd()
   window.addEventListener('pointermove', h5Move)
   window.addEventListener('pointerup', h5Up)
@@ -455,28 +526,9 @@ function mount() {
   // #endif
   // #ifndef H5
   // 小程序：拿画布节点。组件用了 virtualHost，先在组件里找；找不到（个别基础库在虚拟节点的组件里查不到）就再试几次
-  let tries = 0
-  const grab = () => {
-    if (!cv.alive || cv.canvas) return
-    uni.createSelectorQuery().in(inst && inst.proxy).select('#v63PulseCanvas').fields({ node: true, size: true } as any, (res: any) => {
-      if (!cv.alive || cv.canvas) return
-      if (res && res.node) {
-        const canvas = res.node
-        cv.canvas = canvas; cv.ctx = null
-        cv.W = res.width || 325; cv.H = res.height || 102
-        let pr = 2
-        try { const wi: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync(); pr = wi.pixelRatio || 2 } catch (e) {}
-        cv.dpr = Math.min(pr, 2) // 0.9.10 封顶 2 倍像素比（直降 55.6% 填充像素，高端机一样锐利且零掉帧）
-        cv.raf = (f: any) => canvas.requestAnimationFrame(f)
-        cv.caf = (id: any) => canvas.cancelAnimationFrame(id)
-        feed(true) // 画布到手才算开始：进场动画从这一刻起
-        startLoop()
-        scheduleMeasure(360)
-      } else if (++tries < 12) setTimeout(grab, 120)
-    }).exec()
-  }
-  grab()
-  measure()
+  grabTries = 0
+  ensureCanvasNode()
+  measure(false)
   // #endif
 }
 
@@ -486,6 +538,10 @@ onUnmounted(() => {
   stopLoop()
   clearTimeout(popTimer)
   clearTimeout(remeasureTimer)
+  clearTimeout(remeasureTimer2)
+  // #ifndef H5
+  clearTimeout(grabTimer)
+  // #endif
   // #ifdef H5
   if (h5Move) window.removeEventListener('pointermove', h5Move)
   if (h5Up) { window.removeEventListener('pointerup', h5Up); window.removeEventListener('pointercancel', h5Up) }
@@ -495,17 +551,62 @@ onUnmounted(() => {
 })
 // 页面藏起来（跳到别的页、小程序退到后台）或上方盖着弹层时直接停掉 rAF，避免后台白吃 JS 线程
 onHide(() => { cv.shown = false; stopLoop(); scrubEnd() })
-onShow(() => { cv.shown = true; startLoop() })
+onShow(() => {
+  cv.shown = true
+  // #ifndef H5
+  if (!cv.canvas) { grabTries = 0; ensureCanvasNode() }
+  // #endif
+  startLoop()
+  scheduleMeasure(true, 220)
+})
 watch(() => !!(coreUi as any).overlay, (open) => {
   if (open) { stopLoop(); scrubEnd() }
-  else { v63Pulse.lastDrawMs = 0; startLoop() }
+  else {
+    v63Pulse.lastDrawMs = 0
+    // #ifndef H5
+    if (!cv.canvas) { grabTries = 0; ensureCanvasNode() }
+    // #endif
+    startLoop()
+    scheduleMeasure(true, 220)
+  }
+})
+watch(() => !!props.loading, (isLoading) => {
+  // #ifdef H5
+  if (cv.canvas) cv.canvas.style.opacity = isLoading ? '0' : '1'
+  // #endif
+  if (isLoading) {
+    stopLoop()
+    scrubEnd()
+    if (cv.canvas && cv.ctx) {
+      try { cv.ctx.setTransform(cv.dpr, 0, 0, cv.dpr, 0, 0); cv.ctx.clearRect(0, 0, cv.W, cv.H) } catch (e) {}
+    }
+  } else {
+    // #ifndef H5
+    if (!cv.canvas) { grabTries = 0; ensureCanvasNode() }
+    // #endif
+    feed(true)
+    startLoop()
+    scheduleMeasure(true, 220)
+  }
 })
 
-function scheduleMeasure(delay = 320) {
+function scheduleMeasure(immediate = false, delay = 220) {
+  // #ifndef H5
+  if (immediate && !tickMeasureQueued) {
+    tickMeasureQueued = true
+    nextTick(() => {
+      tickMeasureQueued = false
+      if (cv.alive && !props.loading) measure(true)
+    })
+  }
   clearTimeout(remeasureTimer)
-  remeasureTimer = setTimeout(() => { if (cv.alive) measure() }, delay)
+  clearTimeout(remeasureTimer2)
+  remeasureTimer = setTimeout(() => { if (cv.alive && !props.loading) measure(true) }, delay)
+  remeasureTimer2 = setTimeout(() => { if (cv.alive && !props.loading) measure(true) }, 650)
+  // #endif
 }
-watch(() => props.introKey, () => { feed(true); scheduleMeasure(260) })
+watch(() => props.introKey, () => { feed(true); scheduleMeasure(true, 220) })
+watch(() => props.layoutKey, () => { scheduleMeasure(true, 220) })
 // 带位置滚动整数哈希替代 deep: true（零对象分配、区分 null 与 0、防同和抵消漏刷），数据落定后防抖复量一次尺寸防 grow 拉伸
 watch(() => {
   const p = props.pts || []
@@ -523,7 +624,7 @@ watch(() => {
     h = (Math.imul(h, 31) + bv) | 0
   }
   return `${p.length}|${b.length}|${h}`
-}, () => { feed(false); scheduleMeasure(320) })
+}, () => { feed(false); scheduleMeasure(true, 260) })
 // 进了新单：终点往上弹一下（阻尼弹簧过冲）、一圈冲击环、冒一个小标（母本 simulateV63LiveOrder 里对画布做的那几样）
 watch(() => props.surge && props.surge.n, (n) => {
   if (!n) return
@@ -537,11 +638,41 @@ watch(() => props.surge && props.surge.n, (n) => {
 </script>
 
 <template>
-  <view class="k63-canvas-wrap" id="v63PulseWrap" :style="grow ? 'flex:1 1 auto;max-height:220px;' : ''" data-qa="boss-pulse" @touchstart="onTouchStart" @touchmove.stop.prevent="onTouchMove" @touchend="onTouchEnd" @touchcancel="onTouchEnd">
-    <!-- #ifndef H5 -->
-    <!-- 开着弹层时把画布藏起来：小程序的画布是原生的一层，在开发者工具（和个别机型）上会浮在弹层上面，线画到面板上去 -->
-    <canvas type="2d" id="v63PulseCanvas" data-qa="boss-pulse-canvas" :style="'position:absolute;left:0;top:0;width:100%;height:100%;display:' + (coreUi.overlay ? 'none' : 'block') + ';'"></canvas>
-    <!-- #endif -->
-    <view class="k63-surge-tag font-mono-num" :class="surgePop ? 'k63-surge-pop' : ''" id="v63SurgeTag">{{ surgeText }}</view>
+  <view
+    class="k63-pulse-stage"
+    :class="grow ? 'k63-pulse-stage-grow' : ''"
+    data-qa="boss-pulse"
+    @touchstart="onTouchStart"
+    @touchmove.stop.prevent="onTouchMove"
+    @touchend="onTouchEnd"
+    @touchcancel="onTouchEnd"
+  >
+    <view class="k63-canvas-wrap" id="v63PulseWrap">
+      <!-- #ifndef H5 -->
+      <!-- 开着弹层时 display:none 隐藏防浮在弹层上；加载骨架态时仅清画布+opacity:0 保持节点存活，确保首屏 grab() 拿得到节点与宽高 -->
+      <canvas
+        type="2d"
+        id="v63PulseCanvas"
+        data-qa="boss-pulse-canvas"
+        :style="'position:absolute;left:0;top:0;width:100%;height:100%;display:' + (coreUi.overlay ? 'none' : 'block') + ';opacity:' + (loading ? '0' : '1') + ';'"
+      ></canvas>
+      <!-- #endif -->
+      <view class="k63-surge-tag font-mono-num" :class="surgePop ? 'k63-surge-pop' : ''" id="v63SurgeTag">{{ surgeText }}</view>
+    </view>
+    <view v-if="!loading && axisLabels.length" class="k63-pulse-axis font-mono-num" data-qa="boss-pulse-axis">
+      <view
+        v-for="item in axisLabels"
+        :key="item.idx"
+        class="k63-pulse-axis-lbl"
+        :class="item.active ? 'k63-pulse-axis-lbl-on' : (item.future ? 'k63-pulse-axis-lbl-fut' : '')"
+        :style="'left:' + item.left + ';'"
+      >{{ item.t }}</view>
+    </view>
+    <view v-if="loading" class="k63-pulse-skel" data-qa="boss-pulse-loading">
+      <view class="k63-pulse-skel-rail"></view>
+      <view class="k63-pulse-skel-ticks">
+        <view v-for="i in 6" :key="i" class="k63-pulse-skel-tick"></view>
+      </view>
+    </view>
   </view>
 </template>

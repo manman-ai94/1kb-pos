@@ -21,7 +21,7 @@ import {
   V63_RANGES, v63Data, v63Label, v63ActiveBaseline, v63PulseReadout, v63Team,
   selectV63Range, selectV63Baseline, openV63ReconModal, openV63TeamModal,
   groupExpiringLockerGuests, openLockerExpiringModal, wakeExpired,
-  jumpToPostpayTables, v63PeriodText,
+  jumpToPostpayTables, v63PeriodText, v63BaselineCompareTotal,
 } from '../logic/board63'
 
 const state = coreState as any
@@ -169,7 +169,7 @@ const cmpSingle = computed<any>(() => {
   const b = base.value
   if (state.bossRange === 'today' || !b || !b.points || !b.points.length) return null
   const isDayRange = state.bossRange === 'yesterday' || (state.bossRange === 'custom' && state.bossCustom && state.bossCustom.mode === 'day')
-  const bVal = isDayRange ? b.points[b.points.length - 1] : b.points.reduce((s: number, v: number) => s + v, 0)
+  const bVal = v63BaselineCompareTotal(pulsePts.value, b.points, isDayRange)
   return { short: b.short, ...cmpOf(bVal) }
 })
 

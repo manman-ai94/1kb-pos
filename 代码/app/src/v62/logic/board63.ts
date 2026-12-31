@@ -119,12 +119,33 @@ export function jumpToPostpayTables() {
   state.statusFilter = 'postpay'
 }
 
-// 0.9.3 #15 实收脉搏上的时段文案：今日写今天的营业时段（后端给的 bizPeriodLabel，没给时照营业日 06:00 换日写），别的段写那一段的名字
+// 0.9.3 #15 & 1.5.1 实收脉搏上的时段文案：今日写今日营业时段，昨日/本周/本月带出对应日期区间，四栏结构统一
 export function v63PeriodText(d) {
-  if (state.bossRange !== 'today') return v63Label(d)
-  if (d && d.bizPeriodLabel) return '今日营业 ' + d.bizPeriodLabel
-  // 后端营业日按早上 06:00 换日（BarBizDayService.CUT_HOUR）
-  return '今日营业 ' + (d && d.bizMd ? d.bizMd + ' ' : '') + '06:00–次日06:00'
+  if (state.bossRange === 'today') {
+    if (d && d.bizPeriodLabel) return '今日营业 ' + d.bizPeriodLabel
+    // 后端营业日按早上 06:00 换日（BarBizDayService.CUT_HOUR）
+    return '今日营业 ' + (d && d.bizMd ? d.bizMd + ' ' : '') + '06:00–次日06:00'
+  }
+  const lbl = v63Label(d)
+  if (d && d.bizPeriodLabel) {
+    const p = String(d.bizPeriodLabel).trim()
+    const shortP = state.bossRange === 'yesterday' ? p.split(' ')[0] : p.replace(/\s*\d{2}:\d{2}–次日\d{2}:\d{2}$/, '')
+    return shortP ? `${lbl} ${shortP}` : lbl
+  }
+  return lbl
+}
+
+/** 1.5.1 对比胶囊基准汇总：单日走势取最后一个非未来点；周/月走势只加总已过（非未来）周期，防止周一 1 天去比上周 7 天 */
+export function v63BaselineCompareTotal(pts, bVals, isDayRange) {
+  if (!Array.isArray(bVals) || !bVals.length) return 0
+  const pList = Array.isArray(pts) ? pts : []
+  let lastReal = pList.length ? pList.length - 1 : bVals.length - 1
+  while (lastReal > 0 && pList[lastReal] && pList[lastReal].future) lastReal--
+  const endIdx = Math.min(lastReal, bVals.length - 1)
+  if (isDayRange) return Number(bVals[endIdx] || 0)
+  let sum = 0
+  for (let i = 0; i <= endIdx; i++) sum += Number(bVals[i] || 0)
+  return sum
 }
 
 export function openV63ReconModal() {

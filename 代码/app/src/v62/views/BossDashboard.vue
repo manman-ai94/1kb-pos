@@ -23,7 +23,7 @@ import {
   V63_RANGES, v63Data, v63Label, v63ActiveBaseline, v63PulseReadout, v63Team,
   selectV63Range, selectV63Baseline, openV63ReconModal, openV63TeamModal,
   groupExpiringLockerGuests, openLockerExpiringModal, wakeExpired,
-  v63PeriodText,
+  v63PeriodText, v63BaselineCompareTotal,
 } from '../logic/board63'
 
 const state = coreState as any
@@ -209,7 +209,7 @@ const cmpSingle = computed<any>(() => {
   const b = base.value
   if (state.bossRange === 'today' || !b || !b.points || !b.points.length) return null
   const isDayRange = state.bossRange === 'yesterday' || (state.bossRange === 'custom' && state.bossCustom && state.bossCustom.mode === 'day')
-  const bVal = isDayRange ? b.points[b.points.length - 1] : b.points.reduce((s: number, v: number) => s + v, 0)
+  const bVal = v63BaselineCompareTotal(pulsePts.value, b.points, isDayRange)
   return { short: b.short, ...cmpOf(bVal) }
 })
 
@@ -243,6 +243,24 @@ const spark = computed<number[]>(() => {
 
 const ro = computed(() => v63PulseReadout(tmp.pulseScrub))
 const introKey = computed(() => `${state.bossRange}|${state.bossRange === 'today' ? state.bossBaselineKey : ''}`)
+// 1.5.1：同页其它卡片异步回包或切段改变页面高度时驱动 PulseChart 复量，彻底根治小程序弹性画布拉伸/压扁
+const pulseLayoutKey = computed(() => [
+  state.bossRange,
+  pending.value ? 1 : 0,
+  cmpEntries.value.length,
+  cmpSingle.value ? 1 : 0,
+  todayBizLagDays.value > 0 ? 1 : 0,
+  apprSummary.value.total > 0 ? 1 : 0,
+  wake.value.none ? 0 : 1,
+  (extCards.value.outputStatus || []).length,
+  (extCards.value.tableRank || []).length,
+  (extCards.value.productSalesRank || []).length,
+  (extCards.value.waiterOrderRank || []).length,
+  (extCards.value.staffGifts || []).length,
+  (d.value.otherRev || 0) !== 0 || (d.value.nonRevAmount || 0) !== 0 ? 1 : 0,
+  hasMemberSplit.value && Number(d.value.memberGiftSpend) > 0 ? 1 : 0,
+  visibleSet.value.size,
+].join('|'))
 
 // 0.9.4 #4 营销业绩 Top 3：统一展示有效业绩并按有效业绩降序（老后端无 effAmt 时回退 amt）
 const staffEff = (p: any) => (p && p.effAmt != null ? Number(p.effAmt) : Number((p && p.amt) || 0))
@@ -270,10 +288,12 @@ const apprSummary = computed(() => state.approvalSummary || { total: 0, voidCoun
 
 const canEditCards = computed(() => !live.on || !!me.owner)
 
-// 5 大扩展统计模块 + 充值支付方式明细（真数据下未加载完成返回空结构，不泄露演示假数据）
+// 5 大扩展统计模块 + 充值支付方式明细（真数据下未加载完成或时段不匹配时返回空结构，绝不串数或泄露演示假数据）
 const extCards = computed<any>(() => {
   if (live.on) {
-    return state.dashboardCards || { categories: [], areas: [], tableRank: [], productSalesRank: [], outputStatus: [], staffGifts: [], waiterOrderRank: [], topupMethods: null, topupLogs: [] }
+    const dc = state.dashboardCards
+    const matched = dc && (!dc.rangeKey || dc.rangeKey === currentBoardRangeKey()) ? dc : null
+    return matched || { categories: [], areas: [], tableRank: [], productSalesRank: [], outputStatus: [], staffGifts: [], waiterOrderRank: [], topupMethods: null, topupLogs: [] }
   }
   return {
     categories: [{ id: 1, name: '特调' }, { id: 2, name: '整瓶' }, { id: 3, name: '小食' }],
@@ -601,20 +621,24 @@ function openGiftReportOrModal(staff?: any) {
         <text v-else class="k63-pulse-readout font-mono-num" :class="ro.idle ? 'k63-pulse-readout-idle' : ro.down ? 'k63-pulse-readout-down' : ''" id="v63PulseReadout">{{ isMoneyMasked ? '金额已隐身' : ro.text }}</text>
       </view>
       <view class="k63-cmp-row">
-        <view v-for="e in cmpEntries" :key="e.key" class="k63-cmp-chip" :class="e.on ? 'k63-cmp-chip-on' : ''" :data-qa="'boss-cmp-' + e.key" @click="selectV63Baseline(e.key)">
-          <view class="flex items-center"><view class="k63-cmp-dash"></view><text>{{ e.label }}</text></view>
-          <text class="k63-cmp-val font-mono-num" :class="e.down ? 'k63-cmp-val-down' : ''">{{ e.val }}<text class="k63-cmp-pct">{{ e.pct }}</text></text>
-        </view>
-        <view v-if="cmpSingle" class="k63-cmp-chip k63-cmp-chip-on">
-          <view class="flex items-center"><view class="k63-cmp-dash"></view><text>较{{ cmpSingle.short }}</text></view>
-          <text class="k63-cmp-val font-mono-num" :class="cmpSingle.down ? 'k63-cmp-val-down' : ''">{{ cmpSingle.val }}<text class="k63-cmp-pct">{{ cmpSingle.pct }}</text></text>
-        </view>
+        <view v-if="pending" :style="sk(116, 22)"></view>
+        <template v-else>
+          <view v-for="e in cmpEntries" :key="e.key" class="k63-cmp-chip" :class="e.on ? 'k63-cmp-chip-on' : ''" :data-qa="'boss-cmp-' + e.key" @click="selectV63Baseline(e.key)">
+            <view class="flex items-center"><view class="k63-cmp-dash"></view><text>{{ e.label }}</text></view>
+            <text class="k63-cmp-val font-mono-num" :class="e.down ? 'k63-cmp-val-down' : ''">{{ e.val }}<text class="k63-cmp-pct">{{ e.pct }}</text></text>
+          </view>
+          <view v-if="cmpSingle" class="k63-cmp-chip k63-cmp-chip-on">
+            <view class="flex items-center"><view class="k63-cmp-dash"></view><text>较{{ cmpSingle.short }}</text></view>
+            <text class="k63-cmp-val font-mono-num" :class="cmpSingle.down ? 'k63-cmp-val-down' : ''">{{ cmpSingle.val }}<text class="k63-cmp-pct">{{ cmpSingle.pct }}</text></text>
+          </view>
+        </template>
       </view>
-      <PulseChart grow :pts="pulsePts" :base-vals="pulseBase" :intro-key="introKey" :surge="tmp.pulseSurge" :settled="!!tmp.pulseSettled" @scrub="tmp.pulseScrub = $event" />
+      <PulseChart grow :loading="pending" :layout-key="pulseLayoutKey" :pts="pulsePts" :base-vals="pulseBase" :intro-key="introKey" :surge="tmp.pulseSurge" :settled="!!tmp.pulseSettled" @scrub="tmp.pulseScrub = $event" />
       <view class="k63-pulse-foot">
-        <view><view class="k63-trend-bars"><view v-for="(h, i) in spark" :key="i" :class="i === spark.length - 1 ? 'k63-trend-bar k63-trend-hot' : (i >= spark.length - 3 ? 'k63-trend-bar k63-trend-mid' : 'k63-trend-bar')" :style="`height:${h}px`"></view></view><text>{{ d.streakText || '' }}</text></view>
+        <view v-if="pending" :style="sk(96, 11)"></view>
+        <view v-else><view class="k63-trend-bars"><view v-for="(h, i) in spark" :key="i" :class="i === spark.length - 1 ? 'k63-trend-bar k63-trend-hot' : (i >= spark.length - 3 ? 'k63-trend-bar k63-trend-mid' : 'k63-trend-bar')" :style="`height:${h}px`"></view></view><text>{{ d.streakText || '' }}</text></view>
         <!-- 2026-12-17 减法 3：平时那句"虚线：上周四同刻实收"跟上面"较上周四"胶囊重复，不出；手指按住曲线滑动时才出那一刻对比日的数 -->
-        <text v-if="!ro.idle" class="font-mono-num text-[#9298AA]" id="v63PulseHint">{{ isMoneyMasked ? '已隐身' : ro.hint }}</text>
+        <text v-if="!pending && !ro.idle" class="font-mono-num text-[#9298AA]" id="v63PulseHint">{{ isMoneyMasked ? '已隐身' : ro.hint }}</text>
       </view>
     </view>
 

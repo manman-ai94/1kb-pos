@@ -52,15 +52,17 @@ test('上周、上月、按周按月选：周是周一到周日，月是自然�
   const lwMon = addDays(monday(today), -7)
   assert.deepEqual([ymd(lw.from), ymd(lw.to)], [lwMon, addDays(lwMon, 6)])
   assert.deepEqual(lw.points.map((p) => p.label), ['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
+  assert.ok(lw.points.every((p) => p.future === false), '上周全部日期都不是 future')
   assert.equal(lw.rev, Y >= lwMon && Y <= addDays(lwMon, 6) ? 6800 : 0)
   // 按周选：给昨天，看的是昨天所在的那一周；这一周要是今天也在里面，只算到今天
   const wk = ok(await get(A, '/bar/work/pulse', { range: 'week', date: Y }), '昨天所在的周')
   const wkMon = monday(Y), wkSun = addDays(wkMon, 6)
   assert.deepEqual([ymd(wk.from), ymd(wk.to), wk.rev], [wkMon, wkSun > today ? today : wkSun, 6800])
+  assert.equal(wk.points.length, 7, '任意一周都返回 7 天完整刻度')
   const lm = ok(await get(A, '/bar/work/pulse', { range: 'month', back: 1 }), '上月')
   const firstThis = today.slice(0, 8) + '01', lastPrev = addDays(firstThis, -1), firstPrev = lastPrev.slice(0, 8) + '01'
   assert.deepEqual([ymd(lm.from), ymd(lm.to)], [firstPrev, lastPrev])
-  assert.ok(lm.points.length >= 4 && lm.points.every((p, i) => p.label === 'W' + (i + 1)), '上月按周画：' + lm.points.map((p) => p.label).join(' '))
+  assert.ok(lm.points.length >= 4 && lm.points.every((p, i) => p.label === '第' + (i + 1) + '周' && p.future === false), '上月按周画（中文 第N周）：' + lm.points.map((p) => p.label).join(' '))
   assert.equal(lm.rev, Y <= lastPrev ? 6800 : 0)
   const mo = ok(await get(A, '/bar/work/pulse', { range: 'month', date: Y }), '昨天所在的月')
   assert.deepEqual([ymd(mo.from), mo.rev], [Y.slice(0, 8) + '01', 6800])

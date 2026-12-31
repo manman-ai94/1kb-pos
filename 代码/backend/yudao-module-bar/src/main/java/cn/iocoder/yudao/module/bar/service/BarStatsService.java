@@ -791,21 +791,37 @@ public class BarStatsService {
         out.setPreAdvanced(today.isAfter(naturalToday));
         List<PulsePoint> points = new ArrayList<>();
         if (byWeek) {
+            // 对齐「今日」25 刻度 + future 截断口径：本周固定给齐 周一~周日 7 个刻度，未到的日子标 future=true，
+            // 解决周一单点横轴左侧全空与上周同期基线长度失配问题（whole 仍截止到 today，不影响本周大数字/支出/业绩口径）
             LocalDate monday = whole.from();
-            LocalDate last = whole.to();
+            LocalDate sunday = monday.plusDays(6);
             String[] names = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
-            for (LocalDate d = monday; !d.isAfter(last); d = d.plusDays(1)) {
-                DateRange one = BarBizDayService.day(d);
-                points.add(new PulsePoint(d.equals(today) ? "今日" : names[d.getDayOfWeek().getValue() - 1], receivedCash(one), orderCount(one)));
+            for (LocalDate d = monday; !d.isAfter(sunday); d = d.plusDays(1)) {
+                boolean future = d.isAfter(today);
+                String label = d.equals(today) ? "今日" : names[d.getDayOfWeek().getValue() - 1];
+                if (future) {
+                    points.add(new PulsePoint(label, 0, 0, true));
+                } else {
+                    DateRange one = BarBizDayService.day(d);
+                    points.add(new PulsePoint(label, receivedCash(one), orderCount(one), false));
+                }
             }
         } else if (byMonth) {
+            // 对齐「今日 / 本周」：本月固定给齐当月全部周段（第1周~第4/5周），未到的周标 future=true，中文刻度与全站一致
             LocalDate first = whole.from();
+            LocalDate monthEnd = first.withDayOfMonth(first.lengthOfMonth());
             LocalDate last = whole.to();
             int w = 1;
-            for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(7), w++) {
-                LocalDate end = d.plusDays(6).isAfter(last) ? last : d.plusDays(6);
-                DateRange seg = new DateRange(d, end);
-                points.add(new PulsePoint("W" + w, receivedCash(seg), orderCount(seg)));
+            for (LocalDate d = first; !d.isAfter(monthEnd); d = d.plusDays(7), w++) {
+                boolean future = d.isAfter(today);
+                String label = "第" + w + "周";
+                if (future) {
+                    points.add(new PulsePoint(label, 0, 0, true));
+                } else {
+                    LocalDate end = d.plusDays(6).isAfter(last) ? last : d.plusDays(6);
+                    DateRange seg = new DateRange(d, end);
+                    points.add(new PulsePoint(label, receivedCash(seg), orderCount(seg), false));
+                }
             }
         }
         // 6.3 → 1.3.0 Slice 3：看板大数字 rev = 所有 countInRev=true 且非会员卡的渠道净额之和（含微信/支付宝/现金/美团/抖音/其他计入实收），
