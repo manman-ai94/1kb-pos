@@ -198,11 +198,13 @@ test('审计回归：P0-1 预订定金单/反结账单禁一键清台 + P1-3 混
   assert.equal(bRes.clearedTables, 0, 'VIP含定金消费中必须被一键清台跳过')
   assert.equal(ok(await get(A, '/bar/order/get', { id: oVip }), '查VIP订单状态').status, 0, 'VIP订单仍为进行中，定金零误没收')
 
-  // 2) P0-1b：反结账编辑中的订单（上面建的 M5-复1 / M5-复2 处于 reopened 状态且 remaining=0）绝不可进入可清台或被一键清台静默重结
-  board = ok(await get(A, '/bar/order/clear-board'), '反结账单查待清台')
-  assert.ok(!board.clearable.some((x) => x.tableNo === 'M5-复1' || x.tableNo === 'M5-复2'), '反结账编辑中的临时桌绝不可出现在可清台')
-  const batchAll = ok(await post(A, '/bar/order/clear-batch', {}), '全店一键清台不得误清反结账单或VIP桌')
-  assert.equal(batchAll.clearedTables, 0, '在座VIP桌、反结账单、低消未达拼台均须0误清')
+  // 2) 1.5.3 #7：复台但未新增任何订单的桌台（M5-复1 / M5-复2）应可在一键清台里一键清掉（且仍绝不误清带定金的 VIP 桌 M6）
+  board = ok(await get(A, '/bar/order/clear-board'), '无新增单的复台桌查待清台')
+  assert.ok(board.clearable.some((x) => x.tableNo === 'M5-复1') && board.clearable.some((x) => x.tableNo === 'M5-复2'),
+    '1.5.3 #7：未新增订单的复台临时桌 M5-复1 / M5-复2 须出现在可清台列表')
+  const batchAll = ok(await post(A, '/bar/order/clear-batch', {}), '全店一键清台仅清无新增单的复台桌，不误清 VIP 桌')
+  assert.equal(batchAll.clearedTables, 2, '应精准清掉 M5-复1 与 M5-复2，VIP 桌 M6 保持 0 误清')
+  assert.equal(ok(await get(A, '/bar/order/get', { id: oVip }), '全店一键清台后VIP订单仍在进行中').status, 0, 'VIP 桌定金零误没收')
 
   // 3) P1-3：混合支付单（微信 + 现金）对其现金支付记录调 change-method 必须整单拦截（1100031002）
   const oMix = ok(await post(A, '/bar/order/open', { tableId: T.M7, guests: 2 }), '开M7测混合支付')

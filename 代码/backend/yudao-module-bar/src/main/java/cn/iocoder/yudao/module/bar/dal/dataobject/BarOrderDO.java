@@ -174,6 +174,8 @@ public class BarOrderDO extends BaseDO {
     private LocalDateTime reopenedAt;
     /** 最近一次是谁反结账的 */
     private Long reopenedBy;
+    /** 1.5.3 #7 复台/反结账时刻该单已有最大批次 ID（精确区分同秒复台后新增批次） */
+    private Long reopenMaxBatchId;
     /** 并台时并到了哪张单 */
     private Long mergedInto;
     /**

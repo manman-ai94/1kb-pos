@@ -483,8 +483,8 @@ test('#16 & #17 结账页团购验券直抵已点待核套餐 + 自动释放先�
   assert.deepEqual(closedSet.couponCodes, [code], '已结清历史单详情仍展示已核销券码')
 })
 
-test('红队审计回归：P0-1 未结批禁退/改赠/催单；P1-1 队头跳过不饥饿；P1-2 多品换品挂审拦次批转单；P1-3 定金覆盖直出票', async () => {
-  // P0-1: prepayPending 批次严禁退品、改赠、退品审批、超额赠送审批、催单
+test('红队审计回归：P0-1 未结批禁催单、已取消未结批禁改赠/提超额赠；P1-1 队头跳过不饥饿；P1-2 多品换品挂审拦次批转单；P1-3 定金覆盖直出票', async () => {
+  // P0-1: prepayPending 批次仍禁催单（v1.5.3 起允许勾选未结批商品赠送/超额赠审批，见 v153-pm-8fixes.test.mjs；已取消未结批仍严禁）
   const o1 = await openTable(A, T.V9)
   const b1 = ok(await post(waiter, '/bar/order/place', {
     orderId: o1,
@@ -493,8 +493,6 @@ test('红队审计回归：P0-1 未结批禁退/改赠/催单；P1-1 队头跳�
     requestId: rid()
   }), 'V9 先付下单干邑')
   const it1 = (await getOrder(o1)).batches.find((b) => b.id === b1).items[0]
-  assert.equal((await post(A, '/bar/order/gift-item', { itemId: it1.id, quantity: 1, reason: '改赠测试', requestId: rid() })).code, 1100050014, '未结批禁直接改赠')
-  assert.equal((await post(waiter, '/bar/approval/over-gift-submit', { orderId: o1, itemIds: [it1.id], reason: '超额赠测试' })).code, 1100050014, '未结批禁提超额赠审批')
   assert.equal((await post(A, '/bar/order/item-rush', { id: it1.id })).code, 1100050014, '未结批禁催单')
 
   // P1-1: V9 有待扫码单且过期，V10 在后无支付且过期 -> 触发懒扫时 V9 顺延不误撤、V10 照常自动取消不饥饿
@@ -519,7 +517,11 @@ test('红队审计回归：P0-1 未结批禁退/改赠/催单；P1-1 队头跳�
   const b1After = d1.batches.find((b) => b.id === b1)
   assert.equal(b1After.prepayCanceled, false, 'V9 有待扫码不取消')
   assert.ok(b1After.prepayExpireAt > Date.now(), 'V9 到期时间顺延让出队头')
-  assert.equal(d2.batches.find((b) => b.id === b2).prepayCanceled, true, 'V10 未被队头阻塞，正常自动取消')
+  const b2After = d2.batches.find((b) => b.id === b2)
+  assert.equal(b2After.prepayCanceled, true, 'V10 未被队头阻塞，正常自动取消')
+  const canceledIt2 = b2After.items[0]
+  assert.equal((await post(A, '/bar/order/gift-item', { itemId: canceledIt2.id, quantity: 1, reason: '已取消未结批改赠', requestId: rid() })).code, 1100050014, '已取消未结批禁直接改赠')
+  assert.equal((await post(waiter, '/bar/approval/over-gift-submit', { orderId: o2, itemIds: [canceledIt2.id], reason: '已取消未结批超额赠' })).code, 1100050014, '已取消未结批禁提超额赠审批')
 
   ok(await post(A, '/bar/pay/cancel-pending', { id: wxPending }), '撤 V9 待扫码')
   ok(await post(A, '/bar/order/cancel-prepay-batch', { batchId: b1 }), '撤 V9 未结批')

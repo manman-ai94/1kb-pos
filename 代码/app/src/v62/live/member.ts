@@ -306,12 +306,27 @@ function shouldKeepOpenMarkPaid(tid: string): boolean {
   if (P.link && state.checkout.includeLinked) return false
   if (!P.info) return false
   if ((P.info.minDiff || 0) > 0 || (P.info.deposit || 0) > 0 || (P.info.setDue || 0) > 0) return false
-  // 1.4.0 #3：验券/整单优惠后走整单收款结清（clearTable=false），由 afterMoney 回桌台详情维持已付未清红卡态，防按品分账金额不等或误清台
-  if ((P.info.voucherOff || 0) > 0 || (P.info.grouponOff || 0) > 0 || (P.info.discount || 0) > 0 || ((P.info as any).autoWipeOff || 0) > 0) return false
+  // 1.4.0 #3 & 1.5.3 #4：有团购代金券/整单折扣/抹零时走整单结清；
+  // 若仅存在门店代金券抵扣（如订单 1 已由代金券全额抵清，现仅结订单 2），且未付单品净额正好等于当前 normalDue，允许走按品标已付，使各批次独立显示各自结算方式
+  if ((P.info.grouponOff || 0) > 0 || (P.info.discount || 0) > 0 || ((P.info as any).autoWipeOff || 0) > 0) return false
   const t: any = state.tables.find((x: any) => x.id === tid)
   const sb = activeSubBill(t)
   if (sb && (sb.partialPaid || 0) > 0) return false
-  return unpaidNormalItemIds(tid, false).length > 0
+  const ids = unpaidNormalItemIds(tid, false)
+  if (!ids.length) return false
+  if ((P.info.voucherOff || 0) > 0) {
+    const idSet = new Set(ids)
+    let unpaidSumFen = 0
+    for (const it of ((sb && sb.items) || [])) {
+      if (it && idSet.has(it._id)) {
+        const unitFen = it._unitPriceFen != null ? Math.max(0, Math.round(Number(it._unitPriceFen) || 0)) : fen(it.price)
+        const qty = Number(it.qty) || 1
+        unpaidSumFen += Math.max(0, unitFen * qty - (Number(it._promoOff) || 0) - (Number(it._memberPriceOff) || 0))
+      }
+    }
+    if (unpaidSumFen !== Number(P.info.normalDue || 0)) return false
+  }
+  return true
 }
 
 function hasForbiddenUnpaidItem(tid: string): boolean {

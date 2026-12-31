@@ -616,19 +616,27 @@ test('10) #20 & P0-2/P0-3：离桌签单复台原子撤销 + 并发 repay vs reo
   const cand = cands.find((c) => c.orderId === oid)
   assert.ok(cand && cand.hasUnpaidCredit && cand.creditAmount === 10000 && cand.creditSigner === '挂账经理老赵')
 
-  // 离桌复台 -> 走真实 /bar/order/reopen-table，同事务原子撤销签单并恢复 open_key
+  // 1.5.3 #1：离桌未回款签单复台 -> 保持 STATUS_PAID + credit_amount > 0（已结签单）挂回原桌，不自动撤销签单；点「撤销签单」再显式撤签
   const roCredit = ok(await post(A, '/bar/order/reopen-table', { orderId: oid, tableId: t.id }), '离桌签单复台回原桌')
   assert.equal(roCredit.spawnedTemp, false, '原桌空闲时应复台回原桌')
   assert.ok(sql(`select open_key from bar_order where id = ${Number(oid)}`)[0], '复台后必须恢复非空 open_key')
   const detReopen = ok(await get(A, '/bar/order/get', { id: oid }), '复台后详情')
   const piReopen = ok(await get(A, '/bar/pay/info', { orderId: oid }), '复台后payInfo')
-  assert.equal(detReopen.status, 0)
-  assert.equal(piReopen.credit, 0, 'P0-2 硬锁：复台后严禁残留 credit_amount > 0')
+  assert.equal(detReopen.status, 1, '1.5.3 #1：未回款签单复台后应保持 STATUS_PAID（已结签单）')
+  assert.equal(piReopen.credit, 10000, '1.5.3 #1：复台后保留已结签单金额 10000')
+  assert.equal(sql(`select credit_amount from bar_order where id = ${Number(oid)}`)[0], '10000', 'DB credit_amount 保留 10000')
+  assert.equal(sql(`select status from bar_credit_tab where id = ${Number(tabId)}`)[0], '0', '复台保持 STATUS_UNPAID')
+  // 在桌显式撤销签单 -> 原子置 STATUS_REVOKED、回补库存、释放挂账人额度并恢复 STATUS_OPEN
+  ok(await post(cashierNoCredit, '/bar/pay/revoke-credit', { orderId: oid, tabId, reason: '复台后显式撤签' }), '复台在桌显式撤销签单')
+  const detAfterRevoke = ok(await get(A, '/bar/order/get', { id: oid }), '撤签后详情')
+  const piAfterRevoke = ok(await get(A, '/bar/pay/info', { orderId: oid }), '撤签后payInfo')
+  assert.equal(detAfterRevoke.status, 0)
+  assert.equal(piAfterRevoke.credit, 0, '撤签后 credit_amount 严格归 0')
   assert.equal(sql(`select credit_amount from bar_order where id = ${Number(oid)}`)[0], '0', 'DB credit_amount 严格归 0')
-  assert.equal(sql(`select status from bar_credit_tab where id = ${Number(tabId)}`)[0], '3', '复台同步置 STATUS_REVOKED')
-  assert.equal(await getStockQty(prodStock), stk0, '复台撤销签单同步回补库存')
-  const csQuota = ok(await get(A, '/bar/pay/credit-eligible-staff'), '复台后查老赵额度').find((x) => x.userId === creditStaff1.userId)
-  assert.equal(csQuota.creditLeft, 20000, '复台同步释放挂账额度')
+  assert.equal(sql(`select status from bar_credit_tab where id = ${Number(tabId)}`)[0], '3', '显式撤签置 STATUS_REVOKED')
+  assert.equal(await getStockQty(prodStock), stk0, '撤签同步回补库存')
+  const csQuota = ok(await get(A, '/bar/pay/credit-eligible-staff'), '撤签后查老赵额度').find((x) => x.userId === creditStaff1.userId)
+  assert.equal(csQuota.creditLeft, 20000, '撤签同步释放挂账额度')
 
   // 重结清台 -> 验证 STATUS_REVOKED 历史不污染本单后续再次复台
   ok(await post(A, '/bar/pay/pay', { orderId: oid, method: CASH, amount: 10000, clearTable: true, requestId: rid() }), '复台后现金结清')
@@ -658,8 +666,10 @@ test('10) #20 & P0-2/P0-3：离桌签单复台原子撤销 + 并发 repay vs reo
   }
 
   // 并发串行测试 2（离桌）：repayCredit vs reopen-table 同时打向同一离桌签单
-  // - 若 reopen-table 先抢锁：撤签置 STATUS_REVOKED(3)，repayCredit 必败；
-  // - 若 repayCredit 先抢锁：回款写 S_repaid(credit_pending=0)，随后 reopen-table 必须读到新鲜快照并冲红 S_repaid（严禁误冲 S_credit），绝不双释额度/双扣库存/双记实收！
+  // 1.5.3 #1：
+  // - 若 reopen-table 先抢锁：保持 STATUS_PAID + STATUS_UNPAID 挂回原桌，紧随其后的 repayCredit 合法回款并置 STATUS_REPAID(1)；
+  // - 若 repayCredit 先抢锁：回款写 S_repaid(credit_pending=0)，随后 reopen-table 读到新鲜快照走反结账冲红 S_repaid（严禁误冲 S_credit）；
+  // 两种串行顺序下均不得双释额度、双扣库存或双记实收！
   const stkBeforeRace = await getStockQty(prodStock)
   const revBeforeRace = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '并发前实收').rev
   const tRace = nextTable()
@@ -673,24 +683,24 @@ test('10) #20 & P0-2/P0-3：离桌签单复台原子撤销 + 并发 repay vs reo
     post(A, '/bar/order/reopen-table', { orderId: oRace, tableId: tRace.id }),
   ])
   assert.ok(resReopen.code === 0, `离桌 reopen-table 无论先后锁序均应合法完成，实得 ${resReopen.code} ${resReopen.msg}`)
+  assert.ok(resRepay.code === 0, `1.5.3 #1 复台保留已结签单态下 repayCredit 无论先后均应合法回款，实得 ${resRepay.code} ${resRepay.msg}`)
   const piRace = ok(await get(A, '/bar/pay/info', { orderId: oRace }), '查并发后单态')
-  assert.equal(piRace.credit, 0, '并发后绝不允许 creditAmount > 0 脏态')
+  assert.equal(piRace.credit, 0, '并发后回款完成 creditAmount 归 0')
   assert.equal(sql(`select credit_amount from bar_order where id = ${Number(oRace)}`)[0], '0')
   const quotaAfterOffRace = ok(await get(A, '/bar/pay/credit-eligible-staff'), '查离桌并发后额度').find((x) => x.userId === creditStaff1.userId)
   assert.equal(quotaAfterOffRace.creditLeft, 20000, '离桌并发后老赵额度精准为 20000（绝不双释）')
   const tabRaceStatus = sql(`select status from bar_credit_tab where id = ${Number(tabRace)}`)[0]
-  if (resRepay.code === 0) {
-    // repayCredit 先赢 -> tab 为 STATUS_REPAID(1)，reopen-table 冲红的必须是 credit_pending=0 的 S_repaid！
-    assert.equal(tabRaceStatus, '1', 'repay 先赢时 tab 应为 STATUS_REPAID(1)')
+  assert.equal(tabRaceStatus, '1', '两种锁序下 tab 均应已回款 STATUS_REPAID(1)')
+  if (piRace.status === 0) {
+    // repayCredit 先赢 -> reopen-table 冲红的是 credit_pending=0 的 S_repaid！
     assert.equal(piRace.remaining, 0, 'repay 先赢后已实收 50，remaining=0')
     assert.equal(sql(`select cast(credit_pending as unsigned) from bar_order_settle where order_id = ${Number(oRace)} and type = 2 order by id desc limit 1`)[0], '0',
       'MVCC 新鲜快照硬锁：repay 先赢后 reopen 必须冲红 S_repaid(credit_pending=0)，绝不可误冲 S_credit！')
     ok(await post(A, '/bar/pay/settle', { orderId: oRace, clearTable: true }), '已回款复台单0元重结清台')
   } else {
-    // reopen-table 先赢 -> tab 为 STATUS_REVOKED(3)，repay 必败
-    assert.equal(tabRaceStatus, '3', 'reopen 先赢时 tab 应为 STATUS_REVOKED(3)')
-    assert.equal(piRace.remaining, 5000, 'reopen 先赢后待付恢复 5000')
-    ok(await post(A, '/bar/pay/pay', { orderId: oRace, method: CASH, amount: 5000, clearTable: true, requestId: rid() }), '撤签复台单现金重结清台')
+    // reopen-table 先赢 -> 保持 STATUS_PAID 挂回原桌，repayCredit 紧随回款完成，直接清台收尾
+    assert.equal(piRace.status, 1)
+    ok(await post(A, '/bar/order/clear', { orderId: oRace }), '已结签单复台回款后直接清台')
   }
   assert.equal(await getStockQty(prodStock), stkBeforeRace - 1, '离桌并发重结后库存精准扣 1 支（绝不双扣）')
   assert.equal(ok(await get(A, '/bar/work/pulse', { range: 'today' }), '并发重结后实收').rev, revBeforeRace + 5000, '离桌并发重结后实收精准 +5000（绝不双记）')
@@ -736,14 +746,17 @@ test('11) L3 双红队对抗回归：Carbon P0-1/P1-1/P1-2/P1-4/P1-5 + Helium P1
   assert.equal(sql(`select status from bar_order where id = ${Number(oGhost)}`)[0], '1', '被拦截后订单保持 STATUS_PAID')
   assert.equal(sql(`select credit_amount from bar_order where id = ${Number(oGhost)}`)[0], '5000', '被拦截后 credit_amount 未篡改')
 
-  // 原桌被新客占用 -> 调 reopen-table 自动生成 -复1 临时桌并原子撤签回补库存、恢复 open_key
+  // 原桌被新客占用 -> 调 reopen-table 自动生成 -复1 临时桌并保持已结签单态 + 恢复 open_key；随后在临时桌显式撤销签单回补库存
   const oOccupier = ok(await post(A, '/bar/order/open', { tableId: tGhost.id, guests: 2 }), '新客占原桌')
   const roTemp = ok(await post(A, '/bar/order/reopen-table', { orderId: oGhost, tableId: tGhost.id }), '原桌占用时离桌签单复台')
   assert.equal(roTemp.spawnedTemp, true, '原桌被占应生成临时复台桌')
   assert.ok(String(roTemp.tableNo).includes('-复'), `应生成 -复 临时桌，实得 ${roTemp.tableNo}`)
   assert.notEqual(sql(`select ifnull(open_key,'NULL') from bar_order where id = ${Number(oGhost)}`)[0], 'NULL', '复台至临时桌必须拥有有效 open_key')
-  assert.equal(sql(`select credit_amount from bar_order where id = ${Number(oGhost)}`)[0], '0', '复台原子撤签归零 credit_amount')
-  assert.equal(await getStockQty(prodStock), stk0, '临时桌复台原子撤签同步回补库存')
+  assert.equal(sql(`select status from bar_order where id = ${Number(oGhost)}`)[0], '1', '1.5.3 #1：临时桌复台保持 STATUS_PAID（已结签单）')
+  assert.equal(sql(`select credit_amount from bar_order where id = ${Number(oGhost)}`)[0], '5000', '1.5.3 #1：临时桌复台保持 credit_amount=5000')
+  ok(await post(cashierNoCredit, '/bar/pay/revoke-credit', { orderId: oGhost, tabId: tabGhost, reason: '临时桌显式撤签' }), '临时桌复台后显式撤签')
+  assert.equal(sql(`select credit_amount from bar_order where id = ${Number(oGhost)}`)[0], '0', '显式撤签归零 credit_amount')
+  assert.equal(await getStockQty(prodStock), stk0, '临时桌显式撤签同步回补库存')
   ok(await post(A, '/bar/pay/pay', { orderId: oGhost, method: CASH, amount: 5000, clearTable: true, requestId: rid() }), '临时复台桌结清收尾')
   ok(await post(A, '/bar/order/cancel', { id: oOccupier }), '撤掉占位空台')
 

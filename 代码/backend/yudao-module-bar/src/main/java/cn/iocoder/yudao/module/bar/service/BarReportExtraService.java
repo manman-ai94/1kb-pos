@@ -1104,6 +1104,8 @@ public class BarReportExtraService {
 
         List<BarOrderSettleDO> netSettles = new ArrayList<>();
         Set<Long> settleOrderIds = new LinkedHashSet<>();
+        // 1.5.3 #6（Helium P2-4 + Carbon P1-5）：仅正向未冲销结清记录纳入已结去重集，跨日反结账单（仅 V 行）不再阻断当日在桌新核代金券展示
+        Set<Long> activeSettledOrderIds = new LinkedHashSet<>();
         for (BarOrderSettleDO s : rawSettles) {
             if (BarSettleService.isSettle(s) && reversedInRange.contains(s.getId())) {
                 continue;
@@ -1114,6 +1116,9 @@ public class BarReportExtraService {
             netSettles.add(s);
             if (s.getOrderId() != null) {
                 settleOrderIds.add(s.getOrderId());
+                if (BarSettleService.isSettle(s)) {
+                    activeSettledOrderIds.add(s.getOrderId());
+                }
             }
         }
 
@@ -1367,6 +1372,82 @@ public class BarReportExtraService {
                     "自定义非实收券", acc.name, acc.amount, acc.amount < 0L));
         }
 
+        // ---------- 预查询 Tab「礼券」发券与核销明细（1.5.3 #6：优先按 biz_date / used_biz_date 对齐推进后营业日，历史空值回退 CUT_HOUR 窗口） ----------
+        LocalDateTime bizStart = range.from().atTime(BarBizDayService.CUT_HOUR, 0);
+        LocalDateTime bizEnd = range.to().plusDays(1).atTime(BarBizDayService.CUT_HOUR, 0);
+
+        // 1.5.3 #6（Carbon P1-5）：发券统计排除撤充作废（STATUS_VOIDED）与撤充冻结（STATUS_UNDO_FROZEN），与会员券列表同口径防虚增
+        List<BarMemberCouponDO> issuedCoupons = memberCouponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .notIn(BarMemberCouponDO::getStatus, List.of(BarMemberCouponDO.STATUS_VOIDED, BarMemberCouponDO.STATUS_UNDO_FROZEN))
+                .and(w -> w.between(BarMemberCouponDO::getBizDate, range.from(), range.to())
+                        .or(o -> o.isNull(BarMemberCouponDO::getBizDate)
+                                .ge(BarMemberCouponDO::getCreateTime, bizStart)
+                                .lt(BarMemberCouponDO::getCreateTime, bizEnd)))
+                .orderByDesc(BarMemberCouponDO::getCreateTime)
+                .orderByDesc(BarMemberCouponDO::getId));
+
+        List<BarMemberCouponDO> redeemedCoupons = memberCouponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                .and(w -> w.between(BarMemberCouponDO::getUsedBizDate, range.from(), range.to())
+                        .or(o -> o.isNull(BarMemberCouponDO::getUsedBizDate)
+                                .ge(BarMemberCouponDO::getUsedAt, bizStart)
+                                .lt(BarMemberCouponDO::getUsedAt, bizEnd)))
+                .orderByDesc(BarMemberCouponDO::getUsedAt)
+                .orderByDesc(BarMemberCouponDO::getId));
+
+        // 1.5.3 #6：将尚未写 bar_order_settle 的在桌进行中订单（含关自动清台验券抵清留桌单、跨日反结账当日补核单）已核销门店代金券一并纳入 Tab「折扣 → 实体/代金券」（严格排除正向结清 activeSettledOrderIds 零双算）
+        Map<Long, List<BarMemberCouponDO>> openOrderVouchers = new LinkedHashMap<>();
+        for (BarMemberCouponDO c : redeemedCoupons) {
+            if (!Integer.valueOf(BarCouponTemplateDO.TYPE_VOUCHER).equals(c.getCouponType())) {
+                continue;
+            }
+            Long oid = c.getUsedOrderId();
+            if (oid == null || activeSettledOrderIds.contains(oid)) {
+                continue;
+            }
+            if (nz(c.getUsedDiscountAmount()) <= 0) {
+                continue;
+            }
+            openOrderVouchers.computeIfAbsent(oid, k -> new ArrayList<>()).add(c);
+        }
+        if (!openOrderVouchers.isEmpty()) {
+            Set<Long> missingOpenIds = openOrderVouchers.keySet().stream()
+                    .filter(id -> !orderMap.containsKey(id)).collect(Collectors.toSet());
+            if (!missingOpenIds.isEmpty()) {
+                reportService.loadOrdersInto(missingOpenIds, orderMap);
+            }
+            for (Map.Entry<Long, List<BarMemberCouponDO>> entry : openOrderVouchers.entrySet()) {
+                Long oid = entry.getKey();
+                BarOrderDO order = orderMap.get(oid);
+                if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
+                    continue;
+                }
+                List<BarMemberCouponDO> vList = entry.getValue();
+                long amt = 0L;
+                LocalDateTime latestUsedAt = null;
+                LocalDate latestUsedBiz = null;
+                for (BarMemberCouponDO vc : vList) {
+                    amt += Math.max(0L, nz(vc.getUsedDiscountAmount()));
+                    if (vc.getUsedAt() != null && (latestUsedAt == null || vc.getUsedAt().isAfter(latestUsedAt))) {
+                        latestUsedAt = vc.getUsedAt();
+                    }
+                    LocalDate ub = vc.getUsedBizDate() != null ? vc.getUsedBizDate()
+                            : (vc.getUsedAt() == null ? null : BarBizDayService.naturalDate(vc.getUsedAt()));
+                    if (ub != null && (latestUsedBiz == null || ub.isAfter(latestUsedBiz))) {
+                        latestUsedBiz = ub;
+                    }
+                }
+                if (amt <= 0L) {
+                    continue;
+                }
+                voucherTotal += amt;
+                String tableNo = BarReportService.safeTableNo(order.getTableNo());
+                String bizDate = latestUsedBiz == null ? "" : latestUsedBiz.toString();
+                String scheme = summarizeVoucherNames(vList, tplById, "门店会员代金券");
+                voucherItems.add(discountRow(oid, tableNo, bizDate, latestUsedAt, "门店代金券", scheme, amt, false));
+            }
+        }
+
         Comparator<DiscountItemRow> discRowComp = Comparator
                 .comparing((DiscountItemRow r) -> r.getOperatedAt() == null ? LocalDateTime.MIN : r.getOperatedAt()).reversed()
                 .thenComparing(r -> r.getOrderId() == null ? 0L : r.getOrderId(), Comparator.reverseOrder());
@@ -1374,22 +1455,7 @@ public class BarReportExtraService {
         discountItems.sort(discRowComp);
         wipeItems.sort(discRowComp);
 
-        // ---------- Part B：Tab「礼券」（发券 + 核销，严格按 BarBizDayService.CUT_HOUR 营业日窗口） ----------
-        LocalDateTime bizStart = range.from().atTime(BarBizDayService.CUT_HOUR, 0);
-        LocalDateTime bizEnd = range.to().plusDays(1).atTime(BarBizDayService.CUT_HOUR, 0);
-
-        List<BarMemberCouponDO> issuedCoupons = memberCouponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
-                .ge(BarMemberCouponDO::getCreateTime, bizStart)
-                .lt(BarMemberCouponDO::getCreateTime, bizEnd)
-                .orderByDesc(BarMemberCouponDO::getCreateTime)
-                .orderByDesc(BarMemberCouponDO::getId));
-
-        List<BarMemberCouponDO> redeemedCoupons = memberCouponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
-                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
-                .ge(BarMemberCouponDO::getUsedAt, bizStart)
-                .lt(BarMemberCouponDO::getUsedAt, bizEnd)
-                .orderByDesc(BarMemberCouponDO::getUsedAt)
-                .orderByDesc(BarMemberCouponDO::getId));
+        // ---------- Part B：Tab「礼券」（发券 + 核销） ----------
 
         // 批量加载关联会员卡、操作人名称、核销订单（沿 mergedInto 追最终主单计算净消费）
         Set<Long> cardIds = new LinkedHashSet<>();
@@ -1537,7 +1603,8 @@ public class BarReportExtraService {
             RedeemOrderAcc ra = redeemOrderMap.computeIfAbsent(oKey, k -> {
                 String tno = BarReportService.safeTableNo(effOrder != null ? effOrder.getTableNo() : null);
                 long consume = (maskOrderAmt || effOid == null) ? 0L : consumeBySurvivingOrder.getOrDefault(effOid, 0L);
-                LocalDate bd = c.getUsedAt() == null ? null : BarBizDayService.naturalDate(c.getUsedAt());
+                LocalDate bd = c.getUsedBizDate() != null ? c.getUsedBizDate()
+                        : (c.getUsedAt() == null ? null : BarBizDayService.naturalDate(c.getUsedAt()));
                 return new RedeemOrderAcc(effOid, effOid == null ? "" : String.format("%05d", effOid % 100000),
                         tno, bd == null ? "" : bd.toString(), consume);
             });

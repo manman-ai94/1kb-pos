@@ -201,7 +201,7 @@ export interface DashboardCardsData {
   /** 0.9.5 #14 areaId：没有区域、散客是 0（areaName "其他"）；「A1-复1」按主桌的区域。orders：开台晚的在前，每桌最多 30 张 */
   tableRank: { tableNo: string; totalAmount: number; orderCount: number; guests: number; areaId?: number; areaName?: string; orders?: DashboardTableOrder[] }[]
   productSalesRank: { productId: number; name: string; categoryId: number; categoryName: string; soldQty: number; soldAmount: number }[]
-  outputStatus: { productId: number; name: string; categoryId: number; categoryName: string; soldQty: number; giftQty: number; outputQty: number }[]
+  outputStatus: { productId: number; name: string; categoryId: number; categoryName: string; soldQty: number; giftQty: number; outputQty: number; unitName?: string }[]
   staffGifts: {
     staffId: number
     staffName: string

@@ -562,6 +562,7 @@ public class BarReportService {
 
         Map<Long, BarProductDO> prodById = productMapper.selectList().stream()
                 .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        Map<Long, BarProductSkuDO> mainSkuByProd = loadMainSkuByProduct(skuMapper.selectList());
 
         // 1) Set A：结清营业日落入区间、已实结（非签单未回款）且未被反结账冲销的有效结清订单
         List<BarOrderSettleDO> rangeSettles = settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
@@ -949,8 +950,11 @@ public class BarReportService {
                         : ("p:" + (rowProdId > 0 ? rowProdId : name) + ":" + (isCombo ? "1" : "0"));
                 String comboSource = isGrouponSet ? "groupon" : (isCombo ? "shop" : null);
 
+                String mainUnit = isGrouponSet ? "份" : resolveMainUnit(rowProdId > 0 ? prodById.get(rowProdId) : null,
+                        rowProdId > 0 ? mainSkuByProd.get(rowProdId) : null);
+
                 GoodsAcc acc = rowAccMap.computeIfAbsent(key,
-                        k -> new GoodsAcc(rowProdId, name, catId, catName, isCombo, comboSource));
+                        k -> new GoodsAcc(rowProdId, name, catId, catName, isCombo, comboSource, mainUnit));
                 acc.soldQty += soldQty;
                 acc.giftQty += giftQty;
                 acc.couponQty += couponQty;
@@ -1105,8 +1109,11 @@ public class BarReportService {
                 Long rowProdId = it.getProductId() != null ? it.getProductId() : 0L;
                 String key = "o:" + (rowProdId > 0 ? rowProdId : name);
 
+                String mainUnit = resolveMainUnit(rowProdId > 0 ? prodById.get(rowProdId) : null,
+                        rowProdId > 0 ? mainSkuByProd.get(rowProdId) : null);
+
                 GoodsAcc acc = rowAccMap.computeIfAbsent(key,
-                        k -> new GoodsAcc(rowProdId, name, catId, catName, false, null));
+                        k -> new GoodsAcc(rowProdId, name, catId, catName, false, null, mainUnit));
                 acc.soldQty += outSoldQty;
                 acc.giftQty += outGiftQty;
                 acc.couponQty += outCouponQty;
@@ -3545,6 +3552,55 @@ public class BarReportService {
         }
     }
 
+    /** 1.5.3 #8（Helium/Carbon P1）：按商品解析主单位（优先在售/沽清的 unitRatio==1 默认规格，次选任意有效基础规格，降权下架规格，同 rank 按 sort/id 稳定决胜） */
+    static Map<Long, BarProductSkuDO> loadMainSkuByProduct(List<BarProductSkuDO> allSkus) {
+        Map<Long, BarProductSkuDO> out = new HashMap<>();
+        if (allSkus == null || allSkus.isEmpty()) {
+            return out;
+        }
+        for (BarProductSkuDO sk : allSkus) {
+            if (sk == null || sk.getProductId() == null) continue;
+            BarProductSkuDO prev = out.get(sk.getProductId());
+            if (prev == null || compareMainSku(sk, prev) < 0) {
+                out.put(sk.getProductId(), sk);
+            }
+        }
+        return out;
+    }
+
+    private static int compareMainSku(BarProductSkuDO a, BarProductSkuDO b) {
+        int r = Integer.compare(mainSkuRank(a), mainSkuRank(b));
+        if (r != 0) return r;
+        int sa = a.getSort() == null ? Integer.MAX_VALUE : a.getSort();
+        int sb = b.getSort() == null ? Integer.MAX_VALUE : b.getSort();
+        int s = Integer.compare(sa, sb);
+        if (s != 0) return s;
+        long ia = a.getId() == null ? Long.MAX_VALUE : a.getId();
+        long ib = b.getId() == null ? Long.MAX_VALUE : b.getId();
+        return Long.compare(ia, ib);
+    }
+
+    private static int mainSkuRank(BarProductSkuDO sk) {
+        int offPenalty = Integer.valueOf(BarProductSkuDO.STATUS_OFF).equals(sk.getStatus()) ? 10 : 0;
+        boolean isDef = Boolean.TRUE.equals(sk.getIsDefault());
+        boolean isBase = sk.getUnitRatio() == null || sk.getUnitRatio() == 1;
+        if (isDef && isBase) return offPenalty;
+        if (isBase) return offPenalty + 1;
+        if (isDef) return offPenalty + 2;
+        return offPenalty + 3;
+    }
+
+    static String resolveMainUnit(BarProductDO prod, BarProductSkuDO mainSku) {
+        boolean mainIsBase = mainSku != null && (mainSku.getUnitRatio() == null || mainSku.getUnitRatio() == 1);
+        if (mainIsBase && mainSku.getUnitName() != null && !mainSku.getUnitName().isBlank()) {
+            return mainSku.getUnitName().trim();
+        }
+        if (prod != null && prod.getUnitName() != null && !prod.getUnitName().isBlank()) {
+            return prod.getUnitName().trim();
+        }
+        return "份";
+    }
+
     private static final class GoodsAcc {
         final Long productId;
         final String name;
@@ -3552,6 +3608,7 @@ public class BarReportService {
         final String categoryName;
         final boolean combo;
         final String comboSource;
+        final String unitName;
         long soldQty;
         long giftQty;
         long couponQty;
@@ -3560,13 +3617,14 @@ public class BarReportService {
         long netAmount;
         long giftAmount;
 
-        GoodsAcc(Long productId, String name, Long categoryId, String categoryName, boolean combo, String comboSource) {
+        GoodsAcc(Long productId, String name, Long categoryId, String categoryName, boolean combo, String comboSource, String unitName) {
             this.productId = productId;
             this.name = name;
             this.categoryId = categoryId;
             this.categoryName = categoryName;
             this.combo = combo;
             this.comboSource = comboSource;
+            this.unitName = unitName;
         }
 
         GoodsItemRow toRow() {
@@ -3577,6 +3635,7 @@ public class BarReportService {
             r.setCategoryName(categoryName);
             r.setCombo(combo);
             r.setComboSource(comboSource);
+            r.setUnitName(unitName);
             r.setSoldQty(soldQty);
             r.setGiftQty(giftQty);
             r.setCouponQty(couponQty);
@@ -4008,6 +4067,8 @@ public class BarReportService {
         private boolean combo;
         /** shop | groupon | null */
         private String comboSource;
+        /** 1.5.3 #8 商品主单位（优先默认基础规格单位，兜底「份」） */
+        private String unitName;
         /** 销售数量（sales 态为售卖份数；output 态为按 unitRatio 换算后的单支数量） */
         private long soldQty;
         /** 赠送数量（手动/活动/例送，不含系统商品券核销） */

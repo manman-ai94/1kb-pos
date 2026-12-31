@@ -115,6 +115,14 @@ export async function enterLive() {
   }, isBoss ? 2200 : 1500)
 }
 
+// 1.5.3 #1：监听 me.autoClearAfterPay / unpaidCancelMinutes 变化，实时同步至 state（防门店设置页切换后未同步导致签单/验券误清台）
+watch(() => (me as any).autoClearAfterPay, (v) => {
+  if (live.on) (state as any).autoClearAfterPay = !!v
+})
+watch(() => (me as any).unpaidCancelMinutes, (v) => {
+  if (live.on && v != null) (state as any).unpaidCancelMinutes = Number(v)
+})
+
 // 换到哪一格，就把那一格的数取一遍
 watch(() => state.tab, (tab) => {
   if (!live.on || !live.ready) return

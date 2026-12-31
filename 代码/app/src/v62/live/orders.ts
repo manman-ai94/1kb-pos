@@ -1588,6 +1588,21 @@ export async function verifyGroupVouchersNow() {
       state.tab = 'workbench'
       openOverlay('WorkClearBoardModal', {})
       showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`)
+    } else if (P.info.status === 1 && !autoClear) {
+      ;(tmp as any).returnToWorkClearBoard = null
+      closeOverlay()
+      state.subScreen = null
+      state.tab = 'tables'
+      const still = state.tables.find((x: any) => x.id === tid)
+      if (still && still.status === 'pending_clear') {
+        ;(state as any).activeTableId = tid
+        state.activeSubBillIdx = 0
+        state.selectedItemUid = null
+        openOverlay('TableDetailSheet', {})
+        showToast(`${tid} 团购券已核销 ${fmt(sum)} · 未自动清台，客人离开后请手动清台`)
+      } else {
+        showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`)
+      }
     } else if (P.info.status === 1) {
       ;(tmp as any).returnToWorkClearBoard = null
       closeOverlay()

@@ -821,9 +821,9 @@ public class BarVoidApprovalService {
                     if (Boolean.TRUE.equals(it.getSwapDiffPending())) {
                         throw exception(SWAP_DIFF_PENDING_LOCKED);
                     }
-                    // 0.9.6 P0-1：先付未出票或已取消批次严禁提交超额赠送审批
+                    // 1.5.3 #2：允许对未结先付批次（prepayPending）勾选提交超额赠送审批；已取消批次（prepayCanceled）仍严禁操作
                     BarOrderBatchDO itBatch = it.getBatchId() == null ? null : batchMapper.selectById(it.getBatchId());
-                    if (itBatch != null && (Boolean.TRUE.equals(itBatch.getPrepayPending()) || Boolean.TRUE.equals(itBatch.getPrepayCanceled()))) {
+                    if (itBatch != null && Boolean.TRUE.equals(itBatch.getPrepayCanceled())) {
                         throw exception(PREPAY_BATCH_LOCKED);
                     }
                     permService.requireGiftProductAllowed(it.getProductId());

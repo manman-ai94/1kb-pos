@@ -421,7 +421,7 @@ export async function refreshTables(): Promise<void> {
         _minWaived: !!(o as any).minWaived,
         _paidNet: Math.max(0, yuan(o.paid || 0)),
         _creditAmount: Math.max(0, yuan((o as any).creditAmount || 0)),
-        _hasCredit: Number((o as any).creditAmount || 0) > 0,
+        _hasCredit: !!(o as any).hasCredit || Number((o as any).creditAmount || 0) > 0,
         _remark: orderRemark,
         partialPaid: Math.max(0, yuan(o.paid - markedPaid(h.d) - (o.depositAmount || 0))),
         partialLogs: [],
@@ -480,9 +480,13 @@ export async function refreshTables(): Promise<void> {
   })
   state.tables = builtTables
   refreshLive().catch(() => {}) // 顶部任务跟着桌台一起取
-  // 0.8.0 #14 仅当门店开启「付款后自动清台」时，才自动清理已结清未清台的桌；默认关闭时保留在桌由店员手动清台
+  // 0.8.0 #14 + 1.5.3 Carbon P1-2：仅当门店开启「付款后自动清台」时，才自动清理已结清未清台的桌；
+  // 排除未回款签单（含复台已结签单）、复台单与 -复N 临时桌，防止复台后被自动清台闪退
   if ((state as any).autoClearAfterPay) {
-    const stale = state.tables.filter((t: any) => t.status === 'pending_clear').map((t: any) => (K.ordersByNo[t.id] || [])[0]).filter((o: any) => o && o.settled && !autoCleared.has(o.id))
+    const stale = state.tables
+      .filter((t: any) => t.status === 'pending_clear' && !String(t.id || '').includes('-复'))
+      .map((t: any) => (K.ordersByNo[t.id] || [])[0])
+      .filter((o: any) => o && o.settled && !o.reopened && !(o as any).hasCredit && !(Number((o as any).creditAmount || 0) > 0) && !autoCleared.has(o.id))
     if (stale.length) {
       stale.forEach((o: any) => autoCleared.add(o.id))
       await Promise.all(stale.map((o: any) => Api.clearOrder(o.id).catch(() => {})))
@@ -958,7 +962,10 @@ export async function commitReopenTable(orderId: number, tid: string) {
     state.activeSubBillIdx = 0
     openOverlay('TableDetailSheet', {})
     const showName = landed ? landed.id : res.tableNo
-    showToast(res.spawnedTemp ? `原桌已占 · 已反结账至临时桌「${showName}」` : `${showName} 反结账成功`)
+    const isCreditLanded = !!(landed && landed.subBills && landed.subBills[0] && (landed.subBills[0] as any)._hasCredit)
+    showToast(isCreditLanded
+      ? (res.spawnedTemp ? `原桌已占 · 已复台至临时桌「${showName}」（已结签单）` : `${showName} 复台成功（已结签单）`)
+      : (res.spawnedTemp ? `原桌已占 · 已反结账至临时桌「${showName}」` : `${showName} 反结账成功`))
   } catch (e) {
     fail(e)
     refreshTables().catch(() => {})

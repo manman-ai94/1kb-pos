@@ -474,7 +474,7 @@ onShow(() => {
                 </view>
                 <view class="gs-out-r gs-mono">
                   <text class="gs-out-num">{{ it.totalQty }}</text>
-                  <text class="gs-out-unit">份</text>
+                  <text class="gs-out-unit">{{ it.unitName || '份' }}</text>
                 </view>
               </view>
             </template>

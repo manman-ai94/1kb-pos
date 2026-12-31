@@ -193,19 +193,19 @@ test('1) #3 会员等级 deductMode 读写校验 + 3 种扣款顺序 × 四桶�
   const cV1After = ok(await get(A, '/bar/member/find', { phone: '13815020002' }), '查V1余')
   assert.deepEqual([cV1After.principalBalance, cV1After.giftBalance], [20000, 40000], 'V1 应扣本金100+赠金200')
 
-  // --- V2（deductMode=3 按实时余额比例 30000:60000 = 1:2）---
+  // --- V2（deductMode=3 按实时余额比例 30000:60000 = 1:2；1.5.3 #3 默认向上进位到整元）---
   const ord2 = await openTable(A, nextTable(), ownerAId)
   await addItem(A, ord2, pB0, 2) // 20000 全卡 -> pMin=0, pMax=20000
-  // 20000 * 30000 / 90000 = 6666.67 -> roundDiv = 6667 本金, 13333 赠金
+  // 20000 * 30000 / 90000 = 6666.67 -> 进位到整元 6700 本金, 13300 赠金
   const pv2 = ok(await get(A, '/bar/member/pay-preview', { orderId: ord2, cardId: cV2.id }), 'V2比例预览')
   assert.equal(pv2.deductMode, 3)
-  assert.equal(pv2.defaultFromPrincipal, 6667)
-  assert.equal(pv2.defaultFromGift, 13333)
+  assert.equal(pv2.defaultFromPrincipal, 6700)
+  assert.equal(pv2.defaultFromGift, 13300)
   ok(await post(A, '/bar/member/pay', { orderId: ord2, cardId: cV2.id, amount: 20000, requestId: rid('p2') }), 'V2比例扣200')
   const cV2After = ok(await get(A, '/bar/member/find', { phone: '13815020003' }), '查V2余')
-  assert.deepEqual([cV2After.principalBalance, cV2After.giftBalance], [30000 - 6667, 60000 - 13333])
+  assert.deepEqual([cV2After.principalBalance, cV2After.giftBalance], [30000 - 6700, 60000 - 13300])
 
-  // 1c. manualConsume 遵循卡等级 deductMode（V1 优先赠金、V2 按余额比例）
+  // 1c. manualConsume 遵循卡等级 deductMode（V1 优先赠金、V2 按余额比例进位整元）
   const cMc1 = await createFundedCard('13815020004', '手工优先赠金', 10000, 10000, 'V1')
   ok(await post(A, '/bar/member/manual-consume', { cardId: cMc1.id, amount: 6000, reason: 'V1手工扣', requestId: rid('mc1') }), 'V1手工扣60')
   const cMc1After = ok(await get(A, '/bar/member/find', { phone: '13815020004' }), '查V1手工后')
@@ -214,7 +214,7 @@ test('1) #3 会员等级 deductMode 读写校验 + 3 种扣款顺序 × 四桶�
   const cMc2 = await createFundedCard('13815020005', '手工比例扣', 10000, 20000, 'V2')
   ok(await post(A, '/bar/member/manual-consume', { cardId: cMc2.id, amount: 10000, reason: 'V2手工扣', requestId: rid('mc2') }), 'V2手工扣100')
   const cMc2After = ok(await get(A, '/bar/member/find', { phone: '13815020005' }), '查V2手工后')
-  assert.deepEqual([cMc2After.principalBalance, cMc2After.giftBalance], [10000 - 3333, 20000 - 6667], 'V2 manualConsume 必须按比例扣')
+  assert.deepEqual([cMc2After.principalBalance, cMc2After.giftBalance], [10000 - 3400, 20000 - 6600], 'V2 manualConsume 必须按比例进位整元扣')
 })
 
 test('2) #4 手填扣本金/扣赠金（整单 + 按品）与越界拦截 + 幂等指纹核对 (fromP, fromG)', async () => {

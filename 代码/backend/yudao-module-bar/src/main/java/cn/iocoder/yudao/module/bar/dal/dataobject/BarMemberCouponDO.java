@@ -33,6 +33,8 @@ public class BarMemberCouponDO extends BaseDO {
     private Long id;
     private Long cardId;
     private Long topupTxnId;
+    /** 1.5.3 #5 被哪笔充值撤销冻结/作废（支持原笔或同卡同款替代券三阶段追溯） */
+    private Long voidedByUndoTxnId;
     /** 1.0.10 发券来源：1充值赠送 2手工发券 */
     private Integer issueSource;
     /** 1.0.10 手工发券操作人ID */
@@ -61,13 +63,19 @@ public class BarMemberCouponDO extends BaseDO {
     private Integer quantity;
     private Integer status;
     private LocalDate expireDate;
+    /** 1.5.3 #6 发券归属营业日（对齐门店推进后营业日） */
+    private LocalDate bizDate;
     private LocalDateTime validFrom;
     private Long usedOrderId;
     private Long usedItemId;
     /** 1.0.10 多品券核销生成的明细 ID JSON 数组 */
     private String usedItemIdsJson;
+    /** 1.5.3 #4 门店代金券核销时覆盖的未结批次 ID 列表 JSON */
+    private String usedBatchIdsJson;
     /** 1.0.6 #6 代金券实际抵扣金额（分，纯优惠 0 实收） */
     private Integer usedDiscountAmount;
     private LocalDateTime usedAt;
+    /** 1.5.3 #6 核销归属营业日（对齐门店推进后营业日） */
+    private LocalDate usedBizDate;
     private Long usedBy;
 }

@@ -1472,11 +1472,68 @@ public class BarOrderService {
         BLOCKED
     }
 
+    /** 1.5.3 #7（Carbon 终审补齐）：判断无新增单复台单在“本物理桌清台范围之外”是否仍有同 sitId 的 STATUS_OPEN 兄弟单承接低消 */
+    private boolean hasExternalOpenSitPeer(BarOrderDO o) {
+        if (o == null || o.getSitId() == null) {
+            return false;
+        }
+        List<BarOrderDO> sitOpen = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getSitId, o.getSitId())
+                .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN));
+        for (BarOrderDO so : sitOpen) {
+            if (so == null || Objects.equals(so.getId(), o.getId())) {
+                continue;
+            }
+            if (so.getOpenKey() == null || !Objects.equals(so.getTableId(), o.getTableId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 1.5.3 #7（Helium P2-1 + Carbon P2-2）：判断复台/反结账中的订单是否存在复台后新增批次（优先按 reopenMaxBatchId 毫秒级精确判定，历史空值回退 reopenedAt） */
+    private static boolean hasNewBatchAfterReopen(BarOrderDO o, List<BarOrderBatchDO> orderBatches) {
+        if (!BarSettleService.inReopen(o)) {
+            return false;
+        }
+        if (orderBatches == null || orderBatches.isEmpty()) {
+            return false;
+        }
+        Long maxBidAtReopen = o.getReopenMaxBatchId();
+        LocalDateTime reopenedAt = o.getReopenedAt();
+        for (BarOrderBatchDO b : orderBatches) {
+            if (b == null || Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                continue;
+            }
+            if (!Boolean.TRUE.equals(b.getSettledMark())) {
+                return true;
+            }
+            if (maxBidAtReopen != null) {
+                if (b.getId() != null && b.getId() > maxBidAtReopen) {
+                    return true;
+                }
+            } else if (reopenedAt != null && b.getOrderedAt() != null && b.getOrderedAt().isAfter(reopenedAt)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 唯一共享单单清台判定纯函数（所有读/写清台入口与日结体检均经此口径） */
     public ClearOrderAction classifyOrderForClear(BarOrderDO o, BarPayService.Quote q,
                                                   int nonOpenGiftLiveQty, boolean hasPendingPay,
                                                   boolean hasLinkedRelation, boolean hasSitPeer,
                                                   boolean hasSharedSitUnwaivedMin) {
+        return classifyOrderForClear(o, q, nonOpenGiftLiveQty, hasPendingPay,
+                hasLinkedRelation, hasSitPeer, hasSharedSitUnwaivedMin, false);
+    }
+
+    /** 1.5.3 #7 扩展：支持识别「复台但未新增任何订单且账目归零」的可一键清台订单 */
+    public ClearOrderAction classifyOrderForClear(BarOrderDO o, BarPayService.Quote q,
+                                                  int nonOpenGiftLiveQty, boolean hasPendingPay,
+                                                  boolean hasLinkedRelation, boolean hasSitPeer,
+                                                  boolean hasSharedSitUnwaivedMin,
+                                                  boolean reopenNoNewOrders) {
         if (o == null || o.getOpenKey() == null) {
             return ClearOrderAction.BLOCKED;
         }
@@ -1486,7 +1543,16 @@ public class BarOrderService {
         if (!Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus()) || q == null) {
             return ClearOrderAction.BLOCKED;
         }
-        if (BarSettleService.inReopen(o) || hasPendingPay) {
+        if (hasPendingPay) {
+            return ClearOrderAction.BLOCKED;
+        }
+        if (BarSettleService.inReopen(o)) {
+            if (reopenNoNewOrders
+                    && !hasLinkedRelation
+                    && q.getRemaining() == 0 && q.getNormalDue() == 0 && q.getSetDue() == 0
+                    && q.getMinDiff() == 0 && nz(o.getDepositAmount()) == 0) {
+                return ClearOrderAction.SETTLE_AND_CLEAR;
+            }
             return ClearOrderAction.BLOCKED;
         }
         // 分支 A：走 settle() 正式结清清台（扣库存 XS、保赠酒/核券/优惠报表；0 现金流走 holdIfOpen 防自动开班）
@@ -1551,7 +1617,12 @@ public class BarOrderService {
                         .eq(BarOrderDO::getSitId, o.getSitId())
                         .isNotNull(BarOrderDO::getOpenKey)
                         .ne(BarOrderDO::getId, o.getId())) > 0;
-        return classifyOrderForClear(o, effQ, nonOpenGiftLiveQty, hasPendingPay, hasLinkedRelation, hasSitPeer, hasSharedSitUnwaivedMin);
+        boolean reopenNoNewOrders = false;
+        if (BarSettleService.inReopen(o)) {
+            List<BarOrderBatchDO> oBatches = batchMapper.selectList(BarOrderBatchDO::getOrderId, o.getId());
+            reopenNoNewOrders = !hasNewBatchAfterReopen(o, oBatches);
+        }
+        return classifyOrderForClear(o, effQ, nonOpenGiftLiveQty, hasPendingPay, hasLinkedRelation, hasSitPeer, hasSharedSitUnwaivedMin, reopenNoNewOrders);
     }
 
     /**
@@ -1614,13 +1685,16 @@ public class BarOrderService {
                 .collect(Collectors.groupingBy(BarOrderDO::getSitId, Collectors.counting()));
         Set<Long> sitIds = onTable.stream().map(BarOrderDO::getSitId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, Long> activeSitCounts = new HashMap<>();
+        Map<Long, List<BarOrderDO>> openSitOrders = new HashMap<>();
         for (List<Long> chunk : chunkIds(sitIds)) {
             for (BarOrderDO so : orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
-                    .select(BarOrderDO::getId, BarOrderDO::getSitId)
                     .in(BarOrderDO::getSitId, chunk)
                     .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID))) {
                 if (so.getSitId() != null) {
                     activeSitCounts.merge(so.getSitId(), 1L, Long::sum);
+                    if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(so.getStatus())) {
+                        openSitOrders.computeIfAbsent(so.getSitId(), k -> new ArrayList<>()).add(so);
+                    }
                 }
             }
         }
@@ -1675,6 +1749,17 @@ public class BarOrderService {
                 }
             }
         }
+        Set<Long> reopenOrderIds = onTable.stream()
+                .filter(BarSettleService::inReopen)
+                .map(BarOrderDO::getId)
+                .collect(Collectors.toSet());
+        Map<Long, List<BarOrderBatchDO>> reopenBatchesByOrder = new HashMap<>();
+        for (List<Long> chunk : chunkIds(reopenOrderIds)) {
+            for (BarOrderBatchDO b : batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                    .in(BarOrderBatchDO::getOrderId, chunk))) {
+                reopenBatchesByOrder.computeIfAbsent(b.getOrderId(), k -> new ArrayList<>()).add(b);
+            }
+        }
         Set<Long> ready = new HashSet<>();
         for (BarOrderDO o : onTable) {
             Long oid = o.getId();
@@ -1702,12 +1787,19 @@ public class BarOrderService {
             boolean hasSharedSitMin = o.getSitId() != null && openSitCounts.getOrDefault(o.getSitId(), 0L) > 1
                     && !Boolean.TRUE.equals(o.getMinWaived()) && nz(o.getMinSpend()) > 0;
             int nonGiftLive = nonOpenGiftLiveByOrder.getOrDefault(oid, 0);
+            boolean reopenNoNewOrders = BarSettleService.inReopen(o)
+                    && !hasNewBatchAfterReopen(o, reopenBatchesByOrder.get(oid));
             ClearOrderAction action = classifyOrderForClear(
-                    o, q, nonGiftLive, pendingScanOrders.contains(oid), hasLinked, hasSitPeer, hasSharedSitMin);
+                    o, q, nonGiftLive, pendingScanOrders.contains(oid), hasLinked, hasSitPeer, hasSharedSitMin, reopenNoNewOrders);
             if (action == ClearOrderAction.CLEAR_PAID) {
                 ready.add(oid);
             } else if (action == ClearOrderAction.SETTLE_AND_CLEAR) {
-                int gap = o.getSitId() == null ? 0
+                // 1.5.3 #7（Carbon 终审补齐）：无新增单复台单仅当同 sitId 在本物理桌外仍有 STATUS_OPEN 兄弟单承接低消时跳过 groupShortfall
+                boolean delegatedExt = BarSettleService.inReopen(o) && o.getSitId() != null
+                        && openSitOrders.getOrDefault(o.getSitId(), List.of()).stream()
+                                .anyMatch(so -> !Objects.equals(so.getId(), oid)
+                                        && (so.getOpenKey() == null || !Objects.equals(so.getTableId(), o.getTableId())));
+                int gap = (o.getSitId() == null || delegatedExt) ? 0
                         : groupShortfallCache.computeIfAbsent(o.getSitId(), k -> minSpendService.groupShortfall(o));
                 if (gap == 0) {
                     ready.add(oid);
@@ -1827,7 +1919,9 @@ public class BarOrderService {
                 if (action == ClearOrderAction.CLEAR_PAID) {
                     clearTable(id, userId);
                 } else if (action == ClearOrderAction.SETTLE_AND_CLEAR) {
-                    if (order.getSitId() != null && minSpendService.groupShortfall(order) > 0) {
+                    if (order.getSitId() != null
+                            && !(BarSettleService.inReopen(order) && hasExternalOpenSitPeer(order))
+                            && minSpendService.groupShortfall(order) > 0) {
                         throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
                                 .invalidParamException("整桌低消差额未补齐");
                     }
@@ -1924,6 +2018,7 @@ public class BarOrderService {
                     List<BarOrderDO> needCancelEmpty = new ArrayList<>();
                     List<BarOrderDO> needClearPaid = new ArrayList<>();
                     List<BarOrderDO> needSettle = new ArrayList<>();
+                    List<BarOrderDO> needSettleReopenAuto = new ArrayList<>();
                     for (Long id : groupTargetIds) {
                         BarOrderDO order = lockedMap.get(id);
                         if (order == null || order.getOpenKey() == null) {
@@ -1953,10 +2048,15 @@ public class BarOrderService {
                         if (action == ClearOrderAction.CLEAR_PAID) {
                             needClearPaid.add(order);
                         } else if (action == ClearOrderAction.SETTLE_AND_CLEAR) {
-                            if (autoOnly && !payService.isZeroCashFlowForClose(order)) {
+                            if (order.getSitId() != null
+                                    && !(BarSettleService.inReopen(order) && hasExternalOpenSitPeer(order))
+                                    && minSpendService.groupShortfall(order) > 0) {
                                 continue;
                             }
-                            if (order.getSitId() != null && minSpendService.groupShortfall(order) > 0) {
+                            if (autoOnly && !payService.isZeroCashFlowForClose(order)) {
+                                if (BarSettleService.inReopen(order)) {
+                                    needSettleReopenAuto.add(order);
+                                }
                                 continue;
                             }
                             needSettle.add(order);
@@ -1964,15 +2064,22 @@ public class BarOrderService {
                             needCancelEmpty.add(order);
                         }
                     }
-                    if (needCancelEmpty.isEmpty() && needClearPaid.isEmpty() && needSettle.isEmpty()) {
+                    if (needCancelEmpty.isEmpty() && needClearPaid.isEmpty() && needSettle.isEmpty() && needSettleReopenAuto.isEmpty()) {
                         return 0;
                     }
                     // 严格全局锁序：bar_order(已锁) -> bar_table(已锁) -> bar_shift -> bar_member_coupon -> bar_stock_balance(product_id ASC)
+                    // Carbon P2-2：autoOnly 下的非零资金流复台单仅用 holdIfOpen() 原子加共享锁确认有开放班，彻底消除 TOCTOU 自动开班竞态
                     boolean anyCashSettle = needSettle.stream().anyMatch(o -> !payService.isZeroCashFlowForClose(o));
                     if (anyCashSettle) {
                         shiftLock.hold("结清");
-                    } else if (!needSettle.isEmpty() || !needCancelEmpty.isEmpty()) {
-                        shiftLock.holdIfOpen();
+                    } else if (!needSettleReopenAuto.isEmpty() || !needSettle.isEmpty() || !needCancelEmpty.isEmpty()) {
+                        BarShiftLock.Held heldShift = shiftLock.holdIfOpen();
+                        if (heldShift != null && !needSettleReopenAuto.isEmpty()) {
+                            needSettle.addAll(needSettleReopenAuto);
+                        }
+                    }
+                    if (needCancelEmpty.isEmpty() && needClearPaid.isEmpty() && needSettle.isEmpty()) {
+                        return 0;
                     }
                     int count = 0;
                     for (BarOrderDO o : needCancelEmpty) {
@@ -2054,11 +2161,11 @@ public class BarOrderService {
             }
         }
         Set<Long> ordersWithNonGiftBatch = new HashSet<>();
+        Map<Long, List<BarOrderBatchDO>> batchesByOrder = new HashMap<>();
         for (List<Long> chunk : chunkIds(orderIds)) {
             for (BarOrderBatchDO b : batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
-                    .select(BarOrderBatchDO::getId, BarOrderBatchDO::getOrderId,
-                            BarOrderBatchDO::getPrepayPending, BarOrderBatchDO::getPrepayCanceled)
                     .in(BarOrderBatchDO::getOrderId, chunk))) {
+                batchesByOrder.computeIfAbsent(b.getOrderId(), k -> new ArrayList<>()).add(b);
                 Set<Long> gSet = giftBatchIdsByOrder.getOrDefault(b.getOrderId(), Set.of());
                 if (!gSet.contains(b.getId()) && !Boolean.TRUE.equals(b.getPrepayCanceled())) {
                     ordersWithNonGiftBatch.add(b.getOrderId());
@@ -2072,13 +2179,16 @@ public class BarOrderService {
                 .collect(Collectors.groupingBy(BarOrderDO::getSitId, Collectors.counting()));
         Set<Long> sitIds = physicalOnTable.stream().map(BarOrderDO::getSitId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, Long> activeSitCounts = new HashMap<>();
+        Map<Long, List<BarOrderDO>> openSitOrders = new HashMap<>();
         for (List<Long> chunk : chunkIds(sitIds)) {
             for (BarOrderDO so : orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
-                    .select(BarOrderDO::getId, BarOrderDO::getSitId)
                     .in(BarOrderDO::getSitId, chunk)
                     .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID))) {
                 if (so.getSitId() != null) {
                     activeSitCounts.merge(so.getSitId(), 1L, Long::sum);
+                    if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(so.getStatus())) {
+                        openSitOrders.computeIfAbsent(so.getSitId(), k -> new ArrayList<>()).add(so);
+                    }
                 }
             }
         }
@@ -2140,8 +2250,10 @@ public class BarOrderService {
                 boolean hasSharedSitMin = o.getSitId() != null && openSitCounts.getOrDefault(o.getSitId(), 0L) > 1
                         && !Boolean.TRUE.equals(o.getMinWaived()) && nz(o.getMinSpend()) > 0;
                 int nonGiftLive = nonOpenGiftLiveByOrder.getOrDefault(o.getId(), 0);
+                boolean reopenNoNewOrders = BarSettleService.inReopen(o)
+                        && !hasNewBatchAfterReopen(o, batchesByOrder.get(o.getId()));
 
-                ClearOrderAction action = classifyOrderForClear(o, q, nonGiftLive, oPendingScan, hasLinked, hasSitPeer, hasSharedSitMin);
+                ClearOrderAction action = classifyOrderForClear(o, q, nonGiftLive, oPendingScan, hasLinked, hasSitPeer, hasSharedSitMin, reopenNoNewOrders);
                 if (action == ClearOrderAction.CLEAR_PAID) {
                     paidCnt++;
                     totalAmt += Math.max(0, nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
@@ -2178,7 +2290,11 @@ public class BarOrderService {
             if (openCnt == 0 && !settleReadyList.isEmpty()) {
                 Set<Long> checkedSits = new HashSet<>();
                 for (BarOrderDO ro : settleReadyList) {
-                    if (ro.getSitId() != null && checkedSits.add(ro.getSitId())) {
+                    boolean delegatedExt = BarSettleService.inReopen(ro) && ro.getSitId() != null
+                            && openSitOrders.getOrDefault(ro.getSitId(), List.of()).stream()
+                                    .anyMatch(so -> !Objects.equals(so.getId(), ro.getId())
+                                            && (so.getOpenKey() == null || !Objects.equals(so.getTableId(), ro.getTableId())));
+                    if (ro.getSitId() != null && !delegatedExt && checkedSits.add(ro.getSitId())) {
                         int gap = minSpendService.groupShortfall(ro);
                         if (gap > 0) {
                             groupMinGap += gap;
@@ -2427,10 +2543,14 @@ public class BarOrderService {
                             return new Object[] { "skip", tbl.getNo(), reason };
                         }
                     }
-                    // 无论同桌拼台还是跨桌复台共享 sitId，只要整组低消未补齐一律跳过防漏低消
+                    // 无论同桌拼台还是跨桌复台共享 sitId，非复台单或同桌外无承接兄弟单时，只要整组低消未补齐一律跳过防漏低消；
+                    // 无新增单复台单（inReopen）且同组在本物理桌外仍有 STATUS_OPEN 兄弟单承接低消时放行一键清台
                     Set<Long> checkedSits = new HashSet<>();
                     for (BarOrderDO o : needSettle) {
-                        if (o.getSitId() != null && checkedSits.add(o.getSitId()) && minSpendService.groupShortfall(o) > 0) {
+                        if (o.getSitId() != null
+                                && !(BarSettleService.inReopen(o) && hasExternalOpenSitPeer(o))
+                                && checkedSits.add(o.getSitId())
+                                && minSpendService.groupShortfall(o) > 0) {
                             return new Object[] { "skip", tbl.getNo(), "整桌低消差额未补齐" };
                         }
                     }
@@ -3387,13 +3507,14 @@ public class BarOrderService {
         Long prevOpenKey = old.getOpenKey();
         int prevSubNo = nz(old.getSubNo());
         Long prevSitId = old.getSitId();
-        clearTable(old.getId(), userId, false);
+        clearTable(old.getId(), userId, false, false);
         BarOrderDO order = newOrder(table, old.getGuests());
         // 6.2：客人还是那一桌，负责员工、熟客照旧；1.0.1 PM-Bug#3：同步继承拼台组 sitId / subNo / openKey，防止已结留桌加单后断组导致复台误生 -复1 或拼台子单撞主位
         order.setStaffId(old.getStaffId());
         order.setCustomerTail(old.getCustomerTail());
         order.setCustomerName(old.getCustomerName());
-        order.setSitId(prevSitId);
+        // 1.5.3：-复N 临时桌续点新单独立建组，不继承原物理桌拼台 sitId；原物理桌（含拼台）保持继承
+        order.setSitId(Boolean.TRUE.equals(table.getTempReopen()) ? null : prevSitId);
         if (prevSubNo > 0) {
             order.setSubNo(prevSubNo);
             order.setOpenKey(prevOpenKey != null ? prevOpenKey : (table.getId() + prevSubNo * SUB_KEY_BASE));
@@ -4556,6 +4677,8 @@ public class BarOrderService {
         permService.requireReopen(sameShift);
         BarOrderSettleDO v = settleService.reverse(settle, held, false);
         int reopenCount = nz(order.getReopenCount()) + 1;
+        long maxBatchId = batchMapper.selectList(BarOrderBatchDO::getOrderId, order.getId()).stream()
+                .map(BarOrderBatchDO::getId).filter(Objects::nonNull).mapToLong(Long::longValue).max().orElse(0L);
         LocalDateTime now = LocalDateTime.now();
         Long me = SecurityFrameworkUtils.getLoginUserId();
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
@@ -4566,7 +4689,8 @@ public class BarOrderService {
                 .set(BarOrderDO::getClosedShiftId, null)
                 .set(BarOrderDO::getReopenCount, reopenCount)
                 .set(BarOrderDO::getReopenedAt, now)
-                .set(BarOrderDO::getReopenedBy, me));
+                .set(BarOrderDO::getReopenedBy, me)
+                .setSql("reopen_max_batch_id = " + maxBatchId));
         order.setStatus(BarOrderDO.STATUS_OPEN);
         order.setPayAmount(null);
         order.setClosedAt(null);
@@ -4574,6 +4698,7 @@ public class BarOrderService {
         order.setReopenCount(reopenCount);
         order.setReopenedAt(now);
         order.setReopenedBy(me);
+        order.setReopenMaxBatchId(maxBatchId);
         return new BarStockService.ReopenPair(v, settle);
     }
 
@@ -5241,15 +5366,50 @@ public class BarOrderService {
         if (Integer.valueOf(2).equals(reserveKinds(List.of(orderId)).get(orderId))) {
             throw exception(REOPEN_FORFEIT_FORBIDDEN);
         }
-        // P1-13：若订单本身仍在桌上未清台（已结清待清台），直接走标准反结账留在原桌，绝不误挪临时桌
+        // 1.5.3 #1：已结未回款签单复台不自动撤销签单，保持 STATUS_PAID + credit_amount > 0（已结签单），
+        // 仅将订单挂载回原桌（或生成 -复N 临时桌）；需要撤销签单时可点击桌台「撤销签单」按钮显式撤签，加酒则由 takeOver 续开新单
+        boolean isUnpaidCredit = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(beforeOrder.getStatus())
+                && nz(beforeOrder.getCreditAmount()) > 0;
         if (beforeOrder.getOpenKey() != null) {
-            reopenOrder(orderId);
+            // P1-13：若订单本身仍在桌上未清台（已结清待清台/在桌签单），直接原地处理，绝不误挪临时桌
+            if (isUnpaidCredit) {
+                if (hasRefundAfterSettle(orderId)) {
+                    throw exception(REOPEN_HAS_REFUND);
+                }
+                List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> unpaidCredits = payService.lockUnpaidCreditsInTx(orderId);
+                if (unpaidCredits.isEmpty()) {
+                    throw exception(CREDIT_NOT_UNPAID);
+                }
+                BarOrderSettleDO settle = settleService.latestSettle(orderId);
+                if (settle == null || !Boolean.TRUE.equals(settle.getCreditPending())) {
+                    throw exception(CREDIT_NOT_UNPAID);
+                }
+                BarShiftLock.Held held = shiftLock.holdIfOpen();
+                boolean sameShift = held != null && settle.getShiftId() != null && settle.getShiftId().equals(held.id());
+                permService.requireReopen(sameShift);
+            } else {
+                reopenOrder(orderId);
+            }
             return new ReopenTableResult(orderId, beforeOrder.getTableId(), beforeOrder.getTableNo(), false);
         }
-        // 先复用标准反结账逻辑（锁单 + 权限把关 + 冲红上次结清记录 + 恢复 STATUS_OPEN）
-        reopenOrder(orderId);
-        BarOrderDO order = orderMapper.selectById(orderId);
-        Long targetTid = tableId != null ? tableId : order.getTableId();
+
+        // Helium P1-1 严格全仓锁序：bar_order(已锁) -> [bar_credit_tab] -> bar_table(主桌 FOR UPDATE) -> bar_shift
+        // 必须在 shiftLock.hold / reopenOrder 之前锁住目标主桌 orig，杜绝与 clearSettled / clearTablesBatch 发生 AB-BA 及三方 FIFO 死锁
+        BarOrderSettleDO creditSettle = null;
+        if (isUnpaidCredit) {
+            if (hasRefundAfterSettle(orderId)) {
+                throw exception(REOPEN_HAS_REFUND);
+            }
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> unpaidCredits = payService.lockUnpaidCreditsInTx(orderId);
+            if (unpaidCredits.isEmpty()) {
+                throw exception(CREDIT_NOT_UNPAID);
+            }
+            creditSettle = settleService.latestSettle(orderId);
+            if (creditSettle == null || !Boolean.TRUE.equals(creditSettle.getCreditPending())) {
+                throw exception(CREDIT_NOT_UNPAID);
+            }
+        }
+        Long targetTid = tableId != null ? tableId : beforeOrder.getTableId();
         BarTableDO orig = tableMapper.selectById(targetTid);
         if (orig == null) {
             throw exception(TABLE_NOT_EXISTS);
@@ -5268,14 +5428,29 @@ public class BarOrderService {
                 orig = mainTbl;
             }
         }
-        // 锁原桌后必须用当前读（FOR SHARE）检查在座订单与今晚锁台预订，防止 REPEATABLE READ 旧快照并发撞 uk_open_key 或覆盖预订
+        // 在 shiftLock 之前先锁主桌 orig FOR UPDATE，确保严格遵循 bar_order -> bar_credit_tab -> bar_table -> bar_shift
         tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, orig.getId()).last("FOR UPDATE"));
-        List<BarOrderDO> activeOnOrig = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
-                .eq(BarOrderDO::getTableId, orig.getId())
-                .isNotNull(BarOrderDO::getOpenKey)
-                .orderByAsc(BarOrderDO::getId)
-                .last("FOR SHARE"));
-        boolean occupied = !activeOnOrig.isEmpty();
+
+        if (isUnpaidCredit) {
+            BarShiftLock.Held held = shiftLock.holdIfOpen();
+            boolean sameShift = held != null && creditSettle.getShiftId() != null && creditSettle.getShiftId().equals(held.id());
+            permService.requireReopen(sameShift);
+        } else {
+            // 先复用标准反结账逻辑（锁单 + 权限把关 + 冲红上次结清记录 + 恢复 STATUS_OPEN）
+            reopenOrder(orderId);
+        }
+        // 锁原桌后必须用当前读检查在座订单与今晚锁台预订，防止 REPEATABLE READ 旧快照并发撞 uk_open_key 或覆盖预订；
+        // Helium 复验加固：使用 LIMIT 1 FOR SHARE NOWAIT 捕获锁冲突直接判 occupied=true 派生 -复N，彻底消除与 clearSettled 的 bar_table <-> bar_order AB-BA 环
+        boolean occupied;
+        try {
+            occupied = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getTableId, orig.getId())
+                    .isNotNull(BarOrderDO::getOpenKey)
+                    .orderByAsc(BarOrderDO::getId)
+                    .last("LIMIT 1 FOR SHARE NOWAIT")) != null;
+        } catch (org.springframework.dao.PessimisticLockingFailureException e) {
+            occupied = true;
+        }
         boolean reservedTonight = reservationMapper.selectOne(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO>()
                 .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getOpenKey,
                         BarReservationService.keyOf(orig.getId(), BarReservationService.today()))
@@ -5294,6 +5469,7 @@ public class BarOrderService {
             targetOpenKey = mount.getId();
             targetSubNo = 0;
         }
+        // 保留原 sit_id（v1.0.4 P1-4 跨桌复台低消组计账不失真）；-复N 无新增单在一键清台时由 q.minDiff==0 放行且不影响原物理桌低消补差
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId)
                 .set(BarOrderDO::getTableId, mount.getId())
@@ -5312,16 +5488,29 @@ public class BarOrderService {
             BarTableDO existing = tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
                     .eq(BarTableDO::getNo, candidateNo).last("LIMIT 1"));
             if (existing != null) {
-                boolean busy = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
-                        .eq(BarOrderDO::getTableId, existing.getId()).isNotNull(BarOrderDO::getOpenKey)) > 0;
+                // Helium P1-2：对候选临时桌采用 FOR UPDATE SKIP LOCKED 非阻塞行锁，既与 clearTable/close 停用严格互斥又绝不等待防死锁
+                BarTableDO lockedExisting = tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
+                        .eq(BarTableDO::getId, existing.getId()).last("FOR UPDATE SKIP LOCKED"));
+                if (lockedExisting == null) {
+                    continue;
+                }
+                boolean busy;
+                try {
+                    busy = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                            .eq(BarOrderDO::getTableId, lockedExisting.getId())
+                            .isNotNull(BarOrderDO::getOpenKey)
+                            .last("LIMIT 1 FOR SHARE NOWAIT")) != null;
+                } catch (org.springframework.dao.PessimisticLockingFailureException e) {
+                    busy = true;
+                }
                 if (!busy) {
                     tableMapper.update(null, new LambdaUpdateWrapper<BarTableDO>()
-                            .eq(BarTableDO::getId, existing.getId())
+                            .eq(BarTableDO::getId, lockedExisting.getId())
                             .set(BarTableDO::getStatus, BarTableDO.STATUS_ENABLED)
                             .set(BarTableDO::getTempReopen, true));
-                    existing.setStatus(BarTableDO.STATUS_ENABLED);
-                    existing.setTempReopen(true);
-                    return existing;
+                    lockedExisting.setStatus(BarTableDO.STATUS_ENABLED);
+                    lockedExisting.setTempReopen(true);
+                    return lockedExisting;
                 }
                 continue;
             }
@@ -5401,6 +5590,8 @@ public class BarOrderService {
         settleService.reverse(settle, held);
         // 7. 单子改回进行中。桌子不动（open_key 不改）；同步清理结清前遗留的僵尸待收现金呼叫，防止反结账/复台后无故跳回待收现金
         int reopenCount = (order.getReopenCount() == null ? 0 : order.getReopenCount()) + 1;
+        long maxBatchId = batchMapper.selectList(BarOrderBatchDO::getOrderId, id).stream()
+                .map(BarOrderBatchDO::getId).filter(Objects::nonNull).mapToLong(Long::longValue).max().orElse(0L);
         LocalDateTime now = LocalDateTime.now();
         Long me = SecurityFrameworkUtils.getLoginUserId();
         liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
@@ -5418,7 +5609,8 @@ public class BarOrderService {
                 .set(BarOrderDO::getClosedShiftId, null)
                 .set(BarOrderDO::getReopenCount, reopenCount)
                 .set(BarOrderDO::getReopenedAt, now)
-                .set(BarOrderDO::getReopenedBy, me);
+                .set(BarOrderDO::getReopenedBy, me)
+                .setSql("reopen_max_batch_id = " + maxBatchId);
         if (hasUnpaidCredit) {
             orderUpd.set(BarOrderDO::getCreditAmount, 0);
         }
@@ -5435,6 +5627,7 @@ public class BarOrderService {
         order.setReopenCount(reopenCount);
         order.setReopenedAt(now);
         order.setReopenedBy(me);
+        order.setReopenMaxBatchId(maxBatchId);
         voucherFit.fit(order);
         payService.syncAutoWipeInTx(order);
     }
@@ -5689,6 +5882,11 @@ public class BarOrderService {
 
     /** promoteSibling：独立清台传 true（主单清台后仍有拼台子单则由子单接管锁桌）；takeOver 接新单传 false（新单立刻占主位） */
     private void clearTable(Long id, Long userId, boolean promoteSibling) {
+        clearTable(id, userId, promoteSibling, true);
+    }
+
+    /** 1.5.3 #1：disableEmptyTempTable=false 仅用于 takeOver 续点接单，防止把正在接新单的 -复N 临时桌提前停用 */
+    private void clearTable(Long id, Long userId, boolean promoteSibling, boolean disableEmptyTempTable) {
         BarOrderDO cur = orderMapper.selectById(id);
         // Helium P2-3：幂等防重复清台，避免已离桌订单重复 dropLinks 或二次覆写 clearedAt/clearedBy
         if (cur == null || cur.getOpenKey() == null) {
@@ -5704,12 +5902,17 @@ public class BarOrderService {
         if (wasMainSlot) {
             promoteMainSlotKeepSubNo(cur.getTableId(), id);
         }
-        if (cur != null && cur.getTableId() != null) {
+        if (disableEmptyTempTable && cur.getTableId() != null) {
             BarTableDO tbl = tableMapper.selectById(cur.getTableId());
             if (tbl != null && Boolean.TRUE.equals(tbl.getTempReopen())) {
-                long left = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
-                        .eq(BarOrderDO::getTableId, tbl.getId()).isNotNull(BarOrderDO::getOpenKey));
-                if (left == 0) {
+                // Helium P1-2：先锁临时桌行再用当前读复核是否存在在座单（含 STATUS_PAID），杜绝与 reopenToTable 并发启停覆写
+                tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
+                        .eq(BarTableDO::getId, tbl.getId()).last("FOR UPDATE"));
+                boolean anyLeft = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                        .eq(BarOrderDO::getTableId, tbl.getId())
+                        .isNotNull(BarOrderDO::getOpenKey)
+                        .last("LIMIT 1 FOR SHARE")) != null;
+                if (!anyLeft) {
                     tableMapper.update(null, new LambdaUpdateWrapper<BarTableDO>()
                             .eq(BarTableDO::getId, tbl.getId())
                             .set(BarTableDO::getStatus, BarTableDO.STATUS_DISABLED));

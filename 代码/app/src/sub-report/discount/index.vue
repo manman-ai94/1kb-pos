@@ -423,6 +423,16 @@ onShow(() => {
                 <text class="dc-hv" data-qa="discount-wipe-total">{{ money(data.wipeTotal) }}</text>
               </view>
             </view>
+
+            <!-- 1.5.3 #6：首屏直出礼券发券/充值赠券统计，点击直达「礼券 → 发券」明细 -->
+            <view
+              class="dc-hero-issue dc-mono"
+              data-qa="discount-hero-issued"
+              @click="mainTab = 'coupon'; couponSubTab = 'issue'"
+            >
+              <text class="dc-hi-k">发券共 {{ data.couponIssuedCount || 0 }} 张（充值赠券 {{ data.couponIssuedTopupCount || 0 }} · 手工 {{ data.couponIssuedManualCount || 0 }}）</text>
+              <text class="dc-hi-go">明细 ›</text>
+            </view>
           </view>
 
           <!-- 一级 Tab：折扣 / 礼券 -->
@@ -764,6 +774,9 @@ onShow(() => {
 .dc-hk { font-size: 11px; color: #8E95A8; }
 .dc-hv { font-size: 13px; font-weight: 600; color: #E5E8F0; }
 .dc-hv-hi { color: #F4F6FA; font-weight: 700; }
+.dc-hero-issue { margin-top: 2px; padding: 7px 10px; border-radius: 10px; background: rgba(196, 37, 61, 0.1); border: 1px solid rgba(196, 37, 61, 0.25); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dc-hi-k { font-size: 11.5px; color: #F3D1D7; }
+.dc-hi-go { font-size: 11px; color: #F4F6FA; font-weight: 600; flex-shrink: 0; }
 .dc-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 4px; border-radius: 12px; background: #0F0F14; border: 1px solid rgba(255, 255, 255, 0.08); }
 .dc-tab { text-align: center; padding: 8px 0; border-radius: 9px; font-size: 13px; color: #9DA4B8; }
 .dc-tab-on { background: #E5E8F0; color: #0B0B10; font-weight: 600; }

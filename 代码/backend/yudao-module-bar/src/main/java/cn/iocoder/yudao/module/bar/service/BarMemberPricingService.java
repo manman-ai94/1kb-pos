@@ -664,8 +664,19 @@ public class BarMemberPricingService {
             fromPL = pMinL;
         } else if (deductMode == 3) {
             long totalBal = safeP + safeG;
-            long idealP = totalBal > 0L ? roundMulDiv(target, safeP, totalBal) : pMaxL;
-            fromPL = Math.max(pMinL, Math.min(pMaxL, idealP));
+            // 1.5.3 #3（Carbon P2-3）：会员按比例扣余额默认直接向上进位到整元（精确整数向上除法，消除先舍入到分再进位在 <0.5 分边界回落），再截断至合法区间 [pMinL, pMaxL]
+            long ceilYuanP;
+            if (totalBal <= 0L) {
+                ceilYuanP = pMaxL;
+            } else if (target <= 0L || safeP <= 0L) {
+                ceilYuanP = 0L;
+            } else {
+                java.math.BigInteger num = java.math.BigInteger.valueOf(target).multiply(java.math.BigInteger.valueOf(safeP));
+                java.math.BigInteger den = java.math.BigInteger.valueOf(totalBal).multiply(java.math.BigInteger.valueOf(100L));
+                java.math.BigInteger yuanCeil = num.add(den.subtract(java.math.BigInteger.ONE)).divide(den);
+                ceilYuanP = yuanCeil.multiply(java.math.BigInteger.valueOf(100L)).longValueExact();
+            }
+            fromPL = Math.max(pMinL, Math.min(pMaxL, ceilYuanP));
         } else {
             fromPL = pMaxL;
         }

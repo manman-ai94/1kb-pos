@@ -1404,9 +1404,9 @@ public class BarPayService {
             printerService.dispatchVerifyAfterCommit(order, firstId, "groupon:" + firstId,
                     platLabel, plan.name(), count, sum, firstCode);
         }
-        // 10. 收齐了就结清（带了"结清并清台"、还占着桌的顺手清台）
+        // 10. 收齐了就结清（1.5.3 #1：未开自动清台时不自动离桌，含拼台场景）
         if (!Boolean.TRUE.equals(KEEP_OPEN.get())) {
-            closeIfDone(order, clearTable);
+            closeIfDone(order, clearTable, false);
         }
         return firstId;
     }
@@ -2338,6 +2338,12 @@ public class BarPayService {
      * allowOverpaid=true（0.8.0 #5 退品审核通过）：允许退品后出现待退金额（normalDue < 0），由收银员后续在「去退款」面板手工按原渠道退回，不在此处抛异常也不自动结清。
      */
     public void afterTotalChanged(BarOrderDO order, boolean preview, boolean allowOverpaid) {
+        afterTotalChanged(order, preview, allowOverpaid, false, true);
+    }
+
+    /** 1.5.3 #2（Carbon P1-6）：支持批处理延后自动关单，以及遵循门店 autoClearAfterPay 控制拼台子单是否自动离桌 */
+    public void afterTotalChanged(BarOrderDO order, boolean preview, boolean allowOverpaid,
+                                  boolean deferClose, boolean autoLeaveSubOnOthers) {
         // 1.0.5 Batch 4A（3A）：任何合计/优惠变化均先同步重算会员价，杜绝漂移
         if (order.getMemberPriceCardId() != null || nz(order.getMemberPriceOff()) > 0) {
             memberPricingService.recalcMemberPrice(order);
@@ -2366,7 +2372,9 @@ public class BarPayService {
         // 严禁借退品/换品审批把已扣会员卡额转嫁到 B3 禁卡品或 B1 仅本金品
         requireBucketInvariants(order, q);
         if (q.getRemaining() == 0 && q.getPaid() > 0 && !preview && !allowOverpaid) {
-            close(order, false);
+            if (!deferClose) {
+                close(order, false, autoLeaveSubOnOthers);
+            }
         } else if (!preview && q.getRemaining() > 0) {
             // 1.5.0 Slice 1（Carbon P0-2 路径 A）：退品/赠送/改优惠致满减代金券自动失格产生新欠款时，同步复位无真实收款支撑的虚标 settled_mark / paid_mark
             reconcileOpenSettledMarksInTx(order);
@@ -2770,9 +2778,13 @@ public class BarPayService {
 
     /** 收齐了（还差是 0、单点没多收，也就是每一份套餐都收了自己的券）就结清。调用前这张单必须已经锁住 */
     private void closeIfDone(BarOrderDO order, boolean clearTable) {
+        closeIfDone(order, clearTable, true);
+    }
+
+    private void closeIfDone(BarOrderDO order, boolean clearTable, boolean autoLeaveSubOnOthers) {
         Quote q = quote(order);
         if (q.getRemaining() == 0 && q.getNormalDue() >= 0) {
-            close(order, clearTable);
+            close(order, clearTable, autoLeaveSubOnOthers);
         }
     }
 
@@ -2782,6 +2794,10 @@ public class BarPayService {
      * 1.4.0 #4（Helium P0-1 硬锁）：将本单当前有效非取消批次写 bar_order_batch.settled_mark=1，绝不碰 bar_order_item.paid_mark。
      */
     void close(BarOrderDO order, boolean clearTable) {
+        close(order, clearTable, true);
+    }
+
+    void close(BarOrderDO order, boolean clearTable, boolean autoLeaveSubOnOthers) {
         Quote q = quote(order);
         // 防御：每一份套餐都要收了自己的券、且整单欠款归零无超收才能结（最后一道资金防线，防并发逃低消）
         if (q.getSetDue() != 0) {
@@ -2818,7 +2834,7 @@ public class BarPayService {
                 .orderByAsc(BarOrderDO::getStatus).orderByAsc(BarOrderDO::getId));
         List<BarOrderDO> others = allOnTableOthers.stream()
                 .filter(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus())).toList();
-        boolean leave = onTable && (clearTable || !others.isEmpty());
+        boolean leave = onTable && (clearTable || (autoLeaveSubOnOthers && !others.isEmpty()));
         if (leave) {
             update.set(BarOrderDO::getOpenKey, null)
                     .set(BarOrderDO::getClearedAt, now)
@@ -2851,13 +2867,21 @@ public class BarPayService {
                         .set(BarOrderDO::getLinkedOrderId, null));
                 order.setLinkedOrderId(null);
             }
-            // 0.7.2 占桌复台生成的「桌台号-复1」临时桌台：结清离桌后若无其他单，自动停用隐藏
-            if (others.isEmpty() && order.getTableId() != null) {
+            // 0.7.2 + 1.5.3 Helium P1-2：占桌复台生成的「桌台号-复1」临时桌台：仅当本桌已无任何在座单（含 STATUS_PAID 留桌签单）时，行锁临时桌并用当前读复核后停用
+            if (allOnTableOthers.isEmpty() && order.getTableId() != null) {
                 BarTableDO tbl = tableMapper.selectById(order.getTableId());
                 if (tbl != null && Boolean.TRUE.equals(tbl.getTempReopen())) {
-                    tableMapper.update(null, new LambdaUpdateWrapper<BarTableDO>()
-                            .eq(BarTableDO::getId, tbl.getId())
-                            .set(BarTableDO::getStatus, BarTableDO.STATUS_DISABLED));
+                    tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
+                            .eq(BarTableDO::getId, tbl.getId()).last("FOR UPDATE"));
+                    boolean anyLeft = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                            .eq(BarOrderDO::getTableId, tbl.getId())
+                            .isNotNull(BarOrderDO::getOpenKey)
+                            .last("LIMIT 1 FOR SHARE")) != null;
+                    if (!anyLeft) {
+                        tableMapper.update(null, new LambdaUpdateWrapper<BarTableDO>()
+                                .eq(BarTableDO::getId, tbl.getId())
+                                .set(BarTableDO::getStatus, BarTableDO.STATUS_DISABLED));
+                    }
                 }
             }
         }
@@ -4575,7 +4599,8 @@ public class BarPayService {
                 .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, credit));
         order.setCreditAmount(credit);
         releasePendingSwapItems(order);
-        close(order, clearTable);
+        // 1.5.3 #1：未开自动清台时签单不自动离桌（含拼台场景）
+        close(order, clearTable, false);
         if (order.getReservePhone() != null && order.getReservePhone().matches("1\\d{10}")) {
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_CREDIT_SIGN, order.getReservePhone(),
                     "您在本店" + order.getTableNo() + "桌已办理签单挂账 ¥" + yuan(amount) + "（签单人：" + displayName + "）。", tab.getId());
@@ -4689,6 +4714,8 @@ public class BarPayService {
         settleService.reverse(settle, held);
         // 6. 恢复订单为 STATUS_OPEN（保持原 open_key 不变，在桌留桌可继续重收款）
         int reopenCount = (order.getReopenCount() == null ? 0 : order.getReopenCount()) + 1;
+        long maxBatchId = batchMapper.selectList(BarOrderBatchDO::getOrderId, targetOrderId).stream()
+                .map(BarOrderBatchDO::getId).filter(Objects::nonNull).mapToLong(Long::longValue).max().orElse(0L);
         LocalDateTime now = LocalDateTime.now();
         Long me = SecurityFrameworkUtils.getLoginUserId();
         liveEventMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarLiveEventDO>()
@@ -4707,7 +4734,8 @@ public class BarPayService {
                 .set(BarOrderDO::getClosedShiftId, null)
                 .set(BarOrderDO::getReopenCount, reopenCount)
                 .set(BarOrderDO::getReopenedAt, now)
-                .set(BarOrderDO::getReopenedBy, me));
+                .set(BarOrderDO::getReopenedBy, me)
+                .set(BarOrderDO::getReopenMaxBatchId, maxBatchId));
         order.setStatus(BarOrderDO.STATUS_OPEN);
         order.setCreditAmount(0);
         order.setPayAmount(null);
@@ -4716,6 +4744,7 @@ public class BarPayService {
         order.setReopenCount(reopenCount);
         order.setReopenedAt(now);
         order.setReopenedBy(me);
+        order.setReopenMaxBatchId(maxBatchId);
         voucherFit.fit(order);
         syncAutoWipeInTx(order);
         opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_REFUND,

@@ -809,7 +809,7 @@ public class BarMemberService implements BarMemberHook {
                     // 1.5.0 #6a（P1-6 硬锁）：先放行上面 undo_status==1 跨日续退分支，再对新发起撤充强校当营业日且未日结
                     requireTopupMutableBizDay(topup, "撤销");
                     BarMemberCardDO card = lockById(topup.getCardId());
-                    couponService.freezeForUndoTopup(txnId);
+                    couponService.freezeForUndoTopup(card.getId(), txnId);
                     if (card.getPrincipalBalance() < topup.getPrincipalDelta() || card.getGiftBalance() < topup.getGiftDelta()) {
                         throw exception(MEMBER_TOPUP_SPENT, yuan(card.getPrincipalBalance()), yuan(card.getGiftBalance()));
                     }
@@ -1010,7 +1010,7 @@ public class BarMemberService implements BarMemberHook {
         if (ticket == null) {
             payMethodService.requireRefundAllowedByMethod(topup.getPayMethodId(), topup.getPayMethod(), topup.getPayMethodName());
         }
-        couponService.validateAndVoidForUndoTopup(txnId);
+        couponService.validateAndVoidForUndoTopup(card.getId(), txnId);
         if (card.getPrincipalBalance() < topup.getPrincipalDelta() || card.getGiftBalance() < topup.getGiftDelta()) {
             throw exception(MEMBER_TOPUP_SPENT, yuan(card.getPrincipalBalance()), yuan(card.getGiftBalance()));
         }

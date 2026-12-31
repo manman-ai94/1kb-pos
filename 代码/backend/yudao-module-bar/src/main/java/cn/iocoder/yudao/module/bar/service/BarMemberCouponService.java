@@ -140,13 +140,22 @@ public class BarMemberCouponService {
     }
 
     public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount,
-                                      boolean autoSettled, boolean keptOpenSettled) {
+                                      boolean autoSettled, boolean keptOpenSettled, List<Long> usedBatchIds) {
         public VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount) {
-            this(couponId, code, name, faceValue, actualDiscount, false, false);
+            this(couponId, code, name, faceValue, actualDiscount, false, false, null);
+        }
+
+        public VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount, List<Long> usedBatchIds) {
+            this(couponId, code, name, faceValue, actualDiscount, false, false, usedBatchIds);
         }
 
         public VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount, boolean autoSettled) {
-            this(couponId, code, name, faceValue, actualDiscount, autoSettled, false);
+            this(couponId, code, name, faceValue, actualDiscount, autoSettled, false, null);
+        }
+
+        public VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount,
+                                   boolean autoSettled, boolean keptOpenSettled) {
+            this(couponId, code, name, faceValue, actualDiscount, autoSettled, keptOpenSettled, null);
         }
     }
 
@@ -156,6 +165,7 @@ public class BarMemberCouponService {
         if (defs == null || defs.isEmpty()) {
             return List.of();
         }
+        LocalDate baseDay = bizDate != null ? bizDate : bizDayService.today();
         List<BarMemberCouponDO> issued = new ArrayList<>();
         for (BarMemberPresetService.CouponDef def : defs) {
             if (def == null || def.productId() == null || def.quantity() <= 0) {
@@ -163,11 +173,12 @@ public class BarMemberCouponService {
             }
             BarProductDO prod = productMapper.selectById(def.productId());
             String pName = prod != null ? prod.getName() : (def.productName() == null ? "赠送商品" : def.productName());
-            LocalDate expire = def.validDays() > 0 && bizDate != null ? bizDate.plusDays(def.validDays()) : null;
+            LocalDate expire = def.validDays() > 0 && baseDay != null ? baseDay.plusDays(def.validDays()) : null;
             for (int i = 0; i < def.quantity(); i++) {
                 BarMemberCouponDO c = new BarMemberCouponDO();
                 c.setCardId(cardId);
                 c.setTopupTxnId(topupTxnId);
+                c.setIssueSource(BarMemberCouponDO.ISSUE_TOPUP);
                 c.setPhone(phone);
                 c.setCode(genUniqueCode());
                 c.setProductId(def.productId());
@@ -181,6 +192,7 @@ public class BarMemberCouponService {
                 c.setUsedDiscountAmount(0);
                 c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                 c.setExpireDate(expire);
+                c.setBizDate(baseDay);
                 couponMapper.insert(c);
                 issued.add(c);
             }
@@ -251,6 +263,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 c.setQuantity(1);
                 c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                 c.setExpireDate(expire);
+                c.setBizDate(baseDay);
                 c.setValidFrom(validFrom);
                 c.setUsedDiscountAmount(0);
                 couponMapper.insert(c);
@@ -410,6 +423,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                             c.setQuantity(1);
                             c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                             c.setExpireDate(expire);
+                            c.setBizDate(baseDay);
                             c.setValidFrom(validFrom);
                             c.setUsedDiscountAmount(0);
                             couponMapper.insert(c);
@@ -580,6 +594,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                         c.setQuantity(1);
                         c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                         c.setExpireDate(expire);
+                        c.setBizDate(baseDay);
                         c.setValidFrom(validFrom);
                         c.setUsedDiscountAmount(0);
                         couponMapper.insert(c);
@@ -624,85 +639,122 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         throw exception(REQUEST_ID_REUSED);
     }
 
-    /** 撤回充值前校验并作废该笔充值签发的所有未用券（有任一张已核销则抛 MEMBER_TOPUP_COUPON_USED 拦截） */
-    public void validateAndVoidForUndoTopup(Long topupTxnId) {
+    /** 1.5.3 #5（Carbon P0-2）：同款券匹配分组键——除模板 ID 外严格绑定发券时冻结的权益快照，严禁模板改面值/改品后以小抵大套利撤充 */
+    private static String undoCouponGroupKey(BarMemberCouponDO c) {
+        int type = c.getCouponType() == null ? BarCouponTemplateDO.TYPE_PRODUCT : c.getCouponType();
+        long pid = c.getProductId() == null ? 0L : c.getProductId();
+        int face = c.getFaceValue() == null ? 0 : c.getFaceValue();
+        int qty = c.getQuantity() == null ? 1 : c.getQuantity();
+        int tMode = c.getThresholdMode() == null ? 0 : c.getThresholdMode();
+        int tAmt = c.getThresholdAmount() == null ? 0 : c.getThresholdAmount();
+        String items = c.getItemsJson() == null ? "" : c.getItemsJson().trim();
+        String groups = c.getGroupsJson() == null ? "" : c.getGroupsJson().trim();
+        String prefix = c.getTemplateId() != null ? ("tpl:" + c.getTemplateId()) : "legacy";
+        return prefix + ":" + type + ":" + face + ":" + pid + ":" + qty + ":" + tMode + ":" + tAmt + ":" + items + ":" + groups;
+    }
+
+    /**
+     * 1.5.3 #5：按 cardId 行锁全卡礼券（id ASC FOR UPDATE，严守全局锁序 bar_member_card -> bar_member_coupon），
+     * 按原充值签发的各款券张数，优先扣回原笔未用券；原笔有已核销/已作废时，从同卡未核销未过期同款券替代扣回；
+     * 任一款可用张数不足则抛 MEMBER_TOPUP_COUPON_USED。
+     */
+    private List<BarMemberCouponDO> lockAndSelectCouponsForUndo(Long cardId, Long topupTxnId) {
         if (topupTxnId == null) {
-            return;
+            return List.of();
         }
-        List<BarMemberCouponDO> rows = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
-                .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+        Long targetCardId = cardId;
+        if (targetCardId == null) {
+            List<BarMemberCouponDO> peek = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                    .select(BarMemberCouponDO::getCardId)
+                    .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+                    .last("LIMIT 1"));
+            if (peek.isEmpty() || peek.get(0).getCardId() == null) {
+                return List.of();
+            }
+            targetCardId = peek.get(0).getCardId();
+        }
+        List<BarMemberCouponDO> cardCoupons = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getCardId, targetCardId)
                 .orderByAsc(BarMemberCouponDO::getId)
                 .last("FOR UPDATE"));
-        if (rows.isEmpty()) {
-            return;
+        java.util.Map<String, Integer> requiredByKey = new java.util.LinkedHashMap<>();
+        for (BarMemberCouponDO r : cardCoupons) {
+            if (topupTxnId.equals(r.getTopupTxnId())) {
+                requiredByKey.merge(undoCouponGroupKey(r), 1, Integer::sum);
+            }
         }
-        long usedCount = rows.stream().filter(r -> Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(r.getStatus())).count();
-        if (usedCount > 0) {
-            throw exception(MEMBER_TOPUP_COUPON_USED, usedCount);
+        if (requiredByKey.isEmpty()) {
+            return List.of();
         }
-        List<BarMemberCouponDO> unusedRows = rows.stream()
-                .filter(r -> Integer.valueOf(BarMemberCouponDO.STATUS_UNUSED).equals(r.getStatus()))
-                .toList();
-        if (!unusedRows.isEmpty()) {
-            List<Long> unusedIds = unusedRows.stream().map(BarMemberCouponDO::getId).toList();
-            couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
-                    .in(BarMemberCouponDO::getId, unusedIds)
-                    .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_VOIDED));
-            // Helium P0-4：撤回充值作废未用模板券，按 templateId 升序回补模板已发库存
-            java.util.Map<Long, Integer> releaseMap = new java.util.HashMap<>();
-            for (BarMemberCouponDO r : unusedRows) {
-                if (r.getTemplateId() != null) {
-                    releaseMap.merge(r.getTemplateId(), 1, Integer::sum);
+        LocalDate today = bizDayService.today();
+        List<BarMemberCouponDO> selected = new ArrayList<>();
+        long totalMissing = 0;
+        for (java.util.Map.Entry<String, Integer> entry : requiredByKey.entrySet()) {
+            String groupKey = entry.getKey();
+            int need = entry.getValue();
+            List<BarMemberCouponDO> origUnused = new ArrayList<>();
+            List<BarMemberCouponDO> subUnused = new ArrayList<>();
+            for (BarMemberCouponDO c : cardCoupons) {
+                if (!Integer.valueOf(BarMemberCouponDO.STATUS_UNUSED).equals(c.getStatus())) {
+                    continue;
+                }
+                if (!groupKey.equals(undoCouponGroupKey(c))) {
+                    continue;
+                }
+                if (topupTxnId.equals(c.getTopupTxnId())) {
+                    origUnused.add(c);
+                } else {
+                    // 替代券严格要求未过期（防拿过期废券抵顶已核销有效券）
+                    if (c.getExpireDate() == null || !c.getExpireDate().isBefore(today)) {
+                        subUnused.add(c);
+                    }
                 }
             }
-            templateService.releaseStock(releaseMap);
+            // 替代券优先选同为充值赠券且后到期/最新签发的券
+            subUnused.sort(java.util.Comparator
+                    .comparing((BarMemberCouponDO c) -> Integer.valueOf(BarMemberCouponDO.ISSUE_MANUAL).equals(c.getIssueSource()) ? 1 : 0)
+                    .thenComparing(BarMemberCouponDO::getExpireDate, java.util.Comparator.nullsFirst(java.util.Comparator.reverseOrder()))
+                    .thenComparing(BarMemberCouponDO::getId, java.util.Comparator.reverseOrder()));
+            int picked = 0;
+            for (BarMemberCouponDO c : origUnused) {
+                if (picked >= need) break;
+                selected.add(c);
+                picked++;
+            }
+            for (BarMemberCouponDO c : subUnused) {
+                if (picked >= need) break;
+                selected.add(c);
+                picked++;
+            }
+            if (picked < need) {
+                totalMissing += (need - picked);
+            }
         }
+        if (totalMissing > 0) {
+            throw exception(MEMBER_TOPUP_COUPON_USED, totalMissing);
+        }
+        selected.sort(java.util.Comparator.comparing(BarMemberCouponDO::getId));
+        return selected;
     }
 
-    /** 1.0.0 Batch 2（Helium R2 P1）：扫码储值三阶段撤回 Step 1——锁券、拦已核销、临时冻结未用券（通道拒退可无损恢复） */
-    public void freezeForUndoTopup(Long topupTxnId) {
-        if (topupTxnId == null) {
-            return;
-        }
-        List<BarMemberCouponDO> rows = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
-                .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
-                .orderByAsc(BarMemberCouponDO::getId)
-                .last("FOR UPDATE"));
-        if (rows.isEmpty()) {
-            return;
-        }
-        long usedCount = rows.stream().filter(r -> Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(r.getStatus())).count();
-        if (usedCount > 0) {
-            throw exception(MEMBER_TOPUP_COUPON_USED, usedCount);
-        }
-        List<Long> unusedIds = rows.stream()
-                .filter(r -> Integer.valueOf(BarMemberCouponDO.STATUS_UNUSED).equals(r.getStatus()))
-                .map(BarMemberCouponDO::getId).toList();
-        if (!unusedIds.isEmpty()) {
-            couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
-                    .in(BarMemberCouponDO::getId, unusedIds)
-                    .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
-                    .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN));
-        }
+    /** 撤回充值前校验并作废对应张数未用券（向后兼容 1 参签名） */
+    public void validateAndVoidForUndoTopup(Long topupTxnId) {
+        validateAndVoidForUndoTopup(null, topupTxnId);
     }
 
-    /** 1.0.0 Batch 2（Helium R2 P1）：扫码储值三阶段撤回 Step 3——通道退款成功后正式作废冻结券 */
-    public void finalizeVoidForUndoTopup(Long topupTxnId) {
-        if (topupTxnId == null) {
-            return;
-        }
-        List<BarMemberCouponDO> toVoid = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
-                .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
-                .in(BarMemberCouponDO::getStatus, List.of(BarMemberCouponDO.STATUS_UNDO_FROZEN, BarMemberCouponDO.STATUS_UNUSED))
-                .orderByAsc(BarMemberCouponDO::getId)
-                .last("FOR UPDATE"));
+    /** 1.5.3 #5：撤回充值前校验并作废本笔或同卡同款替代未用券（同卡仍有足够未用同款券即允许撤销并扣回相应券） */
+    public void validateAndVoidForUndoTopup(Long cardId, Long topupTxnId) {
+        List<BarMemberCouponDO> toVoid = lockAndSelectCouponsForUndo(cardId, topupTxnId);
         if (toVoid.isEmpty()) {
             return;
         }
-        List<Long> ids = toVoid.stream().map(BarMemberCouponDO::getId).toList();
+        List<Long> voidIds = toVoid.stream().map(BarMemberCouponDO::getId).toList();
         couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
-                .in(BarMemberCouponDO::getId, ids)
-                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_VOIDED));
+                .in(BarMemberCouponDO::getId, voidIds)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_VOIDED)
+                .set(BarMemberCouponDO::getVoidedByUndoTxnId, topupTxnId));
+        // Helium P0-4：撤回充值作废未用模板券，按 templateId 升序回补模板已发库存
         java.util.Map<Long, Integer> releaseMap = new java.util.HashMap<>();
         for (BarMemberCouponDO r : toVoid) {
             if (r.getTemplateId() != null) {
@@ -712,15 +764,89 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         templateService.releaseStock(releaseMap);
     }
 
-    /** 1.0.0 Batch 2（Helium R2 P1）：通道明确拒退时，仅恢复因本笔撤回而处于冻结态的赠券为可用 */
+    /** 1.0.0 Batch 2（Helium R2 P1）：扫码储值三阶段撤回 Step 1（向后兼容 1 参签名） */
+    public void freezeForUndoTopup(Long topupTxnId) {
+        freezeForUndoTopup(null, topupTxnId);
+    }
+
+    /** 1.5.3 #5：扫码储值三阶段撤回 Step 1——锁全卡券、支持同卡同款替代券校验并临时冻结（记录 voided_by_undo_txn_id 供 Step 3 / 解冻精确追溯） */
+    public void freezeForUndoTopup(Long cardId, Long topupTxnId) {
+        List<BarMemberCouponDO> toFreeze = lockAndSelectCouponsForUndo(cardId, topupTxnId);
+        if (toFreeze.isEmpty()) {
+            return;
+        }
+        List<Long> freezeIds = toFreeze.stream().map(BarMemberCouponDO::getId).toList();
+        couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                .in(BarMemberCouponDO::getId, freezeIds)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
+                .set(BarMemberCouponDO::getVoidedByUndoTxnId, topupTxnId));
+    }
+
+    /** 1.0.0 Batch 2 + 1.5.3 #5（Helium/Carbon P0-1）：扫码储值三阶段撤回 Step 3——通道退款成功后仅正式作废已冻结券（两步点查消除 OR 扩锁，绝不误吞在途释放回 UNUSED 的原笔券） */
+    public void finalizeVoidForUndoTopup(Long topupTxnId) {
+        if (topupTxnId == null) {
+            return;
+        }
+        List<BarMemberCouponDO> toVoid = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getVoidedByUndoTxnId, topupTxnId)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
+                .orderByAsc(BarMemberCouponDO::getId)
+                .last("FOR UPDATE"));
+        if (toVoid.isEmpty()) {
+            // 兼容 v1.5.2 升级前遗留在途冻结记录（voided_by_undo_txn_id IS NULL 且仅限 STATUS_UNDO_FROZEN）
+            toVoid = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                    .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+                    .isNull(BarMemberCouponDO::getVoidedByUndoTxnId)
+                    .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
+                    .orderByAsc(BarMemberCouponDO::getId)
+                    .last("FOR UPDATE"));
+        }
+        if (toVoid.isEmpty()) {
+            return;
+        }
+        List<Long> ids = toVoid.stream().map(BarMemberCouponDO::getId).toList();
+        couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                .in(BarMemberCouponDO::getId, ids)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
+                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_VOIDED)
+                .set(BarMemberCouponDO::getVoidedByUndoTxnId, topupTxnId));
+        java.util.Map<Long, Integer> releaseMap = new java.util.HashMap<>();
+        for (BarMemberCouponDO r : toVoid) {
+            if (r.getTemplateId() != null) {
+                releaseMap.merge(r.getTemplateId(), 1, Integer::sum);
+            }
+        }
+        templateService.releaseStock(releaseMap);
+    }
+
+    /** 1.0.0 Batch 2 + 1.5.3 #5（Helium/Carbon P0-1）：通道明确拒退时两步点查恢复冻结券（消除 OR 扩锁） */
     public void unfreezeForUndoTopup(Long topupTxnId) {
         if (topupTxnId == null) {
             return;
         }
-        couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
-                .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+        List<BarMemberCouponDO> frozen = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getVoidedByUndoTxnId, topupTxnId)
                 .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
-                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED));
+                .orderByAsc(BarMemberCouponDO::getId)
+                .last("FOR UPDATE"));
+        if (frozen.isEmpty()) {
+            frozen = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                    .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+                    .isNull(BarMemberCouponDO::getVoidedByUndoTxnId)
+                    .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
+                    .orderByAsc(BarMemberCouponDO::getId)
+                    .last("FOR UPDATE"));
+        }
+        if (frozen.isEmpty()) {
+            return;
+        }
+        List<Long> ids = frozen.stream().map(BarMemberCouponDO::getId).toList();
+        couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                .in(BarMemberCouponDO::getId, ids)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
+                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                .set(BarMemberCouponDO::getVoidedByUndoTxnId, null));
     }
 
     /** 0.9.2 #4 PM 1b + 1.0.10 2B：已核销商品券（含多品打包券）在桌台全部退品后，恢复券为可用状态 */
@@ -737,6 +863,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 .set(BarMemberCouponDO::getUsedItemId, null)
                 .set(BarMemberCouponDO::getUsedItemIdsJson, null)
                 .set(BarMemberCouponDO::getUsedAt, null)
+                .set(BarMemberCouponDO::getUsedBizDate, null)
                 .set(BarMemberCouponDO::getUsedBy, null));
         if (direct > 0) return;
         BarOrderItemDO targetItem = itemMapper.selectById(itemId);
@@ -761,6 +888,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                         .set(BarMemberCouponDO::getUsedItemId, null)
                         .set(BarMemberCouponDO::getUsedItemIdsJson, null)
                         .set(BarMemberCouponDO::getUsedAt, null)
+                        .set(BarMemberCouponDO::getUsedBizDate, null)
                         .set(BarMemberCouponDO::getUsedBy, null));
             }
         }
@@ -1140,6 +1268,7 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                     .set(BarMemberCouponDO::getUsedItemId, firstPlaced.getId())
                     .set(BarMemberCouponDO::getUsedItemIdsJson, usedItemIdsJson)
                     .set(BarMemberCouponDO::getUsedAt, LocalDateTime.now())
+                    .set(BarMemberCouponDO::getUsedBizDate, today)
                     .set(BarMemberCouponDO::getUsedBy, SecurityFrameworkUtils.getLoginUserId()));
             if (updated != 1) {
                 throw exception(MEMBER_COUPON_USED);
@@ -1276,6 +1405,10 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
             validateTemplateRules(order, coupon, channel, BarCouponTemplateDO.TYPE_VOUCHER, preSeq);
         }
 
+        // 1.5.3 #4：在标 settled_mark 之前采集本次代金券实际覆盖的未结批次 ID 列表，供各批次独立展示各自结算方式
+        List<Long> coveredBatchIds = collectUnsettledNormalBatchIds(order.getId());
+        String coveredBatchIdsJson = coveredBatchIds.isEmpty() ? null : cn.hutool.json.JSONUtil.toJsonStr(coveredBatchIds);
+
         java.util.Map<String, Integer> batchCountByKey = new java.util.HashMap<>();
         java.util.Map<String, Long> baseUsedByKey = new java.util.HashMap<>();
         List<VoucherRedeemResult> results = new ArrayList<>(lockedCoupons.size());
@@ -1331,13 +1464,15 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                     .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
                     .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
                     .set(BarMemberCouponDO::getUsedOrderId, order.getId())
+                    .set(BarMemberCouponDO::getUsedBatchIdsJson, coveredBatchIdsJson)
                     .set(BarMemberCouponDO::getUsedDiscountAmount, actualOff)
                     .set(BarMemberCouponDO::getUsedAt, now)
+                    .set(BarMemberCouponDO::getUsedBizDate, today)
                     .set(BarMemberCouponDO::getUsedBy, SecurityFrameworkUtils.getLoginUserId()));
             if (updated != 1) {
                 throw exception(MEMBER_COUPON_USED);
             }
-            results.add(new VoucherRedeemResult(coupon.getId(), coupon.getCode(), coupon.getProductName(), face, actualOff));
+            results.add(new VoucherRedeemResult(coupon.getId(), coupon.getCode(), coupon.getProductName(), face, actualOff, coveredBatchIds));
         }
 
         if (totalFace > totalActual && !confirmOverflow) {
@@ -1433,8 +1568,10 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
                 .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
                 .set(BarMemberCouponDO::getUsedOrderId, null)
+                .set(BarMemberCouponDO::getUsedBatchIdsJson, null)
                 .set(BarMemberCouponDO::getUsedDiscountAmount, 0)
                 .set(BarMemberCouponDO::getUsedAt, null)
+                .set(BarMemberCouponDO::getUsedBizDate, null)
                 .set(BarMemberCouponDO::getUsedBy, null));
         int cur = order.getVoucherDiscountAmount() == null ? 0 : order.getVoucherDiscountAmount();
         int next = Math.max(0, cur - off);
@@ -1467,8 +1604,10 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                     .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
                     .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
                     .set(BarMemberCouponDO::getUsedOrderId, null)
+                    .set(BarMemberCouponDO::getUsedBatchIdsJson, null)
                     .set(BarMemberCouponDO::getUsedDiscountAmount, 0)
                     .set(BarMemberCouponDO::getUsedAt, null)
+                    .set(BarMemberCouponDO::getUsedBizDate, null)
                     .set(BarMemberCouponDO::getUsedBy, null));
         }
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
@@ -1527,8 +1666,10 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                         .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
                         .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
                         .set(BarMemberCouponDO::getUsedOrderId, null)
+                        .set(BarMemberCouponDO::getUsedBatchIdsJson, null)
                         .set(BarMemberCouponDO::getUsedDiscountAmount, 0)
                         .set(BarMemberCouponDO::getUsedAt, null)
+                        .set(BarMemberCouponDO::getUsedBizDate, null)
                         .set(BarMemberCouponDO::getUsedBy, null));
             } else {
                 keptByTpl.put(tplKey, already + 1);
@@ -1580,16 +1721,79 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 if (c.getUsedOrderId() == null) {
                     continue;
                 }
+                List<Long> usedBatchIds = parseUsedBatchIds(c.getUsedBatchIdsJson());
                 out.computeIfAbsent(c.getUsedOrderId(), k -> new ArrayList<>()).add(new VoucherRedeemResult(
                         c.getId(),
                         c.getCode(),
                         c.getProductName(),
                         c.getFaceValue() == null ? 0 : c.getFaceValue(),
-                        c.getUsedDiscountAmount() == null ? 0 : c.getUsedDiscountAmount()
+                        c.getUsedDiscountAmount() == null ? 0 : c.getUsedDiscountAmount(),
+                        usedBatchIds
                 ));
             }
         }
         return out;
+    }
+
+    /** 1.5.3 #4：采集本单当前尚未结清且含待付常规商品的批次 ID 列表，作为代金券批次归属范围 */
+    private List<Long> collectUnsettledNormalBatchIds(Long orderId) {
+        if (orderId == null) {
+            return List.of();
+        }
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO> batches = batchMapper.selectList(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getOrderId, orderId)
+                        .orderByAsc(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getId));
+        if (batches.isEmpty()) {
+            return List.of();
+        }
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId));
+        java.util.Set<Long> batchesWithUnpaidNormal = new java.util.HashSet<>();
+        for (BarOrderItemDO it : items) {
+            if (it == null || it.getBatchId() == null) continue;
+            if (BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) continue;
+            if (Boolean.TRUE.equals(it.getPaidMark())) continue;
+            int qty = it.getQuantity() == null ? 0 : it.getQuantity();
+            int vq = it.getVoidQuantity() == null ? 0 : it.getVoidQuantity();
+            int gq = it.getGiftQuantity() == null ? 0 : it.getGiftQuantity();
+            if (qty - vq - gq > 0) {
+                batchesWithUnpaidNormal.add(it.getBatchId());
+            }
+        }
+        List<Long> primary = new ArrayList<>();
+        List<Long> fallbackUnsettled = new ArrayList<>();
+        List<Long> fallbackAll = new ArrayList<>();
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO b : batches) {
+            if (b == null || b.getId() == null || Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                continue;
+            }
+            fallbackAll.add(b.getId());
+            if (!Boolean.TRUE.equals(b.getSettledMark())) {
+                fallbackUnsettled.add(b.getId());
+                if (batchesWithUnpaidNormal.contains(b.getId())) {
+                    primary.add(b.getId());
+                }
+            }
+        }
+        if (!primary.isEmpty()) return primary;
+        if (!fallbackUnsettled.isEmpty()) return fallbackUnsettled;
+        return fallbackAll;
+    }
+
+    private static List<Long> parseUsedBatchIds(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            List<Long> parsed = cn.hutool.json.JSONUtil.toList(json, Long.class);
+            if (parsed == null || parsed.isEmpty()) {
+                return null;
+            }
+            return parsed.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void validateTemplateRules(BarOrderDO order, BarMemberCouponDO coupon, String channel, int couponType) {

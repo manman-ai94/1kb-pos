@@ -83,6 +83,8 @@ public class BarPayController {
     private BarDiscountLogService discountLogService;
     @Resource
     private BarMemberCouponService memberCouponService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarShopSettingService shopSettingService;
 
     @GetMapping("/info")
     @Operation(summary = "一张单的账：合计、优惠、团购优惠、应收、已收、还差（套餐待收、单点还差），单上的团购套餐，每一笔收款、退款，退单赠送和反结账的记录")
@@ -382,9 +384,10 @@ public class BarPayController {
         if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.GROUPON_MANUAL).equals(reqVO.getType())) {
             permService.requireCash("手填团购券");
         }
+        boolean clearTable = reqVO.getClearTable() != null ? reqVO.getClearTable() : shopSettingService.autoClearAfterPay();
         return success(payService.payGroupon(reqVO.getOrderId(), reqVO.getType(), reqVO.getItemId(), reqVO.getGrouponId(),
                 reqVO.getPlatform(), reqVO.getCount(), reqVO.getAmount(), reqVO.getCodes(),
-                Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
+                clearTable, BarOrderController.requestId(reqVO.getRequestId())));
     }
 
     @PostMapping("/fake-confirm")
@@ -587,9 +590,10 @@ public class BarPayController {
     @Operation(summary = "6.2 → 1.4.0 #21 签单挂账：必传本店在职已开通挂账员工 creditStaffUserId，扣减挂账员工额度，不计今日实收")
     public CommonResult<Long> creditSign(@Valid @RequestBody CreditSignReqVO reqVO) {
         permService.requireCash("签单挂账");
+        boolean clearTable = reqVO.getClearTable() != null ? reqVO.getClearTable() : shopSettingService.autoClearAfterPay();
         return success(payService.signCredit(reqVO.getOrderId(), reqVO.getCreditStaffUserId(), reqVO.getSigner(),
                 reqVO.getNote(), BarOrderController.requestId(reqVO.getRequestId()),
-                Boolean.TRUE.equals(reqVO.getClearTable())));
+                clearTable));
     }
 
     @PostMapping("/revoke-credit")

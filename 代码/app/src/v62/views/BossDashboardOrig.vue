@@ -633,7 +633,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="oi === 0 ? 'k63-rank-badge-1' : oi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ oi === 0 ? '1' : oi + 1 }}</text>
                 <text :class="oi === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ o.name }}</text>
               </view>
-              <text :class="oi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ o.outputQty }}份</text>
+              <text :class="oi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ o.outputQty }}{{ o.unitName || '份' }}</text>
             </view>
           </view>
         </view>
@@ -1066,10 +1066,10 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
                 <view class="min-w-0 flex-1">
                   <view class="text-xs font-medium text-[#F4F6FA] truncate">{{ o.name }}</view>
-                  <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ o.categoryName ? o.categoryName + ' · ' : '' }}销售 {{ o.soldQty }} 份 · 赠送 {{ o.giftQty }} 份</view>
+                  <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ o.categoryName ? o.categoryName + ' · ' : '' }}销售 {{ o.soldQty }} {{ o.unitName || '份' }} · 赠送 {{ o.giftQty }} {{ o.unitName || '份' }}</view>
                 </view>
               </view>
-              <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num shrink-0">共 {{ o.outputQty }} 份</text>
+              <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num shrink-0">共 {{ o.outputQty }} {{ o.unitName || '份' }}</text>
             </view>
           </view>
         </scroll-view>

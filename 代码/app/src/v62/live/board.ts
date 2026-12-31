@@ -57,6 +57,7 @@ function mapDashboardCards(raw: any, rangeKey = '') {
       name: r.name || '',
       categoryId: r.categoryId || 0,
       categoryName: r.categoryName || '其他',
+      unitName: r.unitName || '份',
       soldQty: r.soldQty || 0,
       giftQty: r.giftQty || 0,
       outputQty: r.outputQty || 0,

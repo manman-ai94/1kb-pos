@@ -56,6 +56,8 @@ public class BarDashboardCardsService {
     private BarTableMapper tableMapper;
     @Resource
     private BarPaymentMapper paymentMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper skuMapper;
 
     /** 0.9.5 #14 每张桌最多带几张单的明细（单店单日单桌远到不了这么多轮） */
     static final int TABLE_ORDERS_MAX = 30;
@@ -94,6 +96,12 @@ public class BarDashboardCardsService {
         List<BarProductDO> allProds = productMapper.selectList();
         Map<Long, BarProductDO> prodById = allProds.stream()
                 .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO> allSkus = skuMapper.selectList();
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO> skuById = allSkus.stream()
+                .filter(s -> s != null && s.getId() != null)
+                .collect(Collectors.toMap(cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO::getId, s -> s, (a, b) -> a));
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO> mainSkuByProd =
+                BarReportService.loadMainSkuByProduct(allSkus);
 
         // 1) 查该营业日区间内的全部下单批次
         List<BarOrderBatchDO> batches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
@@ -183,10 +191,15 @@ public class BarDashboardCardsService {
                 Long cid = p != null ? p.getCategoryId() : 0L;
                 if (allowedCatIds == null || (cid != null && cid > 0 && allowedCatIds.contains(cid))) {
                     String cname = cid != null && catNames.containsKey(cid) ? catNames.get(cid) : "其他";
-                    OutputAcc oa = outputMap.computeIfAbsent(pid, k -> new OutputAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname));
-                    oa.soldQty += soldQty;
-                    oa.giftQty += Math.min(giftQty, activeQty);
-                    oa.outputQty += activeQty;
+                    String mainUnit = BarReportService.resolveMainUnit(p, it.getProductId() != null ? mainSkuByProd.get(it.getProductId()) : null);
+                    // 1.5.3 #8（Helium P1-3 + Carbon P1-1）：出品状况已切主单位，数量严格乘以 unitRatio 与商品状况报表同口径
+                    int ratio = it.getUnitRatio() != null && it.getUnitRatio() >= 1 ? it.getUnitRatio()
+                            : (it.getSkuId() != null && skuById.containsKey(it.getSkuId()) && skuById.get(it.getSkuId()).getUnitRatio() != null
+                            ? Math.max(1, skuById.get(it.getSkuId()).getUnitRatio()) : 1);
+                    OutputAcc oa = outputMap.computeIfAbsent(pid, k -> new OutputAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname, mainUnit));
+                    oa.soldQty += Math.multiplyExact(soldQty, ratio);
+                    oa.giftQty += Math.multiplyExact(Math.min(giftQty, activeQty), ratio);
+                    oa.outputQty += Math.multiplyExact(activeQty, ratio);
                 }
             }
         }
@@ -350,6 +363,7 @@ public class BarDashboardCardsService {
                     r.setName(a.name);
                     r.setCategoryId(a.categoryId);
                     r.setCategoryName(a.categoryName);
+                    r.setUnitName(a.unitName);
                     r.setSoldQty(a.soldQty);
                     r.setGiftQty(a.giftQty);
                     r.setOutputQty(a.outputQty);
@@ -604,11 +618,12 @@ public class BarDashboardCardsService {
         final String name;
         final Long categoryId;
         final String categoryName;
+        final String unitName;
         int soldQty;
         int giftQty;
         int outputQty;
-        OutputAcc(Long productId, String name, Long categoryId, String categoryName) {
-            this.productId = productId; this.name = name; this.categoryId = categoryId; this.categoryName = categoryName;
+        OutputAcc(Long productId, String name, Long categoryId, String categoryName, String unitName) {
+            this.productId = productId; this.name = name; this.categoryId = categoryId; this.categoryName = categoryName; this.unitName = unitName;
         }
     }
 
@@ -696,6 +711,8 @@ public class BarDashboardCardsService {
         private String name;
         private Long categoryId;
         private String categoryName;
+        /** 1.5.3 #8 商品主单位（优先默认基础规格单位，兜底「份」） */
+        private String unitName;
         private Integer soldQty;
         private Integer soldAmount;
     }
@@ -706,6 +723,8 @@ public class BarDashboardCardsService {
         private String name;
         private Long categoryId;
         private String categoryName;
+        /** 1.5.3 #8 商品主单位（优先默认基础规格单位，兜底「份」） */
+        private String unitName;
         private Integer soldQty;
         private Integer giftQty;
         private Integer outputQty;

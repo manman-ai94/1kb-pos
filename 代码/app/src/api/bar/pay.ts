@@ -574,7 +574,7 @@ export const payGroupon = (body: PayGrouponBody) =>
   request<number>('POST', '/bar/pay/groupon', {
     ...body,
     codes: body.codes?.length ? body.codes : undefined,
-    clearTable: body.clearTable || undefined,
+    clearTable: typeof body.clearTable === 'boolean' ? body.clearTable : undefined,
     requestId: body.requestId || undefined
   })
 /** 模拟客人已经扫码付了（只有本机开发能用）。method：1 微信 2 支付宝，照收款码那一屏选的传 */
@@ -587,7 +587,7 @@ export const setPendingClear = (id: number, clearTable: boolean) => request<bool
  * clearTable：结清并清台
  */
 export const settle = (orderId: number, clearTable?: boolean) =>
-  request<boolean>('POST', '/bar/pay/settle', { orderId, clearTable: clearTable || undefined })
+  request<boolean>('POST', '/bar/pay/settle', { orderId, clearTable: typeof clearTable === 'boolean' ? clearTable : undefined })
 
 // ---------- 退单、赠送、退款 ----------
 /**

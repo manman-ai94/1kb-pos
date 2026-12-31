@@ -493,8 +493,17 @@ function computeLocalOptimisticSplit(tFen: number): [number, number] {
   if (dm === 3 && pAvail + gAvail > 0) {
     const pMin = Math.max(0, tFen - gAvail)
     const pMax = Math.min(tFen, pAvail)
-    const raw = Math.round((tFen * pAvail) / (pAvail + gAvail))
-    const p = Math.max(pMin, Math.min(pMax, raw))
+    // 1.5.3 #3（Carbon P2-3）：会员按比例扣余额默认直接向上进位到整元（精确整数向上除法与后端严格一致），再钳位至 [pMin, pMax]
+    const totalBal = pAvail + gAvail
+    const den = totalBal * 100
+    const num = tFen * pAvail
+    let ceilYuan = 0
+    if (num > 0) {
+      ceilYuan = num <= Number.MAX_SAFE_INTEGER - den
+        ? Math.floor((num + den - 1) / den) * 100
+        : Math.ceil((tFen / totalBal) * (pAvail / 100)) * 100
+    }
+    const p = Math.max(pMin, Math.min(pMax, ceilYuan))
     return [p, tFen - p]
   }
   const p = Math.min(pAvail, tFen)

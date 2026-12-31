@@ -52,6 +52,11 @@ async function boot() {
     // 凭证真的失效（401、续期也换不了）时，请求那一层会清掉登录并转去登录页，这里接到的是"请重新登录"，不用再管
     await Api.loadMe()
     if (!pageAlive) return
+    // 1.5.3 #1：每次回到前台刷新 me 后同步门店自动清台与超时取消开关，避免设置页改完回台沿用旧状态误清台
+    ;(state as any).autoClearAfterPay = !!(me as any).autoClearAfterPay
+    if ((me as any).unpaidCancelMinutes != null) {
+      ;(state as any).unpaidCancelMinutes = Number((me as any).unpaidCancelMinutes)
+    }
     if (me.mustChangePassword) {
       uni.reLaunch({ url: '/pages/password/index?first=1' })
       return

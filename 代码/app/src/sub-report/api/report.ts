@@ -136,6 +136,7 @@ export interface GoodsItemRow {
   categoryName: string
   combo: boolean
   comboSource: string | null
+  unitName?: string
   soldQty: number
   giftQty: number
   couponQty: number

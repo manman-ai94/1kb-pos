@@ -681,10 +681,16 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payState = 'paid'
       c.cardCls = ''
       c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
+      // 1.5.3 #1b & #4（Carbon P1-4）：按批次自身 paidMethodSummary 精准识别签单，避免后批签单覆盖前批代金券标签
+      const batchHasCredit = c.paidMethodSummary
+        ? String(c.paidMethodSummary).includes('签单')
+        : !!(sb.value && sb.value._hasCredit)
       c.payLabel = isWholeSettledBatch
-        ? ((sb.value && sb.value._hasCredit) ? '签单' : (c.paidMethodSummary || '已结清'))
+        ? (batchHasCredit
+          ? (c.paidMethodSummary && c.paidMethodSummary !== '签单挂账' ? c.paidMethodSummary : '已结签单')
+          : (c.paidMethodSummary || '已结清'))
         : (hasMixedGroupAndSettled && pm.label === '团购已核' ? '团购+已结清' : pm.label)
-      c.payDotCls = isWholeSettledBatch && (sb.value && sb.value._hasCredit) ? 'k63-td-ch-cash' : pm.cls
+      c.payDotCls = isWholeSettledBatch && batchHasCredit ? 'k63-td-ch-cash' : pm.cls
       c.couponCodes = pm.couponCodes || []
     } else if (isUnpaidPending) {
       c.isPostpay = true
@@ -1334,8 +1340,9 @@ function doGiftChecked() {
     return
   }
   if (hasWineChecked.value) return showToast('取酒记录仅支持存酒，不支持改赠', true)
-  const targets = checkedItems.value.filter((i: any) => !i._prepayPending && !i.gifted && !i.paidOnline && !i._batchSettled && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i.swapDiffPending && !i._wine)
-  if (!targets.length) return showToast('勾选的商品未付未出票或不可改赠，未结订单请付清后操作或点击取消订单', true)
+  // 1.5.3 #2：允许勾选未结订单（含先付未出票 _prepayPending）的商品执行赠送
+  const targets = checkedItems.value.filter((i: any) => !i.gifted && !i.paidOnline && !i._batchSettled && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i.swapDiffPending && !i._wine)
+  if (!targets.length) return showToast('所选商品不可改赠（已付/已赠/已退/待补差/团购不可赠）', true)
   const uids = targets.map((i: any) => i.uid)
   giftItems(uids)
   const uidSet = new Set(uids)
@@ -2694,7 +2701,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <view class="flex justify-between"><text class="text-[#8E95A8]">业绩归属</text><text class="text-[#CFD6E6]">{{ undoTopupTarget.staff || '—' }}</text></view>
         </view>
         <view class="text-[11px] text-[#9DA4B8] leading-relaxed">
-          {{ undoTopupTarget.undoStatus === 1 ? '该笔扫码充值处于通道退款中，确认将沿用原退款单号继续向支付通道发起原路退回。' : '仅限当营业日未日结且卡内余额/积分/附赠券均未消耗时可撤；撤销后余额与业绩提成将同步冲回，跨班现金撤销将扣减当班现金并记审计日志。' }}
+          {{ undoTopupTarget.undoStatus === 1 ? '该笔扫码充值处于通道退款中，确认将沿用原退款单号继续向支付通道发起原路退回。' : '仅限当营业日未日结、卡内余额/积分未消耗且持有足额未核销同款赠券时可撤；撤销后余额、赠券与业绩提成将同步冲回，跨班现金撤销将扣减当班现金并记审计日志。' }}
         </view>
         <view class="grid grid-cols-2 gap-2 pt-1">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!undoTopupBusy && (undoTopupTarget = null)">取消</view>
