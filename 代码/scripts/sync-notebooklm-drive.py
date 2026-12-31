@@ -50,30 +50,45 @@ def expand_files(entry: dict) -> list[str]:
                 found.append(rel)
     if entry.get("split"):
         part, total = entry["split"]
-        mid = (len(found) + total - 1) // total
-        start = (part - 1) * mid
-        end = start + mid
-        found = found[start:end]
+        # 按文件体积均衡分桶（大文件优先放入当前总字节最小的桶），桶内恢复字典序，避免前桶聚集超大 Service 文件触发 Google Docs 上限
+        buckets: list[list[str]] = [[] for _ in range(total)]
+        bucket_sizes = [0] * total
+        sized = sorted(found, key=lambda r: (-os.path.getsize(os.path.join(REPO_ROOT, r)), r))
+        for r in sized:
+            idx = min(range(total), key=lambda i: (bucket_sizes[i], i))
+            buckets[idx].append(r)
+            bucket_sizes[idx] += os.path.getsize(os.path.join(REPO_ROOT, r))
+        found = sorted(buckets[part - 1])
     return found
 
 
-def compact_code(text: str, strip_styles: bool = False, deep: bool = False) -> str:
+def compact_code(text: str, strip_styles: bool = False, deep: bool = False, ultra: bool = False, strip_class: bool = False, rel: str = "") -> str:
+    import re
     if strip_styles:
-        import re
         text = re.sub(r"<style\b[^>]*>.*?</style>", "<style>/* omitted for size */</style>", text, flags=re.S | re.I)
         text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
         if deep:
             text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
             text = re.sub(r'\s+style="[^"]*"', "", text)
             text = re.sub(r"\s+data-qa=\"[^\"]*\"", "", text)
+        if strip_class and rel.endswith(".vue"):
+            text = re.sub(r'\s+class="[^"]*"', "", text)
     out_lines = []
     for raw in text.splitlines():
         s = raw.strip()
         if not s or s.startswith("//") or (s.startswith("<!--") and s.endswith("-->")):
             continue
+        if ultra:
+            if rel.endswith(".java") and (s.startswith("import ") or s.startswith("package ")):
+                continue
+            if "//" in s and "://" not in s and '"' not in s.split("//", 1)[1]:
+                s = s.split("//", 1)[0].rstrip()
+                if not s:
+                    continue
         if deep:
-            import re
             s = re.sub(r"\s{2,}", " ", s)
+        if ultra:
+            s = re.sub(r"\s*([,;{}()\[\]])\s*", r"\1", s)
         out_lines.append(s)
     return "\n".join(out_lines) + "\n"
 
@@ -82,7 +97,7 @@ def pack_doc(entry: dict, version: str, desc: str, out_dir: str) -> tuple[str, s
     name = entry["nameTemplate"].format(version=version)
     out_path = os.path.join(out_dir, name + ".txt")
     rels = [r for r in expand_files(entry) if "BossDashboardOrig.vue" not in r]
-    def render(compact: bool, strip_styles: bool = False, deep: bool = False) -> str:
+    def render(compact: bool, strip_styles: bool = False, deep: bool = False, ultra: bool = False, strip_class: bool = False) -> str:
         chunks = []
         if entry.get("singleFile") and rels:
             content = open(os.path.join(REPO_ROOT, rels[0]), encoding="utf-8", errors="ignore").read()
@@ -96,19 +111,24 @@ def pack_doc(entry: dict, version: str, desc: str, out_dir: str) -> tuple[str, s
             for r in rels:
                 body = open(os.path.join(REPO_ROOT, r), encoding="utf-8", errors="ignore").read()
                 if compact:
-                    body = compact_code(body, strip_styles=strip_styles, deep=deep)
+                    body = compact_code(body, strip_styles=strip_styles, deep=deep, ultra=ultra, strip_class=strip_class, rel=r)
                 chunks.append(f"\n===== FILE: {r} =====\n")
                 chunks.append(body if body.endswith("\n") else body + "\n")
         return "".join(chunks)
 
+    LIMIT = 1_420_000
     text = render(False)
-    # Google Docs 单文转换有 ~1.02M 字符 / ~1.5MB 硬上限；超限时逐级压缩（去空行注释 → 去内联 style 样式块 → 深度去多行注释/静态行内样式），保住固定 File ID 原地覆盖
-    if len(text.encode("utf-8")) > 1_450_000:
-        text = render(True, False, False)
-    if len(text.encode("utf-8")) > 1_450_000:
-        text = render(True, True, False)
-    if len(text.encode("utf-8")) > 1_450_000:
-        text = render(True, True, True)
+    # Google Docs 单文转换有 ~1.5MB 硬上限；超限时逐级保语义紧凑化（去空行注释 → 去 style 块 → 去行内静态样式 → 去 Java import/尾注释与标点空白 → 去 Vue 静态 class），保住固定 File ID 原地覆盖
+    for opts in (
+        (True, False, False, False, False),
+        (True, True, False, False, False),
+        (True, True, True, False, False),
+        (True, True, True, True, False),
+        (True, True, True, True, True),
+    ):
+        if len(text.encode("utf-8")) <= LIMIT:
+            break
+        text = render(*opts)
     with open(out_path, "w", encoding="utf-8") as out:
         out.write(text)
     return name, out_path
