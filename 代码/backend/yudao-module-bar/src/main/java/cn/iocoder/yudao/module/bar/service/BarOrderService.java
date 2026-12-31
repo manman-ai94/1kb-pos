@@ -895,11 +895,14 @@ public class BarOrderService {
     }
 
     /**
-     * 1.5.0 #7（K4 + P1-8）：修改单轮消费/赠送批次下单人（bar_order_batch.ordered_by）。
+     * 1.5.0 #7（K4 + P1-8）+ L3+ P1-2：修改单轮消费/赠送批次下单人（bar_order_batch.ordered_by）。
+     * 注意：BarWaiterPerfService 按 batch.ordered_by 计提点单业绩与单品固定提成，修改本字段会直接改变点单业绩与单品固定提成归属（不影响整桌营销归属 bar_order.staff_id 与 bar_order_item.ordered_by）。
      * - 严格白名单：仅允许未清台（open_key != null）的 STATUS_OPEN 或 STATUS_PAID 且所属营业日未日结订单；
+     * - 权限收紧（P1-2）：
+     *   · 仅 owner 或 canAdmin 可改他人名下批次，或改 STATUS_PAID 已结单的批次；
+     *   · 普通员工（无 owner / canAdmin）仅可改本人、STATUS_OPEN、未日结的批次；平台只读禁止；
      * - 硬拒：已清台、已日结、已撤台/已并台、prepayCanceled==true、selfOrder==true（客人扫码自助下单）批次；
-     * - 防抢单：改他人名下批次必须具备 owner || canAdmin；目标下单人须为本店在职启用账号（含店主）；
-     * - 严格隔离：仅改 bar_order_batch.ordered_by 并记 bar_staff_op_log，绝不碰 bar_order.staff_id 与 bar_order_item.ordered_by。
+     * - 审计留痕：目标下单人须为本店在职启用账号（含店主），op_log 写入受影响的点单业绩金额（整数分转元）。
      */
     public void updateBatchOrderedBy(Long batchId, Long orderedBy) {
         if (batchId == null) {
@@ -934,6 +937,18 @@ public class BarOrderService {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
                         .invalidParamException("已清台或已结束订单不可修改下单人");
             }
+            Long me = SecurityFrameworkUtils.getLoginUserId();
+            BarPermService.Perms perms = permService.current();
+            if (perms == null || perms.isReadOnly()) {
+                throw exception(PERM_DENIED, "修改批次下单人");
+            }
+            boolean isAdmin = perms.isOwner() || perms.isCanAdmin();
+            if (paidOnTable && !isAdmin) {
+                throw exception(PERM_DENIED, "修改已结订单批次的下单人");
+            }
+            if (!Objects.equals(batch.getOrderedBy(), me) && !isAdmin) {
+                throw exception(PERM_DENIED, "修改他人名下批次的下单人");
+            }
             Set<LocalDate> checkDates = new HashSet<>();
             if (batch.getBizDate() != null) {
                 checkDates.add(batch.getBizDate());
@@ -960,18 +975,30 @@ public class BarOrderService {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
                         .invalidParamException("该单所属营业日已日结，不可修改下单人");
             }
-            Long me = SecurityFrameworkUtils.getLoginUserId();
-            BarPermService.Perms perms = permService.current();
-            boolean isAdmin = perms != null && (perms.isOwner() || perms.isCanAdmin());
-            if (!Objects.equals(batch.getOrderedBy(), me) && !isAdmin) {
-                throw exception(PERM_DENIED, "修改他人名下批次的下单人");
-            }
             cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO targetUser = staffService.getTenantUser(orderedBy);
             if (targetUser == null || !cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(targetUser.getStatus())) {
                 throw exception(ORDER_STAFF_INVALID);
             }
             if (Objects.equals(batch.getOrderedBy(), orderedBy)) {
                 return;
+            }
+            // P1-2：纯整数分汇总本轮受影响的点单业绩金额写入 op_log（严禁 double）
+            long affectedPerfFen = 0L;
+            List<BarOrderItemDO> batchItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getBatchId, batch.getId()));
+            for (BarOrderItemDO it : batchItems) {
+                if (it == null || BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                    continue;
+                }
+                int left = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()));
+                int gift = Math.min(nz(it.getGiftQuantity()), left);
+                int charged = Math.max(0, left - gift);
+                if (charged <= 0) {
+                    continue;
+                }
+                long gross = Math.multiplyExact((long) nz(it.getUnitPrice()), charged);
+                long net = Math.max(0L, gross - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
+                affectedPerfFen += net;
             }
             String oldName = batch.getOrderedBy() == null ? "未指定" : staffNameService.getNickname(batch.getOrderedBy());
             String newName = staffNameService.getNickname(orderedBy);
@@ -982,8 +1009,17 @@ public class BarOrderService {
             opLogService.record(BarStaffOpLogDO.ACT_OPEN, batch.getId(),
                     "改单号#" + String.format("%05d", order.getId() % 100000)
                             + "（" + (order.getTableNo() == null ? "" : order.getTableNo())
-                            + " 第" + nz(batch.getBatchNo()) + "轮）下单人：" + oldName + " → " + newName);
+                            + " 第" + nz(batch.getBatchNo()) + "轮，影响点单业绩¥" + formatFenYuan(affectedPerfFen)
+                            + "）下单人：" + oldName + " → " + newName);
         });
+    }
+
+    private static String formatFenYuan(long fen) {
+        long abs = Math.abs(fen);
+        long y = abs / 100L;
+        long f = abs % 100L;
+        String sign = fen < 0 ? "-" : "";
+        return f == 0 ? (sign + y) : String.format("%s%d.%02d", sign, y, f);
     }
 
     // ---------- 搭台 ----------
@@ -1483,6 +1519,113 @@ public class BarOrderService {
                         .isNotNull(BarOrderDO::getOpenKey)
                         .ne(BarOrderDO::getId, o.getId())) > 0;
         return classifyOrderForClear(o, effQ, nonOpenGiftLiveQty, hasPendingPay, hasLinkedRelation, hasSitPeer, hasSharedSitUnwaivedMin);
+    }
+
+    /**
+     * 1.5.0 L3+ UX-2：批量计算桌台列表中已满足清台条件的订单 ID（严格复用 classifyOrderForClear，零 N+1）。
+     * 仅对 CLEAR_PAID 与无阻断的 SETTLE_AND_CLEAR（如代金券抵清留桌、按品/全单已付留桌、纯赠品 0 元桌）返回 true；
+     * 刚开空台 / 仅例送（CANCEL_AND_CLEAR）与存在挂审/补差/待收现金/搭台低消未满的单返回 false，供地图展示 pending_clear。
+     */
+    public Set<Long> computeClearReadyOrderIds(List<BarOrderDO> orders,
+                                               Map<Long, BarPayService.Quote> quotesByOrder,
+                                               Map<Long, Integer> pendingVoids,
+                                               Set<Long> cashCalled) {
+        if (orders == null || orders.isEmpty()) {
+            return Set.of();
+        }
+        List<BarOrderDO> onTable = orders.stream()
+                .filter(o -> o != null && o.getId() != null && o.getOpenKey() != null)
+                .toList();
+        if (onTable.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> orderIds = onTable.stream().map(BarOrderDO::getId).collect(Collectors.toSet());
+        Map<Long, Integer> nonOpenGiftLiveByOrder = new HashMap<>();
+        Set<Long> swapDiffOrders = new HashSet<>();
+        for (List<Long> chunk : chunkIds(orderIds)) {
+            for (BarOrderItemDO it : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getKind,
+                            BarOrderItemDO::getQuantity, BarOrderItemDO::getVoidQuantity,
+                            BarOrderItemDO::getOpenGift, BarOrderItemDO::getSwapDiffPending)
+                    .in(BarOrderItemDO::getOrderId, chunk))) {
+                if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                    continue;
+                }
+                int liveQty = nz(it.getQuantity()) - nz(it.getVoidQuantity());
+                if (liveQty <= 0) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(it.getSwapDiffPending())) {
+                    swapDiffOrders.add(it.getOrderId());
+                }
+                if (!Boolean.TRUE.equals(it.getOpenGift())) {
+                    nonOpenGiftLiveByOrder.merge(it.getOrderId(), liveQty, Integer::sum);
+                }
+            }
+        }
+        Set<Long> pendingScanOrders = new HashSet<>();
+        for (List<Long> chunk : chunkIds(orderIds)) {
+            for (BarPaymentDO p : paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .select(BarPaymentDO::getOrderId)
+                    .in(BarPaymentDO::getOrderId, chunk)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING))) {
+                if (p.getOrderId() != null) {
+                    pendingScanOrders.add(p.getOrderId());
+                }
+            }
+        }
+        Set<Long> linkedParentOrders = onTable.stream()
+                .map(BarOrderDO::getLinkedOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Long> openSitCounts = onTable.stream()
+                .filter(o -> o.getSitId() != null)
+                .collect(Collectors.groupingBy(BarOrderDO::getSitId, Collectors.counting()));
+        Set<Long> sitIds = onTable.stream().map(BarOrderDO::getSitId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Long> activeSitCounts = new HashMap<>();
+        for (List<Long> chunk : chunkIds(sitIds)) {
+            for (BarOrderDO so : orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                    .select(BarOrderDO::getId, BarOrderDO::getSitId)
+                    .in(BarOrderDO::getSitId, chunk)
+                    .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID))) {
+                if (so.getSitId() != null) {
+                    activeSitCounts.merge(so.getSitId(), 1L, Long::sum);
+                }
+            }
+        }
+        Map<Long, Integer> groupShortfallCache = new HashMap<>();
+        Set<Long> ready = new HashSet<>();
+        for (BarOrderDO o : onTable) {
+            Long oid = o.getId();
+            if (pendingVoids != null && pendingVoids.getOrDefault(oid, 0) > 0) {
+                continue;
+            }
+            if (swapDiffOrders.contains(oid)) {
+                continue;
+            }
+            if (cashCalled != null && cashCalled.contains(oid)) {
+                continue;
+            }
+            BarPayService.Quote q = quotesByOrder != null ? quotesByOrder.get(oid) : null;
+            if (q == null && !Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
+                q = payService.quote(o);
+            }
+            boolean hasLinked = o.getLinkedOrderId() != null || linkedParentOrders.contains(oid);
+            boolean hasSitPeer = o.getSitId() != null && activeSitCounts.getOrDefault(o.getSitId(), 0L) > 1;
+            boolean hasSharedSitMin = o.getSitId() != null && openSitCounts.getOrDefault(o.getSitId(), 0L) > 1
+                    && !Boolean.TRUE.equals(o.getMinWaived()) && nz(o.getMinSpend()) > 0;
+            int nonGiftLive = nonOpenGiftLiveByOrder.getOrDefault(oid, 0);
+            ClearOrderAction action = classifyOrderForClear(
+                    o, q, nonGiftLive, pendingScanOrders.contains(oid), hasLinked, hasSitPeer, hasSharedSitMin);
+            if (action == ClearOrderAction.CLEAR_PAID) {
+                ready.add(oid);
+            } else if (action == ClearOrderAction.SETTLE_AND_CLEAR) {
+                int gap = o.getSitId() == null ? 0
+                        : groupShortfallCache.computeIfAbsent(o.getSitId(), k -> minSpendService.groupShortfall(o));
+                if (gap == 0) {
+                    ready.add(oid);
+                }
+            }
+        }
+        return ready;
     }
 
     /** 事务外预展开清台涉及的全部 bar_order 主键（自身 + 同 sitId + 同物理桌在座兄弟 + 双向联台伙伴），供进事务按 id ASC 一次性锁齐杜绝 AB-BA 死锁 */

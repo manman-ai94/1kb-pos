@@ -303,12 +303,13 @@ test('3. #12 滞留老店看板提示 + 权限/日期边界拦截 + 脏账拦截
     VALUES (${B.tenantId}, '${dayM6}', NULL, ${B.userId}, 0, 0, 0, NOW(), 'INIT_LAG_${Date.now()}', 1, NOW(), NOW(), b'0')`)
 
   const pulseLag = ok(await get(B, '/bar/work/pulse', { range: 'today' }), 'B滞后看板pulse')
-  assert.equal(ymdOf(pulseLag.bizDate), dayM5, '滞后老店看板 bizDate 须展示真实滞后营业日 D-5')
-  assert.equal(pulseLag.bizLagDays, 5, '滞后老店看板须返回 bizLagDays=5 触发红字去一键日结引导')
+  assert.equal(ymdOf(pulseLag.bizDate), naturalDay, 'P0-1：无开放班时滞后老店营业日对齐自然今日，不把当晚压回旧日')
+  assert.equal(pulseLag.bizLagDays, 5, '滞后老店看板仍须返回 bizLagDays=5 触发红字去一键日结引导')
   assert.equal(Boolean(pulseLag.preAdvanced), false)
 
   const chkLag = ok(await get(B, '/bar/shift/eod-check'), 'B滞后体检')
-  assert.equal(chkLag.bizDate, dayM5)
+  assert.equal(chkLag.bizDate, naturalDay)
+  assert.equal(chkLag.catchupFromBizDate, dayM5)
   assert.equal(chkLag.naturalBizDate, naturalDay)
   assert.equal(chkLag.bizLagDays, 5)
   assert.equal(chkLag.maxCatchupTargetDate, dayP1)
@@ -333,10 +334,14 @@ test('3. #12 滞留老店看板提示 + 权限/日期边界拦截 + 脏账拦截
   fail(await post(B, '/bar/shift/eod-catchup', { targetDate: naturalDay, requestId: rid() }), '跨度>366天必拦', EOD_CATCHUP_DATE_INVALID)
   sql(`UPDATE bar_daily_close SET biz_date = '${dayM6}' WHERE tenant_id = ${B.tenantId} AND biz_date = '${dayM371}'`)
 
-  // 在滞留营业日 D-5 上开班、开台 B1、制造未结脏账
-  const shiftB = ok(await post(B, '/bar/shift/open', { floatAmount: 10000 }), 'B滞留日开班')
+  // P0-1：滞后老店无开放班时新开班必须对齐自然今日（绝不落回 D-5）；随后模拟 D-5 历史滞留未交开放班验证一键补结
+  const freshShiftB = ok(await post(B, '/bar/shift/open', { floatAmount: 10000 }), 'B无班新开班')
+  const freshShiftBInfo = ok(await get(B, '/bar/shift/current'), '查B新开班')
+  assert.equal(freshShiftBInfo.bizDate, naturalDay, 'P0-1：最后日结 D-6 无开放班时新开班必须对齐自然今日')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM5}' WHERE tenant_id = ${B.tenantId} AND id = ${freshShiftB}`)
+  const shiftB = freshShiftB
   const curShiftB = ok(await get(B, '/bar/shift/current'), '查B滞留班')
-  assert.equal(curShiftB.bizDate, dayM5, '滞留老店开班应落在 D-5')
+  assert.equal(curShiftB.bizDate, dayM5, '模拟历史滞留开放班在 D-5')
 
   const oB = ok(await post(B, '/bar/order/open', { tableId: tableB1.id, guests: 2, staffId: B.userId }), 'B开B1')
   ok(await post(B, '/bar/order/place', { orderId: oB, items: [{ productId: drinkB, quantity: 2 }], requestId: rid() }), 'B1点2杯')
@@ -391,31 +396,38 @@ test('3. #12 滞留老店看板提示 + 权限/日期边界拦截 + 脏账拦截
   assert.equal(catchRes.cashExpectedFen, 21200)
   assert.equal(catchRes.cashDiffFen, -200)
 
-  // 逐行核对 bar_daily_close 台账：
-  const rowsB = sql(`SELECT biz_date, close_source, turnover_fen, actual_rev_fen, total_received_fen, COALESCE(request_id, 'NULL'), COALESCE(shift_id, 0)
+  // 逐行核对 bar_daily_close 台账（P1-5：班次 ID 与现金差异必须落在班次自身 biz_date=D-5 行，锚点行 D-1 只承载 request_id）：
+  const rowsB = sql(`SELECT biz_date, close_source, turnover_fen, actual_rev_fen, total_received_fen, COALESCE(request_id, 'NULL'), COALESCE(shift_id, 0), COALESCE(cash_counted, -1), COALESCE(cash_expected, -1), COALESCE(cash_diff, 999999)
     FROM bar_daily_close WHERE tenant_id = ${B.tenantId} AND biz_date >= '${dayM5}' AND biz_date <= '${dayM1}' AND deleted = 0
     ORDER BY biz_date ASC`)
   assert.equal(rowsB.length, 5, 'D-5 到 D-1 应恰好各有 1 条台账')
   const byDay = Object.fromEntries(rowsB.map((line) => {
-    const [bd, src, to, ar, tr, rq, sid] = line.split('\t')
-    return [bd, { src: Number(src), to: Number(to), ar: Number(ar), tr: Number(tr), rq, sid: Number(sid) }]
+    const [bd, src, to, ar, tr, rq, sid, cc, ce, cd] = line.split('\t')
+    return [bd, { src: Number(src), to: Number(to), ar: Number(ar), tr: Number(tr), rq, sid: Number(sid), cc: Number(cc), ce: Number(ce), cd: Number(cd) }]
   }))
   assert.equal(byDay[dayM5].src, 3)
   assert.equal(byDay[dayM5].to, 11200, '有流水滞留日 D-5 营业额快照须 0 分准确')
   assert.equal(byDay[dayM5].ar, 11200, '有流水滞留日 D-5 实收快照须 0 分准确')
   assert.equal(byDay[dayM5].rq, 'NULL', '非锚点补结行 request_id 须为 NULL 防撞唯一索引')
+  assert.equal(byDay[dayM5].sid, shiftB, 'P1-5：shift_id 必须写入班次自身 biz_date(D-5) 行')
+  assert.equal(byDay[dayM5].cc, 21000, 'P1-5：cash_counted 必须写入班次自身 biz_date(D-5) 行')
+  assert.equal(byDay[dayM5].ce, 21200, 'P1-5：cash_expected 必须写入班次自身 biz_date(D-5) 行')
+  assert.equal(byDay[dayM5].cd, -200, 'P1-5：cash_diff 必须写入班次自身 biz_date(D-5) 行')
   assert.equal(byDay[dayM4].src, 3)
   assert.equal(byDay[dayM4].to, 0)
   assert.equal(byDay[dayM4].rq, 'NULL')
+  assert.equal(byDay[dayM4].sid, 0)
   assert.equal(byDay[dayM3].src, 1, '已结中间日 D-3 原记录保持不变')
   assert.equal(byDay[dayM3].to, 1234)
   assert.equal(byDay[dayM2].src, 3)
   assert.equal(byDay[dayM2].to, 0)
   assert.equal(byDay[dayM2].rq, 'NULL')
+  assert.equal(byDay[dayM2].sid, 0)
   assert.equal(byDay[dayM1].src, 3)
   assert.equal(byDay[dayM1].to, 0)
   assert.equal(byDay[dayM1].rq, catchupRid, '仅锚点行 D-1 写入 request_id')
-  assert.equal(byDay[dayM1].sid, shiftB, '锚点行记录关闭的班次ID供幂等与改账联动')
+  assert.equal(byDay[dayM1].sid, 0, 'P1-5：锚点行 D-1 非班次日，shift_id 须为 NULL')
+  assert.equal(byDay[dayM1].cc, -1, 'P1-5：锚点行 D-1 非班次日，cash_counted 须为 NULL')
 
   // 验证 B 店班次已被盲盘关闭且推进至 naturalDay
   const closedShiftB = ok(await get(B, '/bar/shift/get', { id: shiftB }), '查B已关班次')
@@ -558,7 +570,9 @@ test('5. L3 红队回归：P0-1 纯撤充(TYPE_UNDO=4)活跃日快照 + P1-1 末
   // 在 D-4 开班并制造 1 笔「跨日仅撤充(TYPE_UNDO=4, principal_delta=-5000)」落在纯无收款日 D-2，
   // 同时制造 1 条待日结兜底出库（删除实时 XS 单触发 onShiftClosedInTx 补生 XS 单，验证 Carbon P1-2 库存单 biz_date 归属 D-4！）
   sql(`UPDATE bar_product SET manage_stock = 1 WHERE tenant_id = ${C.tenantId} AND id = ${drinkC}`)
-  const shiftC = ok(await post(C, '/bar/shift/open', { floatAmount: 0 }), 'C滞留D-4开班')
+  const shiftC = ok(await post(C, '/bar/shift/open', { floatAmount: 0 }), 'C开班')
+  // P0-1 下新开班对齐自然今日，手工将班次置回 D-4 模拟历史滞留开放班
+  sql(`UPDATE bar_shift SET biz_date = '${dayM4}' WHERE tenant_id = ${C.tenantId} AND id = ${shiftC}`)
   const oC = ok(await post(C, '/bar/order/open', { tableId: tableC1.id, guests: 2, staffId: C.userId }), 'C开C1')
   ok(await post(C, '/bar/order/place', { orderId: oC, items: [{ productId: drinkC, quantity: 1 }], requestId: rid() }), 'C1点单')
   const payC = ok(await post(C, '/bar/pay/pay', { orderId: oC, method: WX, amount: 9800, clearTable: true, requestId: rid() }), 'C1微信')

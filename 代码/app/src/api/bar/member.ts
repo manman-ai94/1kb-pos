@@ -93,6 +93,12 @@ export interface TableTopup {
   undoStatus?: number
   /** 1.5.0 Carbon P1-2：隐藏充值金额岗位遮罩标记 */
   amountMasked?: boolean
+  /** 1.5.0 L3+ UX-1：充值单所属营业日（YYYY-MM-DD） */
+  bizDate?: string | null
+  /** 1.5.0 L3+ UX-1：是否允许操作（撤销/转单/改人：当营业日且未日结） */
+  mutable?: boolean
+  /** 1.5.0 L3+ UX-1：不可操作原因 */
+  immutableReason?: string | null
 }
 export const getTodayTopups = (tableNo?: string) =>
   request<TableTopup[]>('GET', '/bar/member/today-topups', tableNo ? { tableNo } : {})

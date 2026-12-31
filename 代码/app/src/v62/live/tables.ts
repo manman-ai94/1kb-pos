@@ -290,6 +290,9 @@ export async function refreshTables(): Promise<void> {
       cardName: tp.cardName || '',
       undone: !!tp.undone,
       undoStatus: tp.undoStatus != null ? Number(tp.undoStatus) : (tp.undone ? 2 : 0),
+      bizDate: tp.bizDate || '',
+      mutable: tp.mutable !== false,
+      immutableReason: tp.immutableReason || '',
       _operatedAt: Number(tp.operatedAt || 0),
     }
     if (boundOid > 0) {
@@ -446,7 +449,7 @@ export async function refreshTables(): Promise<void> {
         topupAmount: tblTopups.length > 0 ? tblTopupSum : (!isSub ? yuan((o as any).topupAmount || 0) : 0),
         topupOrders: tblTopups,
         linkedTo: o.linkedTableNo || null,
-        status: o.settled ? 'pending_clear' : (o.selfOpened && !o.staffId ? 'claim' : (o.precheck || !!(o as any).cashCall) ? 'precheck' : 'occupied'),
+        status: (o.settled || !!(o as any).clearReady) ? 'pending_clear' : (o.selfOpened && !o.staffId ? 'claim' : (o.precheck || !!(o as any).cashCall) ? 'precheck' : 'occupied'),
         guests: o.guests,
         staff: o.selfOpened && !o.staffId ? '' : !o.staffId ? '自来客' : who(o),
         openedAt: hhmm(o.openedAt),
@@ -476,7 +479,7 @@ export async function refreshTables(): Promise<void> {
   refreshLive().catch(() => {}) // 顶部任务跟着桌台一起取
   // 0.8.0 #14 仅当门店开启「付款后自动清台」时，才自动清理已结清未清台的桌；默认关闭时保留在桌由店员手动清台
   if ((state as any).autoClearAfterPay) {
-    const stale = state.tables.filter((t: any) => t.status === 'pending_clear').map((t: any) => (K.ordersByNo[t.id] || [])[0]).filter((o: any) => o && !autoCleared.has(o.id))
+    const stale = state.tables.filter((t: any) => t.status === 'pending_clear').map((t: any) => (K.ordersByNo[t.id] || [])[0]).filter((o: any) => o && o.settled && !autoCleared.has(o.id))
     if (stale.length) {
       stale.forEach((o: any) => autoCleared.add(o.id))
       await Promise.all(stale.map((o: any) => Api.clearOrder(o.id).catch(() => {})))
@@ -729,7 +732,7 @@ export async function updateTableStaff(tid: string, staffName: string): Promise<
   } finally { live.busy = false }
 }
 
-// 1.5.0 #7（K4 + P1-8）：修改单轮消费/赠送批次下单人（仅改 bar_order_batch.ordered_by，绝不碰营销归属）
+// 1.5.0 #7（K4 + P1-8）+ L3+ P1-2：修改单轮消费/赠送批次下单人（会改点单业绩与单品固定提成归属，不改整桌营销归属）
 export async function updateBatchOrderedBy(tid: string, batchId: number | null, staffId: number, staffName: string): Promise<boolean> {
   if (live.busy || !batchId || !staffId) return false
   live.busy = true

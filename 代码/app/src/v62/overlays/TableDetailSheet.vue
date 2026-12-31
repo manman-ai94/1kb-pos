@@ -207,6 +207,8 @@ const tabCls = (k: number) => {
 }
 const checkedUids = ref<string[]>([])
 const editingOrderedByBatch = ref<BatchCard | null>(null)
+const confirmOrderedBy = ref<{ batch: BatchCard; staff: StaffChoice } | null>(null)
+const confirmOrderedByBusy = ref<boolean>(false)
 const staffFilterQuery = ref<string>('')
 
 const orderedByChoices = computed<StaffChoice[]>(() => {
@@ -234,6 +236,8 @@ function canEditOrderedBy(c: BatchCard): boolean {
   const perms: any = me.perms || {}
   if ((me as any).readOnly || perms.readOnly) return false
   if (me.owner || perms.owner || perms.canAdmin) return true
+  // P1-2 / UX-5：普通员工不可改 STATUS_PAID 已结单批次，仅可改本人 STATUS_OPEN 未日结批次
+  if (sb.value && sb.value._settled) return false
   return !!(c.orderedById && Number(c.orderedById) === Number((me as any).userId))
 }
 
@@ -244,7 +248,8 @@ function openOrderedByFilter(c: BatchCard) {
     return
   }
   if (!canEditOrderedBy(c)) {
-    showToast('仅本人或管理员可修改该轮下单人', true)
+    const isSettled = !!(sb.value && sb.value._settled)
+    showToast(isSettled ? '已结订单仅店主或管理员可修改下单人' : '仅本人或管理员可修改该轮下单人', true)
     return
   }
   editingOrderedByBatch.value = c
@@ -289,6 +294,7 @@ watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   paidBatchDetail.value = null
   topupDetailCard.value = null
   editingOrderedByBatch.value = null
+  confirmOrderedBy.value = null
   editingTopupStaff.value = null
   undoTopupTarget.value = null
   expandedCouponGroups.value = {}
@@ -308,6 +314,7 @@ function switchToTurnBill(id: string) {
   activeTab.value = 0
   checkedUids.value = []
   editingOrderedByBatch.value = null
+  confirmOrderedBy.value = null
 }
 
 // 5 位短订单号基准
@@ -1027,12 +1034,26 @@ function toggleCheck(it: any) {
   }
 }
 
-async function pickBatchOrderedBy(sc: StaffChoice) {
+function pickBatchOrderedBy(sc: StaffChoice) {
   const target = editingOrderedByBatch.value
+  const same = isPickedOrderedBy(sc)
   editingOrderedByBatch.value = null
   staffFilterQuery.value = ''
-  if (!t.value || !target || !sc || !sc.id) return
-  await updateBatchOrderedBy(t.value.id, target.batchId, sc.id, sc.name)
+  if (!t.value || !target || !sc || !sc.id || same) return
+  // UX-5：选中员工后弹自绘二次确认卡，不直接提交
+  confirmOrderedBy.value = { batch: target, staff: sc }
+}
+
+async function commitOrderedByConfirm() {
+  const pending = confirmOrderedBy.value
+  if (!t.value || !pending || confirmOrderedByBusy.value) return
+  confirmOrderedByBusy.value = true
+  try {
+    const ok = await updateBatchOrderedBy(t.value.id, pending.batch.batchId, pending.staff.id, pending.staff.name)
+    if (ok) confirmOrderedBy.value = null
+  } finally {
+    confirmOrderedByBusy.value = false
+  }
 }
 
 // 点击总待支付按钮：整桌结账（#5 挂审期间严格拦结账；金额遮罩或禁结账角色统一走亮码/呼吧台）
@@ -1104,8 +1125,17 @@ const canEditTopupStaff = computed(() => {
   return !!(me.owner || p.owner || p.canAdmin)
 })
 
+function isTopupMutable(tp: any): boolean {
+  return !!(tp && tp.mutable !== false)
+}
+
+function topupImmutableReason(tp: any): string {
+  return String((tp && tp.immutableReason) || '非当前营业日或已日结，不可操作')
+}
+
 function onTransferTopup(tp: any) {
   if (!t.value || !tp || tp.undone || tp.undoStatus === 1) return
+  if (!isTopupMutable(tp)) return showToast(topupImmutableReason(tp), true)
   if (!canTransferTopup.value) return showToast('需要经手现金权限才能操作充值转单', true)
   const id = Number(tp._id || tp.id)
   if (!id) return
@@ -1114,6 +1144,8 @@ function onTransferTopup(tp: any) {
 
 function onPromptUndoTopup(tp: any) {
   if (!tp || tp.undone) return
+  // undoStatus === 1（通道原路退款中）允许跨营业日续退以解阻日结；新发起撤销受 mutable 约束
+  if (tp.undoStatus !== 1 && !isTopupMutable(tp)) return showToast(topupImmutableReason(tp), true)
   if (!canUndoTopup.value) return showToast('需同时具备收银与退款权限（或店主）才可撤销充值', true)
   undoTopupTarget.value = tp
 }
@@ -1134,6 +1166,7 @@ async function confirmSingleUndoTopup() {
 
 function openTopupStaffPicker(tp: any, field: 'operator' | 'staff') {
   if (!tp || tp.undone || tp.undoStatus === 1) return
+  if (!isTopupMutable(tp)) return showToast(topupImmutableReason(tp), true)
   if (field === 'operator' && !canEditTopupOperator.value) {
     return showToast('无权修改充值下单人', true)
   }
@@ -2106,17 +2139,22 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     <text
                       v-if="!tp.undone && tp.undoStatus !== 1 && canTransferTopup"
                       class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]"
+                      :class="!isTopupMutable(tp) ? 'opacity-50' : ''"
                       data-qa="td-topup-transfer"
                       @click.stop="onTransferTopup(tp)"
                     >转单</text>
                     <text
                       v-if="!tp.undone && canUndoTopup"
                       class="px-2 py-0.5 rounded-full text-[10px] font-medium text-[#E5687D] border border-[#C4253D]/40 bg-[#C4253D]/15"
+                      :class="(tp.undoStatus !== 1 && !isTopupMutable(tp)) ? 'opacity-50' : ''"
                       data-qa="td-topup-undo"
                       @click.stop="onPromptUndoTopup(tp)"
                     >{{ tp.undoStatus === 1 ? '续退' : '撤销' }}</text>
                     <text class="k63-td-bono font-mono-num underline text-[#CFD6E6]" data-qa="td-topup-ono-tap" @click.stop="onTapTopupOrderNo(tp)">单号 {{ tp.orderNo5 }} ›</text>
                   </view>
+                </view>
+                <view v-if="!tp.undone && !isTopupMutable(tp)" class="px-3.5 pt-1.5 text-[10px] text-[#8E95A8] font-mono-num" data-qa="td-topup-immutable-reason">
+                  {{ topupImmutableReason(tp) }}
                 </view>
                 <view class="k63-td-bbody">
                   <view class="k63-td-bitem">
@@ -2129,21 +2167,23 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     </view>
                   </view>
                 </view>
-                <!-- 1.5.0 #6c/#6d：左下角「下单人 ›」+ 右侧「业绩归属 ›」 -->
+                <!-- 1.5.0 #6c/#6d + UX-1：左下角「下单人 ›」+ 右侧「业绩归属 ›」，不可操作时置灰并点按提示原因 -->
                 <view class="k63-td-bfoot" style="padding-bottom:4px;">
                   <text
                     v-if="!tp.undone && tp.undoStatus !== 1 && canEditTopupOperator"
                     class="k63-td-staff-tap"
+                    :class="!isTopupMutable(tp) ? 'opacity-50' : ''"
                     data-qa="td-topup-operator-tap"
                     @click.stop="openTopupStaffPicker(tp, 'operator')"
-                  >下单人 <text class="k63-td-comm-who underline">{{ tp.operatorName || tp.staff || '—' }}</text> ›</text>
+                  >下单人 <text class="k63-td-comm-who" :class="isTopupMutable(tp) ? 'underline' : ''">{{ tp.operatorName || tp.staff || '—' }}</text>{{ isTopupMutable(tp) ? ' ›' : '' }}</text>
                   <text v-else class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ tp.operatorName || tp.staff || '—' }}</text></text>
                   <text
                     v-if="!tp.undone && tp.undoStatus !== 1 && canEditTopupStaff"
                     class="k63-td-staff-tap"
+                    :class="!isTopupMutable(tp) ? 'opacity-50' : ''"
                     data-qa="td-topup-staff-tap"
                     @click.stop="openTopupStaffPicker(tp, 'staff')"
-                  >业绩归属 <text class="k63-td-comm-who underline">{{ tp.staff || '—' }}</text> ›</text>
+                  >业绩归属 <text class="k63-td-comm-who" :class="isTopupMutable(tp) ? 'underline' : ''">{{ tp.staff || '—' }}</text>{{ isTopupMutable(tp) ? ' ›' : '' }}</text>
                   <text v-else class="k63-td-staff-tap">业绩归属 <text class="k63-td-comm-who">{{ tp.staff || '—' }}</text></text>
                 </view>
                 <view class="k63-td-bfoot" style="padding-top:2px;">
@@ -2495,7 +2535,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         </view>
       </view>
 
-      <!-- 1.5.0 #7 选择该订单下单人弹窗（仅改 bar_order_batch.ordered_by，支持工号 / 姓名 / 首拼搜索，不含自来客） -->
+      <!-- 1.5.0 #7 / L3+ UX-5：选择该订单下单人弹窗（会改点单业绩与单品固定提成，选人后弹二次确认卡，不含自来客） -->
       <view v-if="editingOrderedByBatch" class="k63-staff-mask" data-qa="td-ordered-by-modal">
         <view class="absolute inset-0 bg-black/80" @click="closeOrderedByFilter()"></view>
         <view class="k63-staff-sheet k64-safe-b">
@@ -2568,6 +2608,28 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <text class="k63-op-dd-py font-mono-num">{{ sc.py.toUpperCase() }}</text>
             </view>
           </scroll-view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.5.0 L3+ UX-5：改批次下单人自绘二次确认卡（置于 .sheet-up 外，禁 uni.showModal） -->
+    <view v-if="confirmOrderedBy" class="k63-cfm-mask" data-qa="td-ordered-by-confirm-modal">
+      <view class="absolute inset-0 bg-black/80" @click="!confirmOrderedByBusy && (confirmOrderedBy = null)"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认修改本轮下单人？</view>
+        <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
+          <view class="flex justify-between"><text class="text-[#8E95A8]">原下单人</text><text class="text-[#CFD6E6]">{{ confirmOrderedBy.batch.orderedBy || '—' }}</text></view>
+          <view class="flex justify-between"><text class="text-[#8E95A8]">新下单人</text><text class="text-[#F4F6FA] font-medium">{{ confirmOrderedBy.staff.name }}</text></view>
+        </view>
+        <view class="text-xs text-[#E5687D] font-medium leading-relaxed font-mono-num" data-qa="td-ordered-by-confirm-msg">
+          本轮点单业绩 {{ confirmOrderedBy.batch.isGiftBatch ? '¥0.00' : (hideOrderAmt ? '--' : fmtMoney2(confirmOrderedBy.batch.total)) }} 将转给 {{ confirmOrderedBy.staff.name }}
+        </view>
+        <view class="text-[11px] text-[#9DA4B8] leading-relaxed">
+          修改下单人将同步调整本轮点单业绩与单品固定提成归属（不改整桌营销归属），请核对后再确认。
+        </view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!confirmOrderedByBusy && (confirmOrderedBy = null)">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" :class="confirmOrderedByBusy ? 'opacity-50' : ''" data-qa="td-ordered-by-confirm-ok" @click="commitOrderedByConfirm()">{{ confirmOrderedByBusy ? '提交中…' : '确认修改' }}</view>
         </view>
       </view>
     </view>

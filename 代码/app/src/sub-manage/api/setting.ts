@@ -135,6 +135,8 @@ export interface CatchupCheckResp {
   openShiftId: number | null
   openShiftFloatFen: number | null
   bizDate: string
+  /** 1.5.0 L3+ P0-1：待补结起始营业日（最早未日结日，与 bizDate 解耦） */
+  catchupFromBizDate?: string
   naturalBizDate?: string
   bizLagDays?: number
   preAdvanced?: boolean

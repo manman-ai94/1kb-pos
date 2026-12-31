@@ -327,19 +327,23 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
   const tid = state.activeTableId as any
   const autoClear = !!(state as any).autoClearAfterPay
   const isSplit = !!state.checkout.splitMode
+  const amountFen = fen(amountYuan)
   const fromPFen = fromPrincipalYuan != null ? fen(fromPrincipalYuan) : undefined
   const fromGFen = fromGiftYuan != null ? fen(fromGiftYuan) : undefined
+  const p = fromPFen != null ? fromPFen : ''
+  const g = fromGFen != null ? fromGFen : ''
+  const ridSig = `${cardId}:${amountFen}:${p}:${g}`
   // Carbon P0-7：非按品分账时，仅当“本次扣款足以结清全部剩余待付 且 全部未付明细不含 B3 禁卡品”才走 keepOpenItems 标已付留桌；
   // 混单部分扣卡走整单 memberPay（不传 itemIds），天然保持 STATUS_OPEN 在座并执行整单 4 桶求解
   const canKeepOpenFull = !isSplit
     && shouldKeepOpenMarkPaid(tid)
-    && fen(amountYuan) >= ((P.info && P.info.normalDue) || 0)
+    && amountFen >= ((P.info && P.info.normalDue) || 0)
     && !hasForbiddenUnpaidItem(tid)
   const keepOpenItems = isSplit ? unpaidNormalItemIds(tid, true) : (canKeepOpenFull ? unpaidNormalItemIds(tid, false) : [])
   live.busy = true
   try {
     if (keepOpenItems.length > 0) {
-      await Api.memberPay(P.orderId, cardId, fen(amountYuan), false, memberRid.get(), smsCode, true, keepOpenItems, fromPFen, fromGFen)
+      await Api.memberPay(P.orderId, cardId, amountFen, false, memberRid.get(ridSig), smsCode, true, keepOpenItems, fromPFen, fromGFen)
       memberRid.done()
       await loadPay()
       await refreshTables()
@@ -360,10 +364,20 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
       }
       return
     }
-    await Api.memberPay(P.orderId, cardId, fen(amountYuan), autoClear, memberRid.get(), smsCode, true, undefined, fromPFen, fromGFen)
+    await Api.memberPay(P.orderId, cardId, amountFen, autoClear, memberRid.get(ridSig), smsCode, true, undefined, fromPFen, fromGFen)
     memberRid.done()
     await afterMoney(tid, '会员卡', amountYuan)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) memberRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) {
+      memberRid.done()
+      await loadPay().catch(() => {})
+      await refreshTables().catch(() => {})
+      showToast('上一笔可能已扣款，请核对已付明细', true)
+      return
+    }
+    fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
 }
 
 // 0.7.1 / 0.7.4 / 0.8.0 #6 #14 混合收款（支持整单混合 + 按单/分账混合 + 不自动清台留桌）

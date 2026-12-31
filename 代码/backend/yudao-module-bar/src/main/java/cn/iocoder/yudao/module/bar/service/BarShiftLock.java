@@ -126,11 +126,11 @@ public class BarShiftLock {
         // 只读门店设置，放在 Redis EOD 锁之前，严守不持锁碰 bar_shop_setting
         int fixedFloat = shopSettingService.fixedFloat();
         Long tenantId = TenantContextHolder.getTenantId();
-        // 1.5.0 Slice 4（L3 双红队 P0-2）：用单店 Redis EOD 锁包裹「算 bizDate + insert(open_key=1)」微秒临界区，
-        // insert 占住 uk_tenant_open 记录 X 锁后立即释放 Redis 锁（全局锁序 bar_order -> Redis EOD Lock -> bar_shift 严格无环），
-        // 配合 eodClose/eodCatchup 的 FOR SHARE NOWAIT 彻底封死未提交事务 Write Skew 窗口，且零 REQUIRES_NEW 连接池风险
-        String lockToken = dailyCloseService.acquireEodLockForShiftOpen(tenantId);
-        if (lockToken == null) {
+        // 1.5.0 Slice 4（L3 双红队 P0-2）+ L3+ P1-1：用单店 EOD 互斥锁（Redis 优先，异常降级 MySQL GET_LOCK）
+        // 包裹「算 bizDate + insert(open_key=1)」临界区，insert 占住 uk_tenant_open 记录 X 锁后立即释放锁
+        // （全局锁序 bar_order -> EOD Lock -> bar_shift 严格无环），配合日结侧 FOR SHARE NOWAIT 杜绝 Write Skew
+        BarDailyCloseService.EodLock eodLock = dailyCloseService.acquireEodLockForShiftOpen(tenantId);
+        if (eodLock == null) {
             throw exception(SHIFT_BUSY);
         }
         try {
@@ -147,7 +147,7 @@ public class BarShiftLock {
             shiftMapper.insert(shift);
             return shift;
         } finally {
-            dailyCloseService.releaseEodLockForTenant(tenantId, lockToken);
+            dailyCloseService.releaseEodLock(eodLock);
         }
     }
 

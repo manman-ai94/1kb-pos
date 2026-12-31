@@ -246,6 +246,10 @@ public class BarMemberController {
         }
         java.util.Set<Long> cardIds = list.stream().map(BarMemberTxnDO::getCardId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<Long, BarMemberCardDO> cards = memberService.cardsByIds(cardIds);
+        java.time.LocalDate currentBizDate = memberService.currentBizDate();
+        java.util.Set<java.time.LocalDate> txnBizDates = list.stream().map(BarMemberTxnDO::getBizDate)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Set<java.time.LocalDate> closedDates = memberService.closedBizDatesOf(txnBizDates);
         Map<Long, String> names = new HashMap<>();
         BarPermService.Perms curPerms = permService.current();
         boolean owner = curPerms != null && curPerms.isOwner();
@@ -277,6 +281,19 @@ public class BarMemberController {
             vo.setOperatedAt(t.getOperatedAt());
             vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
             vo.setUndoStatus(t.getUndoStatus() == null ? (Boolean.TRUE.equals(t.getUndone()) ? 2 : 0) : t.getUndoStatus());
+            // 1.5.0 L3+ UX-1：回传所属营业日、当营业日且未日结可操作态与不可操作原因
+            java.time.LocalDate bd = t.getBizDate();
+            vo.setBizDate(bd == null ? null : bd.toString());
+            if (bd == null || !bd.equals(currentBizDate)) {
+                vo.setMutable(false);
+                vo.setImmutableReason("非当前营业日（" + (bd == null ? "未知" : bd) + "），不可操作");
+            } else if (closedDates.contains(bd)) {
+                vo.setMutable(false);
+                vo.setImmutableReason("营业日 " + bd + " 已日结，不可操作");
+            } else {
+                vo.setMutable(true);
+                vo.setImmutableReason(null);
+            }
             return vo;
         }).toList());
     }
@@ -1109,6 +1126,12 @@ public class BarMemberController {
         private Integer undoStatus;
         /** 1.5.0 Carbon P1-2：当前岗位开启 hideTopupAmount 时置 true 并将本金/赠金置 0 */
         private Boolean amountMasked;
+        /** 1.5.0 L3+ UX-1：充值单所属营业日（YYYY-MM-DD） */
+        private String bizDate;
+        /** 1.5.0 L3+ UX-1：是否允许撤销/转单/改人（当营业日且未日结） */
+        private Boolean mutable;
+        /** 1.5.0 L3+ UX-1：不可操作原因（mutable=false 时非空） */
+        private String immutableReason;
     }
 
     @Data

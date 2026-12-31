@@ -555,6 +555,7 @@ const catchupModalOpen = ref(false)
 const catchupCheck = ref<CatchupCheckResp | null>(null)
 const catchupTargetDate = ref('')
 const catchupCashInput = ref('')
+const catchupShiftConfirmOpen = ref(false)
 const catchupResult = ref<EodCatchupResp | null>(null)
 const catchupRid = ridKeeper()
 
@@ -596,28 +597,46 @@ function parseYuanStrictToFen(raw: string): number | null {
   return yuanInt * 100 + dec
 }
 
-const minCatchupTargetDate = computed(() =>
-  catchupCheck.value && catchupCheck.value.bizDate ? shiftYmdLocal(catchupCheck.value.bizDate, 1) : '',
+const catchupFromDate = computed(() =>
+  catchupCheck.value ? (catchupCheck.value.catchupFromBizDate || catchupCheck.value.bizDate || '') : '',
 )
+const catchupPreAdvancedBlocked = computed(() =>
+  !!(catchupCheck.value && catchupCheck.value.preAdvanced && !(catchupCheck.value.bizLagDays && catchupCheck.value.bizLagDays > 0)),
+)
+const minCatchupTargetDate = computed(() => {
+  const chk = catchupCheck.value
+  if (!chk) return ''
+  // 有开放班次时目标营业日须晚于该班次自身营业日（chk.bizDate）；无开放班次时晚于待补结起点（catchupFromDate）
+  const base = chk.hasOpenShift ? chk.bizDate : catchupFromDate.value
+  return base ? shiftYmdLocal(base, 1) : ''
+})
 const maxCatchupTargetDate = computed(() => (catchupCheck.value && catchupCheck.value.maxCatchupTargetDate) || '')
 const catchupLastCloseDate = computed(() =>
   catchupTargetDate.value ? shiftYmdLocal(catchupTargetDate.value, -1) : '',
 )
 const catchupSpanDays = computed(() =>
-  catchupCheck.value && catchupCheck.value.bizDate && catchupTargetDate.value
-    ? diffDaysYmdLocal(catchupCheck.value.bizDate, catchupTargetDate.value)
+  catchupFromDate.value && catchupTargetDate.value
+    ? diffDaysYmdLocal(catchupFromDate.value, catchupTargetDate.value)
     : 0,
 )
-const catchupDateValid = computed(() => catchupSpanDays.value >= 1 && catchupSpanDays.value <= 366)
+const catchupDateValid = computed(() => {
+  const chk = catchupCheck.value
+  if (!chk || !catchupTargetDate.value) return false
+  if (chk.hasOpenShift && chk.bizDate && diffDaysYmdLocal(chk.bizDate, catchupTargetDate.value) < 1) return false
+  return catchupSpanDays.value >= 1 && catchupSpanDays.value <= 366
+})
 
 function pickDefaultCatchupTarget(res: CatchupCheckResp): string {
-  if (!res || !res.bizDate || res.preAdvanced) return ''
+  if (!res) return ''
+  const from = res.catchupFromBizDate || res.bizDate || ''
+  if (!from || (res.preAdvanced && !(res.bizLagDays && res.bizLagDays > 0))) return ''
   const nat = res.naturalBizDate || ''
   const maxT = res.maxCatchupTargetDate || ''
-  if (nat && diffDaysYmdLocal(res.bizDate, nat) >= 1) {
-    return diffDaysYmdLocal(res.bizDate, nat) > 366 ? shiftYmdLocal(res.bizDate, 366) : nat
+  const minBase = res.hasOpenShift ? (res.bizDate || from) : from
+  if (nat && diffDaysYmdLocal(minBase, nat) >= 1) {
+    return diffDaysYmdLocal(from, nat) > 366 ? shiftYmdLocal(from, 366) : nat
   }
-  if (maxT && diffDaysYmdLocal(res.bizDate, maxT) >= 1) {
+  if (maxT && diffDaysYmdLocal(minBase, maxT) >= 1 && diffDaysYmdLocal(from, maxT) <= 366) {
     return maxT
   }
   return ''
@@ -633,6 +652,7 @@ async function refreshCatchupCheck(openModal: boolean) {
     catchupTargetDate.value = pickDefaultCatchupTarget(res)
     if (openModal) {
       catchupCashInput.value = ''
+      catchupShiftConfirmOpen.value = false
       catchupRid.done()
       catchupModalOpen.value = true
     }
@@ -666,6 +686,7 @@ function closeCatchupModal() {
   if (catchupSubmitting.value) return
   clearCatchupRecheckTimer()
   catchupModalOpen.value = false
+  catchupShiftConfirmOpen.value = false
   catchupCashInput.value = ''
   catchupRid.done()
 }
@@ -674,12 +695,14 @@ function onCatchupTargetPick(e: any) {
   const v = val(e).trim()
   if (!v) return
   catchupTargetDate.value = v
+  catchupShiftConfirmOpen.value = false
   catchupRid.done()
 }
 
 function selectQuickCatchupTarget(ymd: string) {
   if (!ymd) return
   catchupTargetDate.value = ymd
+  catchupShiftConfirmOpen.value = false
   catchupRid.done()
 }
 
@@ -712,22 +735,21 @@ async function onCatchupCloseChannel(txnId: number) {
   }
 }
 
-async function confirmCatchupSubmit() {
-  if (catchupSubmitting.value) return
+function validateCatchupPayload(): { target: string; cashCountedFen?: number; expectedShiftId?: number } | null {
   const chk = catchupCheck.value
-  if (!chk) return
+  if (!chk) return null
   if (chk.totalBlockerCount > 0) {
     toast('还有未完成项，请先清零阻断后再补结')
-    return
+    return null
   }
-  if (chk.preAdvanced) {
+  if (catchupPreAdvancedBlocked.value) {
     toast('当前营业日已超前于自然营业日，无需补结')
-    return
+    return null
   }
   const target = catchupTargetDate.value.trim()
   if (!target || !catchupDateValid.value) {
-    toast('请选择有效目标营业日（晚于当前营业日且单次跨度不超过 366 天）')
-    return
+    toast('请选择有效目标营业日（晚于待补结起始日且单次跨度不超过 366 天）')
+    return null
   }
   let cashCountedFen: number | undefined = undefined
   let expectedShiftId: number | undefined = undefined
@@ -735,16 +757,43 @@ async function confirmCatchupSubmit() {
     const raw = catchupCashInput.value.trim()
     if (raw === '') {
       toast('当前有开放班次，请先清点钱箱录入实点现金')
-      return
+      return null
     }
     const parsed = parseYuanStrictToFen(raw)
     if (parsed == null || parsed > 100000000) {
       toast('实点现金须为非负数字（最多两位小数）')
-      return
+      return null
     }
     cashCountedFen = parsed
     expectedShiftId = chk.openShiftId || undefined
   }
+  return { target, cashCountedFen, expectedShiftId }
+}
+
+async function confirmCatchupSubmit() {
+  if (catchupSubmitting.value) return
+  const payload = validateCatchupPayload()
+  if (!payload) return
+  // 1.5.0 L3+ UX-3：有开放班次时须弹出暗黑自绘二次确认卡，防营业中误关当前班次
+  if (catchupCheck.value && catchupCheck.value.hasOpenShift) {
+    catchupShiftConfirmOpen.value = true
+    return
+  }
+  await executeCatchupSubmit(payload)
+}
+
+async function confirmCatchupOpenShiftSubmit() {
+  if (catchupSubmitting.value) return
+  const payload = validateCatchupPayload()
+  if (!payload) {
+    catchupShiftConfirmOpen.value = false
+    return
+  }
+  await executeCatchupSubmit(payload)
+}
+
+async function executeCatchupSubmit(payload: { target: string; cashCountedFen?: number; expectedShiftId?: number }) {
+  const { target, cashCountedFen, expectedShiftId } = payload
   const sig = `${target}:${expectedShiftId || 0}:${cashCountedFen != null ? cashCountedFen : 'none'}`
   const requestId = catchupRid.get(sig)
   catchupSubmitting.value = true
@@ -756,6 +805,7 @@ async function confirmCatchupSubmit() {
       requestId,
     })
     catchupRid.done()
+    catchupShiftConfirmOpen.value = false
     catchupModalOpen.value = false
     catchupCashInput.value = ''
     catchupResult.value = res
@@ -763,6 +813,7 @@ async function confirmCatchupSubmit() {
     try { uni.setStorageSync('bar_eod_shift_dirty', Date.now()) } catch (_) {}
     refreshCatchupCheck(false).catch(() => {})
   } catch (e: any) {
+    catchupShiftConfirmOpen.value = false
     const code = e && e.code
     const msg = (e && (e.msg || e.message)) || '一键日结失败，请稍后重试'
     if (code === EOD_REQUEST_ID_REUSED_CODE || code === EOD_CATCHUP_DATE_INVALID_CODE) {
@@ -1422,8 +1473,8 @@ onMounted(async () => {
               </view>
             </view>
 
-            <!-- B. 已超前自然营业日 -->
-            <view v-else-if="catchupCheck.preAdvanced" class="ss-eod-card">
+            <!-- B. 已超前自然营业日且无历史缺口 -->
+            <view v-else-if="catchupPreAdvancedBlocked" class="ss-eod-card">
               <text class="ss-blk-tip">当前营业日（{{ catchupCheck.bizDate }}）已提前推进至自然营业日次日，次日 06:00 前无需再执行一键日结；凌晨续营业交班请走「盲盘交班」。</text>
             </view>
 
@@ -1444,28 +1495,37 @@ onMounted(async () => {
                 </view>
                 <view class="ss-chip-row">
                   <view
-                    v-if="catchupCheck.bizLagDays && catchupCheck.bizLagDays > 0 && catchupCheck.naturalBizDate && diffDaysYmdLocal(catchupCheck.bizDate, catchupCheck.naturalBizDate) <= 366"
+                    v-if="!catchupCheck.hasOpenShift && catchupCheck.bizLagDays && catchupCheck.bizLagDays > 0 && catchupCheck.naturalBizDate && diffDaysYmdLocal(catchupFromDate, catchupCheck.naturalBizDate) <= 366"
                     class="ss-chip ss-mono"
                     :class="catchupTargetDate === catchupCheck.naturalBizDate ? 'ss-chip-on' : ''"
                     @click="selectQuickCatchupTarget(catchupCheck.naturalBizDate)"
                   >自然今日 {{ catchupCheck.naturalBizDate }}</view>
                   <view
-                    v-if="maxCatchupTargetDate && diffDaysYmdLocal(catchupCheck.bizDate, maxCatchupTargetDate) <= 366"
+                    v-if="catchupCheck.hasOpenShift && catchupCheck.naturalBizDate && diffDaysYmdLocal(catchupCheck.bizDate, catchupCheck.naturalBizDate) >= 1 && diffDaysYmdLocal(catchupFromDate, catchupCheck.naturalBizDate) <= 366"
+                    class="ss-chip ss-mono"
+                    :class="catchupTargetDate === catchupCheck.naturalBizDate ? 'ss-chip-on' : ''"
+                    @click="selectQuickCatchupTarget(catchupCheck.naturalBizDate)"
+                  >自然今日 {{ catchupCheck.naturalBizDate }}</view>
+                  <view
+                    v-if="maxCatchupTargetDate && diffDaysYmdLocal(catchupFromDate, maxCatchupTargetDate) <= 366"
                     class="ss-chip ss-mono"
                     :class="catchupTargetDate === maxCatchupTargetDate ? 'ss-chip-on' : ''"
                     @click="selectQuickCatchupTarget(maxCatchupTargetDate)"
                   >推进次日 {{ maxCatchupTargetDate }}</view>
                 </view>
                 <text v-if="catchupDateValid" class="ss-eod-preview ss-mono">
-                  将一次性补结 {{ catchupCheck.bizDate }} 至 {{ catchupLastCloseDate }}（共 {{ catchupSpanDays }} 天），完成后营业日跳至 {{ catchupTargetDate }}
+                  将一次性补结 {{ catchupFromDate }} 至 {{ catchupLastCloseDate }}（共 {{ catchupSpanDays }} 天），完成后营业日跳至 {{ catchupTargetDate }}
                 </text>
                 <text v-else class="ss-eod-preview ss-txt-crimson">
-                  {{ catchupSpanDays > 366 ? ('当前跨度 ' + catchupSpanDays + ' 天超过单次 366 天上限，请先选较近日期分批补结') : '目标营业日必须晚于当前营业日' }}
+                  {{ catchupSpanDays > 366 ? ('当前跨度 ' + catchupSpanDays + ' 天超过单次 366 天上限，请先选较近日期分批补结') : '目标营业日必须晚于待补结起始日与开放班次营业日' }}
                 </text>
               </view>
 
-              <!-- 存在滞留开放班次时盲盘录入实点现金（提交前绝不暴露应有现金） -->
-              <view v-if="catchupCheck.hasOpenShift" class="ss-eod-card">
+              <!-- 存在开放班次时红字强提示 + 盲盘录入实点现金（提交前绝不暴露应有现金；UX-3） -->
+              <view v-if="catchupCheck.hasOpenShift" class="ss-eod-card ss-eod-warn-card" data-qa="catchup-open-shift-box">
+                <text class="ss-txt-crimson ss-eod-warn-txt ss-mono" data-qa="catchup-open-shift-warn">
+                  将盲盘关闭当前班次，当晚已发生流水归属 {{ catchupCheck.bizDate }}
+                </text>
                 <text class="ss-label">滞留开放班盲盘 · 录入实点现金（元）</text>
                 <input
                   type="digit"
@@ -1484,15 +1544,57 @@ onMounted(async () => {
 
         <view class="ss-modal-foot">
           <view v-if="catchupCheck.totalBlockerCount > 0" class="ss-mbtn-ghost" @click="refreshCatchupCheck(true)">{{ catchupChecking ? '复核中…' : '重新体检' }}</view>
-          <view v-else class="ss-mbtn-ghost" @click="closeCatchupModal()">{{ catchupCheck.preAdvanced ? '关闭' : '取消' }}</view>
+          <view v-else class="ss-mbtn-ghost" @click="closeCatchupModal()">{{ catchupPreAdvancedBlocked ? '关闭' : '取消' }}</view>
           <view
-            v-if="catchupCheck.totalBlockerCount === 0 && !catchupCheck.preAdvanced"
+            v-if="catchupCheck.totalBlockerCount === 0 && !catchupPreAdvancedBlocked"
             class="ss-mbtn-crimson"
             :class="catchupSubmitting || !catchupDateValid ? 'ss-btn-busy' : ''"
             data-qa="catchup-confirm-btn"
             @click="confirmCatchupSubmit()"
           >{{ catchupSubmitting ? '补结执行中…' : '确认一键日结' }}</view>
           <view v-else-if="catchupCheck.totalBlockerCount > 0" class="ss-mbtn-silver" @click="closeCatchupModal()">我知道了</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.5.0 L3+ UX-3：有开放班次时的暗黑自绘二次确认弹窗（禁 uni.showModal） -->
+    <view v-if="catchupShiftConfirmOpen && catchupCheck" class="ss-modal-mask ss-modal-mask-top" data-qa="eod-catchup-shift-confirm-modal">
+      <view class="ss-modal-bg" @click="!catchupSubmitting && (catchupShiftConfirmOpen = false)"></view>
+      <view class="ss-modal-sheet ss-modal-sheet-compact">
+        <view class="ss-modal-head">
+          <view class="ss-modal-head-l">
+            <text class="ss-modal-title">二次确认：关闭当前班次并补结</text>
+            <text class="ss-modal-sub ss-mono">进行中班次 #{{ catchupCheck.openShiftId }}</text>
+          </view>
+          <view class="ss-modal-close" @click="!catchupSubmitting && (catchupShiftConfirmOpen = false)">✕</view>
+        </view>
+        <view class="ss-modal-body">
+          <view class="ss-eod-card ss-eod-warn-card">
+            <text class="ss-txt-crimson ss-eod-warn-txt ss-mono" data-qa="catchup-shift-confirm-warn">
+              将盲盘关闭当前班次，当晚已发生流水归属 {{ catchupCheck.bizDate }}
+            </text>
+            <view class="ss-eod-row">
+              <text class="ss-eod-k">录入实点现金</text>
+              <text class="ss-eod-v ss-mono">{{ fmtFenLocal(parseYuanStrictToFen(catchupCashInput)) }}</text>
+            </view>
+            <view class="ss-eod-row">
+              <text class="ss-eod-k">补结区间</text>
+              <text class="ss-eod-v ss-mono">{{ catchupFromDate }} ~ {{ catchupLastCloseDate }}（共 {{ catchupSpanDays }} 天）</text>
+            </view>
+            <view class="ss-eod-row">
+              <text class="ss-eod-k">完成后营业日</text>
+              <text class="ss-eod-v ss-txt-ok ss-mono">{{ catchupTargetDate }}</text>
+            </view>
+          </view>
+        </view>
+        <view class="ss-modal-foot">
+          <view class="ss-mbtn-ghost" @click="!catchupSubmitting && (catchupShiftConfirmOpen = false)">再想想</view>
+          <view
+            class="ss-mbtn-crimson"
+            :class="catchupSubmitting ? 'ss-btn-busy' : ''"
+            data-qa="catchup-shift-confirm-ok"
+            @click="confirmCatchupOpenShiftSubmit()"
+          >{{ catchupSubmitting ? '补结执行中…' : '确认关闭并补结' }}</view>
         </view>
       </view>
     </view>
@@ -1641,6 +1743,9 @@ onMounted(async () => {
 .ss-catchup-btn { padding: 7px 14px; border-radius: 999px; background: rgba(196,37,61,0.18); border: 1px solid rgba(196,37,61,0.55); color: #F4F6FA; font-size: 12px; font-weight: 600; flex-shrink: 0; }
 
 .ss-modal-mask { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; }
+.ss-modal-mask-top { z-index: 96; }
+.ss-eod-warn-card { border-color: rgba(196,37,61,0.45); background: rgba(196,37,61,0.08); }
+.ss-eod-warn-txt { font-size: 12px; line-height: 1.5; }
 .ss-modal-bg { position: absolute; inset: 0; background: rgba(0,0,0,0.78); }
 .ss-modal-sheet { position: relative; z-index: 1; width: 100%; max-height: 82vh; background: #101118; border-top: 1px solid rgba(255,255,255,0.12); border-radius: 22px 22px 0 0; display: flex; flex-direction: column; overflow: hidden; }
 .ss-modal-sheet-compact { max-height: 70vh; }

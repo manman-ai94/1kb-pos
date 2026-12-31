@@ -205,11 +205,11 @@ public class BarShiftService {
         if (floatAmount != null && amount != fixed) {
             permService.requireCash("修改开班备用金");
         }
-        // 1.5.0 Slice 4（L3 双红队 P0-2）：在事务外获取单店 Redis EOD 锁（不占 DB 连接等锁），
-        // 内部以 ISOLATION_READ_COMMITTED 单连接完成 bizDate 判定与插入提交后再释锁，彻底消除 Write Skew 与连接池死锁
+        // 1.5.0 Slice 4（L3 双红队 P0-2）+ L3+ P1-1：在事务外获取单店 EOD 互斥锁（Redis 优先，异常降级 MySQL GET_LOCK），
+        // 内部以 ISOLATION_READ_COMMITTED 单连接完成 bizDate 判定与插入提交后再释锁，彻底消除 Write Skew 与 Redis 抖动阻断
         Long tenantId = TenantContextHolder.getTenantId();
-        String lockToken = dailyCloseService.acquireEodLockForShiftOpen(tenantId);
-        if (lockToken == null) {
+        BarDailyCloseService.EodLock eodLock = dailyCloseService.acquireEodLockForShiftOpen(tenantId);
+        if (eodLock == null) {
             throw exception(SHIFT_BUSY);
         }
         try {
@@ -234,7 +234,7 @@ public class BarShiftService {
                 return shift.getId();
             });
         } finally {
-            dailyCloseService.releaseEodLockForTenant(tenantId, lockToken);
+            dailyCloseService.releaseEodLock(eodLock);
         }
     }
 

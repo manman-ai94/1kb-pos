@@ -787,7 +787,7 @@ public class BarStatsService {
         LocalDate naturalToday = BarBizDayService.naturalDate(now);
         out.setBizDate(today);
         out.setNaturalBizDate(naturalToday);
-        out.setBizLagDays(today.isBefore(naturalToday) ? (int) ChronoUnit.DAYS.between(today, naturalToday) : 0);
+        out.setBizLagDays(bizDayService.lagDays(now));
         out.setPreAdvanced(today.isAfter(naturalToday));
         List<PulsePoint> points = new ArrayList<>();
         if (byWeek) {

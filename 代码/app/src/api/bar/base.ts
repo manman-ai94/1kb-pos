@@ -101,6 +101,8 @@ export interface Order {
   onTable: boolean
   /** 已结清、还没清台 */
   settled: boolean
+  /** 1.5.0 L3+ UX-2：是否已满足清台条件（复用后端 classifyOrderForClear，含代金券抵清留桌的 STATUS_OPEN 单） */
+  clearReady?: boolean | null
   /** 反结账中：结清过、又打开来改的 */
   reopened: boolean
   /** 已结清的单，我能不能反结账。后端先估一下给界面藏按钮，真做时以后端为准 */

@@ -14,6 +14,10 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SHIFT_BUSY;
@@ -21,12 +25,15 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SHIFT_BUSY;
 /**
  * 营业日：酒吧过了半夜还在营业，一天不按日历切，跟着班与收银日结台账走。
  *
- * 1. "今天"算哪天（1.5.0 #11 升级）：
+ * 1. "今天"算哪天（1.5.0 #11 + L3+ P0-1 加固）：
  *    - 有进行中的班，就是这一班的营业日；
- *    - 没有进行中的班时，查本店最新一条 bar_daily_close.biz_date（走复合索引 idx_bdc_tenant_biz_del 倒序 LIMIT 1）：
- *      有记录则返回 lastClosedDate + 1（日结完成后营业日立即推进到下一天；老店若滞后多日则停在真实滞后营业日待补结）；
- *      无记录（从未做过日结的店）回退为现在往前推 6 小时的自然营业日 naturalDate(now)。
- * 2. 一班算哪天：开班/自动开班在单店 Redis EOD 锁保护的微秒临界区内计算营业日并插入 bar_shift（占住 open_key=1），
+ *    - 没有进行中的班时，取 max(lastClosedDate + 1, naturalDate(now))：
+ *      · 日结完成后若 lastClosedDate + 1 > naturalDate(now)（如凌晨日结提前推进到 D+1），保留 D+1 不倒退；
+ *      · 若漏日结或老店长期未日结（lastClosedDate + 1 < naturalDate(now)），不把当晚新班/流水压回旧营业日，
+ *        直接对齐 naturalDate(now)，中间缺口日交由 eod-catchup 补齐，看板继续通过 inspectLag() 提示"滞后 N 天"；
+ *      · 从未做过日结的店回退为 naturalDate(now)。
+ * 2. 一班算哪天：开班/自动开班在单店 EOD 互斥锁（Redis + MySQL GET_LOCK 降级）保护的临界区内计算
+ *    max(maxClosed + 1, naturalDate(now)) 并插入 bar_shift（占住 open_key=1），
  *    单连接（0 REQUIRES_NEW 连接池死锁风险）穿透 RR ReadView 消除与并发 eod-close / eod-catchup 的 Write Skew。
  * 3. 本周 = 今天所在那周的周一到今天；本月 = 今天所在那个月的 1 号到今天。都按营业日。
  * 4. 忘了交班的提醒：进行中那一班的营业日早于 naturalDate(now)（过了第二天早上 6 点还没交），就算"未交班"。
@@ -38,6 +45,11 @@ public class BarBizDayService {
 
     /** 营业日从早上几点切 */
     public static final int CUT_HOUR = 6;
+    /** 缺口扫描近一年窗口（与一键补日结单次 366 天上限对齐） */
+    private static final long LAG_SCAN_WINDOW_DAYS = 366L;
+
+    /** 1.5.0 L3+ P0-1：滞后与补结区间探测结果（catchupFrom 为最早未结营业日，lagDays 为自然今日之前未结天数） */
+    public record LagInfo(LocalDate catchupFrom, int lagDays) {}
 
     @Resource
     private BarShiftMapper shiftMapper;
@@ -66,16 +78,23 @@ public class BarBizDayService {
         return latest == null ? null : latest.getBizDate();
     }
 
-    /** 无开放班次时的当前营业日：有日结记录则推进至 lastClosedDate + 1，否则回退自然营业日 */
+    /**
+     * 无开放班次时的当前营业日（P0-1 修复）：
+     * 取 max(lastClosedDate + 1, naturalDate(now))：
+     * - 日结完成后提前推进到 D+1（lastClosed + 1 > natural）仍返回 D+1 不倒退；
+     * - 漏日结或老店滞后（lastClosed + 1 < natural）对齐 natural，防止新班次与新流水永久落入历史营业日。
+     */
     public LocalDate todayWithoutOpenShift(LocalDateTime now) {
+        LocalDate natural = naturalDate(now != null ? now : LocalDateTime.now());
         LocalDate lastClosed = latestClosedDate();
         if (lastClosed != null) {
-            return lastClosed.plusDays(1);
+            LocalDate next = lastClosed.plusDays(1);
+            return next.isAfter(natural) ? next : natural;
         }
-        return naturalDate(now != null ? now : LocalDateTime.now());
+        return natural;
     }
 
-    /** 今天的营业日：有进行中的班就是这一班的营业日，没有则联动 bar_daily_close（无记录回退自然营业日） */
+    /** 今天的营业日：有进行中的班就是这一班的营业日，没有则取 max(lastClosed + 1, naturalDate(now)) */
     public LocalDate today() {
         BarShiftDO open = shiftMapper.selectOne(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN);
         if (open != null) {
@@ -85,16 +104,112 @@ public class BarBizDayService {
     }
 
     /**
-     * 1.5.0 Slice 4（L3 双红队 P0-2 / P1-2 加固）：
-     * 仅在已持有单店 Redis EOD 锁的微秒临界区内调用，供新开班/自动开班在当前同一 DB 连接上精确确定 bizDate（零 REQUIRES_NEW 第二连接、零跨店 Gap Lock）：
+     * 1.5.0 L3+ P1-3：当前读口径的今日营业日（供充值转单/改人/撤充防 RR 写偏斜调用）：
+     * 在 READ_COMMITTED 下直接读取最新已提交开放班或最新日结台账；在 RR 下通过 open_key=1 当前读与
+     * bar_daily_close 最新提交提示复核，避免旧 ReadView 误放行已日结充值单。
+     */
+    public LocalDate todayCurrentRead() {
+        BarShiftDO open = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
+                .eq(BarShiftDO::getOpenKey, 1)
+                .last("FOR SHARE"));
+        if (open != null) {
+            return bizDateOf(open);
+        }
+        Long tenantId = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
+        return resolveBizDateForNewShiftLocked(tenantId, LocalDateTime.now());
+    }
+
+    /**
+     * 1.5.0 L3+ P0-1：探测本店最早未日结营业日与滞后天数（供看板"滞后 N 天"、eod-check 与 eod-catchup 统一口径）：
+     * - 扫描近 366 天 bar_daily_close（走 idx_bdc_tenant_biz_del 索引只读），识别包括"漏结一晚后次晚正常日结"形成的中间缺口日；
+     * - 若近 366 天无台账但更早存在历史台账（如滞后 > 366 天），回退至 latestClosedDate + 1；
+     * - 若存在开放班次且其 bizDate 更早，起始日取 min(开放班 bizDate, 台账缺口起始日)；
+     * - lagDays 统计 [catchupFrom, naturalDate(now) - 1] 区间内实际缺失 bar_daily_close 的天数（>0 看板显示滞后告警）。
+     */
+    public LagInfo inspectLag(BarShiftDO openShift, LocalDateTime now) {
+        LocalDateTime refNow = now != null ? now : LocalDateTime.now();
+        LocalDate natural = naturalDate(refNow);
+        LocalDate openBiz = openShift != null ? bizDateOf(openShift) : null;
+        LocalDate floor = natural.minusDays(LAG_SCAN_WINDOW_DAYS);
+
+        List<BarDailyCloseDO> recent = dailyCloseMapper.selectList(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                .select(BarDailyCloseDO::getBizDate)
+                .ge(BarDailyCloseDO::getBizDate, floor)
+                .orderByAsc(BarDailyCloseDO::getBizDate));
+
+        if (!recent.isEmpty()) {
+            Set<LocalDate> closedSet = new HashSet<>(recent.size() * 2);
+            LocalDate firstClosed = null;
+            for (BarDailyCloseDO r : recent) {
+                if (r != null && r.getBizDate() != null) {
+                    if (firstClosed == null) {
+                        firstClosed = r.getBizDate();
+                    }
+                    closedSet.add(r.getBizDate());
+                }
+            }
+            if (firstClosed != null) {
+                LocalDate cursor = firstClosed;
+                while (closedSet.contains(cursor)) {
+                    cursor = cursor.plusDays(1);
+                }
+                LocalDate catchupFrom = (openBiz != null && openBiz.isBefore(cursor)) ? openBiz : cursor;
+                int missing = 0;
+                if (catchupFrom.isBefore(natural)) {
+                    if (catchupFrom.isBefore(floor)) {
+                        missing = (int) ChronoUnit.DAYS.between(catchupFrom, natural);
+                    } else {
+                        for (LocalDate d = catchupFrom; d.isBefore(natural); d = d.plusDays(1)) {
+                            if (!closedSet.contains(d)) {
+                                missing++;
+                            }
+                        }
+                    }
+                }
+                return new LagInfo(catchupFrom, missing);
+            }
+        }
+
+        LocalDate latest = latestClosedDate();
+        LocalDate fromClosed = latest != null ? latest.plusDays(1) : null;
+        LocalDate catchupFrom;
+        if (openBiz != null && fromClosed != null) {
+            catchupFrom = openBiz.isBefore(fromClosed) ? openBiz : fromClosed;
+        } else if (openBiz != null) {
+            catchupFrom = openBiz;
+        } else if (fromClosed != null) {
+            catchupFrom = fromClosed;
+        } else {
+            catchupFrom = natural;
+        }
+        int lag = catchupFrom.isBefore(natural) ? (int) ChronoUnit.DAYS.between(catchupFrom, natural) : 0;
+        return new LagInfo(catchupFrom, lag);
+    }
+
+    /** 最早未日结营业日（eod-catchup 区间起点） */
+    public LocalDate earliestUnclosedDate(BarShiftDO openShift, LocalDateTime now) {
+        return inspectLag(openShift, now).catchupFrom();
+    }
+
+    /** 看板滞后天数（自然营业日前尚未日结的天数） */
+    public int lagDays(LocalDateTime now) {
+        BarShiftDO open = shiftMapper.selectOne(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN);
+        return inspectLag(open, now).lagDays();
+    }
+
+    /**
+     * 1.5.0 Slice 4（L3 双红队 P0-2 / P1-2）+ L3+ P0-1 加固：
+     * 仅在已持有单店 EOD 互斥锁的临界区内调用，供新开班/自动开班在当前同一 DB 连接上精确确定 bizDate（零 REQUIRES_NEW 第二连接、零跨店 Gap Lock）：
      * - 先普通读 latestClosedDate()（覆盖全部在本事务前已提交/手工写入的日结台账）；
-     * - 若 Redis/本地近期已提交日结提示（由刚提交的 eod-close / eod-catchup 在释放 Redis 锁前写入）晚于当前事务快照，
-     *   仅在此时按主键 id 执行单行当前读（FOR SHARE NOWAIT）穿透外层 REPEATABLE READ 旧 ReadView 复核存在性，
-     *   既彻底堵死并发 RR 写偏斜，又杜绝被删数据残留误导；
-     * - 若存在最新已结日 maxClosed，直接返回 maxClosed + 1（不按过期时间戳回夹，06:00 跨切日零倒退）。
+     * - 若 Redis/本地近期已提交日结提示（由刚提交的 eod-close / eod-catchup 在释放锁前写入）晚于当前事务快照，
+     *   仅在此时按主键 id 执行单行当前读（FOR SHARE NOWAIT）穿透外层 REPEATABLE READ 旧 ReadView 复核存在性；
+     * - 最终取 max(maxClosed + 1, naturalDate(refNow))：
+     *   · 日结后提前推进到 D+1（maxClosed + 1 > natural）不倒退；
+     *   · 漏日结或长期未日结时对齐 naturalDate(refNow)，杜绝次晚流水记入历史营业日或两晚并账。
      */
     LocalDate resolveBizDateForNewShiftLocked(Long tenantId, LocalDateTime now) {
         LocalDateTime refNow = now != null ? now : LocalDateTime.now();
+        LocalDate natural = naturalDate(refNow);
         LocalDate maxClosed = latestClosedDate();
         if (tenantId != null) {
             BarDailyCloseService.ClosedDateHint hint = dailyCloseService.getRecentClosedHint(tenantId);
@@ -118,7 +233,11 @@ public class BarBizDayService {
                 }
             }
         }
-        return maxClosed != null ? maxClosed.plusDays(1) : naturalDate(refNow);
+        if (maxClosed != null) {
+            LocalDate next = maxClosed.plusDays(1);
+            return next.isAfter(natural) ? next : natural;
+        }
+        return natural;
     }
 
     /** 今天 */

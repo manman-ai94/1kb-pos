@@ -191,7 +191,7 @@ public class BarOrderController {
     }
 
     @PostMapping("/batch/update-ordered-by")
-    @Operation(summary = "1.5.0 #7 修改单轮消费/赠送批次下单人（仅改 bar_order_batch.ordered_by，绝不碰营销归属与 item.ordered_by）")
+    @Operation(summary = "1.5.0 #7 / L3+ P1-2 修改单轮消费/赠送批次下单人（会改点单业绩与单品固定提成归属；普通员工仅可改本人 STATUS_OPEN 未日结批次，已结单/他人批次仅 owner||canAdmin）")
     public CommonResult<Boolean> updateBatchOrderedBy(@Valid @RequestBody UpdateBatchOrderedByReqVO reqVO) {
         orderService.updateBatchOrderedBy(reqVO.getBatchId(), reqVO.getOrderedBy());
         return success(true);
@@ -581,9 +581,15 @@ public class BarOrderController {
         boolean maskOrdAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideOrderAmount());
         boolean maskTopupAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideTopupAmount());
         boolean maskGiftAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideGiftAmount());
+        Map<Long, BarPayService.Quote> quotesByOrder = new HashMap<>();
+        for (BarOrderDO order : orders) {
+            quotesByOrder.put(order.getId(), payService.quote(order));
+        }
+        Set<Long> clearReadyIds = orderService.computeClearReadyOrderIds(orders, quotesByOrder, pendingVoids, cashCalled);
         return success(orders.stream().map(order -> {
             List<BarOrderBatchDO> own = batches.getOrDefault(order.getId(), List.of());
-            OrderRespVO vo = toOrderVO(order, names, reopenable);
+            OrderRespVO vo = toOrderVO(order, names, reopenable, quotesByOrder.get(order.getId()));
+            vo.setClearReady(clearReadyIds.contains(order.getId()));
             vo.setItemCount(own.stream().mapToInt(BarOrderBatchDO::getItemCount).sum());
             vo.setPendingBatchCount(pending.getOrDefault(order.getId(), 0));
             vo.setPendingVoidCount(pendingVoids.getOrDefault(order.getId(), 0));
@@ -1072,6 +1078,10 @@ public class BarOrderController {
     }
 
     private OrderRespVO toOrderVO(BarOrderDO order, Map<Long, String> names, Set<Long> reopenable) {
+        return toOrderVO(order, names, reopenable, null);
+    }
+
+    private OrderRespVO toOrderVO(BarOrderDO order, Map<Long, String> names, Set<Long> reopenable, BarPayService.Quote precomputedQuote) {
         OrderRespVO vo = BeanUtils.toBean(order, OrderRespVO.class);
         // P0-4：非店主严禁通过桌台列表拿到完整 11 位预订手机号，仅回尾号与标记；智能取酒走后端 source 解析
         boolean owner = permService.current().isOwner();
@@ -1084,7 +1094,7 @@ public class BarOrderController {
         vo.setLinkedOrderId(null);
         vo.setAmount(order.getTotalAmount());
         // 应收、还差跟结账页同一个算法（BarPayService.quote）：已结清的是结清时记下的应收
-        BarPayService.Quote quote = payService.quote(order);
+        BarPayService.Quote quote = precomputedQuote != null ? precomputedQuote : payService.quote(order);
         vo.setPayable(quote.getPayable());
         vo.setMinDiff(quote.getMinDiff());
         if (order.getSitId() != null) {
@@ -1982,6 +1992,8 @@ public class BarOrderController {
         private Boolean onTable;
         /** 已结清、还没清台 */
         private Boolean settled;
+        /** 1.5.0 L3+ UX-2：是否已满足清台条件（复用 classifyOrderForClear，含代金券抵清留桌的 STATUS_OPEN 单） */
+        private Boolean clearReady;
         /** 反结账中 */
         private Boolean reopened;
         /** 已结清的单，现在登录的人能不能反结账（给界面藏按钮；真做时以后端的判断为准） */
