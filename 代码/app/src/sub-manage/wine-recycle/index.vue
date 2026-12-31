@@ -32,14 +32,15 @@ const tables = ref<{ id: number; no: string }[]>([])
 // 手动勾选生成 HS 回收入库单
 const pickedItemIds = ref<number[]>([])
 
-// 提交回收弹层
+// 提交回收弹层（1.6.0 #15：左分类右商品选择布局）
 const submitOpen = ref(false)
 const prodSearch = ref('')
+const activeCatKey = ref<string>('all')
 const submitForm = reactive({
   tableId: 0,
   tableNo: '',
   remark: '',
-  lines: [] as { productId: number; productName: string; qty: number; commUnitFen: number }[],
+  lines: [] as { productId: number; productName: string; unitName: string; qty: number; commUnitFen: number }[],
 })
 
 let headPad = 14
@@ -64,9 +65,54 @@ const unstockedItemIds = computed<number[]>(() => {
   })
   return out
 })
+function catKeyOf(p: RecycleProductOpt): string {
+  return p && p.categoryId != null ? String(p.categoryId) : 'uncat'
+}
+
+const selectedQtyMap = computed<Record<number, number>>(() => {
+  const m: Record<number, number> = {}
+  submitForm.lines.forEach((ln) => {
+    m[ln.productId] = ln.qty
+  })
+  return m
+})
+
+const submitTotalQty = computed(() => submitForm.lines.reduce((s, ln) => s + ln.qty, 0))
+const submitTotalCommFen = computed(() => submitForm.lines.reduce((s, ln) => s + ln.qty * (ln.commUnitFen || 0), 0))
+
+const recycleCategories = computed<{ key: string; name: string; totalCount: number; pickedCount: number }[]>(() => {
+  const map = new Map<string, { key: string; name: string; sort: number; totalCount: number; pickedCount: number }>()
+  const qMap = selectedQtyMap.value
+  stockItems.value.forEach((p) => {
+    const key = catKeyOf(p)
+    let entry = map.get(key)
+    if (!entry) {
+      entry = {
+        key,
+        name: (p.categoryName && p.categoryName.trim()) || '未分类',
+        sort: p.categorySort != null ? Number(p.categorySort) : 999999,
+        totalCount: 0,
+        pickedCount: 0,
+      }
+      map.set(key, entry)
+    }
+    entry.totalCount += 1
+    if ((qMap[p.productId] || 0) > 0) entry.pickedCount += qMap[p.productId]
+  })
+  const sorted = Array.from(map.values()).sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name, 'zh-CN'))
+  return [
+    { key: 'all', name: '全部', totalCount: stockItems.value.length, pickedCount: submitTotalQty.value },
+    ...sorted.map(({ key, name, totalCount, pickedCount }) => ({ key, name, totalCount, pickedCount })),
+  ]
+})
+
 const filteredPickerItems = computed(() => {
   const q = prodSearch.value.trim().toLowerCase()
-  return stockItems.value.filter((x) => !q || x.productName.toLowerCase().includes(q))
+  return stockItems.value.filter((x) => {
+    if (activeCatKey.value !== 'all' && catKeyOf(x) !== activeCatKey.value) return false
+    if (q && !x.productName.toLowerCase().includes(q)) return false
+    return true
+  })
 })
 const tablePickerLabels = computed(() => ['不关联桌台', ...tables.value.map((t) => t.no)])
 const tablePickerIdx = computed(() => {
@@ -117,6 +163,8 @@ function openSubmit() {
   submitForm.remark = ''
   submitForm.lines = []
   prodSearch.value = ''
+  const cats = recycleCategories.value
+  activeCatKey.value = cats.length > 1 ? cats[1].key : 'all'
   submitOpen.value = true
 }
 
@@ -134,7 +182,22 @@ function pickTable(e: any) {
 function addSubmitItem(p: RecycleProductOpt) {
   const hit = submitForm.lines.find((x) => x.productId === p.productId)
   if (hit) hit.qty += 1
-  else submitForm.lines.push({ productId: p.productId, productName: p.productName, qty: 1, commUnitFen: p.recycleCommFen || 0 })
+  else submitForm.lines.push({ productId: p.productId, productName: p.productName, unitName: p.unitName || '支', qty: 1, commUnitFen: p.recycleCommFen || 0 })
+}
+
+function stepProductQty(p: RecycleProductOpt, d: number) {
+  const idx = submitForm.lines.findIndex((x) => x.productId === p.productId)
+  if (idx < 0) {
+    if (d > 0) addSubmitItem(p)
+    return
+  }
+  const next = submitForm.lines[idx].qty + d
+  if (next <= 0) submitForm.lines.splice(idx, 1)
+  else submitForm.lines[idx].qty = next
+}
+
+function clearSubmitLines() {
+  submitForm.lines = []
 }
 
 function stepSubmitQty(idx: number, d: number) {
@@ -391,53 +454,93 @@ onShow(() => { if (mounted) loadAll() })
       </view>
     </scroll-view>
 
-    <!-- 登记回收酒水弹层 -->
+    <!-- 登记回收酒水弹层（1.6.0 #15：左侧分类导航 + 右侧商品列表点选） -->
     <view v-if="submitOpen" class="wr-mask" @click="submitOpen = false">
-      <view class="wr-sheet" style="height:86vh;" @click.stop>
+      <view class="wr-sheet" style="height:88vh;" data-qa="wr-submit-sheet" @click.stop>
         <view class="wr-sh-head">
           <text class="wr-sh-title">登记回收酒水</text>
           <view class="wr-sh-close" @click="submitOpen = false">关闭</view>
         </view>
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="wr-scroll" style="height:0;min-height:0;">
-          <view class="wr-sh-body">
-            <view class="wr-field">
-              <text class="wr-lbl">关联桌台（选填）</text>
-              <picker :range="tablePickerLabels" :value="tablePickerIdx" @change="pickTable">
-                <view class="wr-picker">{{ tablePickerLabels[tablePickerIdx] }}</view>
-              </picker>
-            </view>
 
-            <view class="wr-field">
-              <text class="wr-lbl">已选回收酒水（{{ submitForm.lines.length }} 款）</text>
-              <view v-for="(ln, idx) in submitForm.lines" :key="ln.productId" class="wr-sel-row">
-                <view>
-                  <text class="wr-item-n">{{ ln.productName }}</text>
-                  <text class="wr-meta wr-mono"> · 单瓶提成 ¥{{ yuan(ln.commUnitFen) }}</text>
-                </view>
-                <view class="wr-step">
-                  <view class="wr-step-b" @click="stepSubmitQty(idx, -1)">-</view>
-                  <text class="wr-mono">{{ ln.qty }}</text>
-                  <view class="wr-step-b" @click="stepSubmitQty(idx, 1)">+</view>
-                </view>
+        <!-- 顶部紧凑参数栏：关联桌台 + 备注 + 搜索 -->
+        <view class="wr-sh-top">
+          <view class="wr-sh-grid2">
+            <picker :range="tablePickerLabels" :value="tablePickerIdx" @change="pickTable">
+              <view class="wr-picker-sm">
+                <text class="wr-picker-k">桌台</text>
+                <text class="wr-picker-v">{{ tablePickerLabels[tablePickerIdx] }}</text>
+                <text class="wr-picker-arr">▾</text>
               </view>
-            </view>
-
-            <view class="wr-field">
-              <text class="wr-lbl">选择管库存酒水（点击加入）</text>
-              <input class="wr-inp" :value="prodSearch" placeholder="搜酒名…" placeholder-style="color:#5B6172" @input="prodSearch = val($event)" />
-              <view class="wr-chips">
-                <view v-for="p in filteredPickerItems" :key="p.productId" class="wr-chip" @click="addSubmitItem(p)">+ {{ p.productName }}</view>
-              </view>
-            </view>
-
-            <view class="wr-field">
-              <text class="wr-lbl">备注（选填）</text>
-              <input class="wr-inp" :value="submitForm.remark" placeholder="如：未开封整支回库" placeholder-style="color:#5B6172" @input="submitForm.remark = val($event)" />
-            </view>
+            </picker>
+            <input class="wr-inp-sm" :value="submitForm.remark" placeholder="备注（选填）" placeholder-style="color:#5B6172" @input="submitForm.remark = val($event)" />
           </view>
-        </scroll-view>
+          <view class="wr-search-row">
+            <input class="wr-inp wr-search-inp" :value="prodSearch" placeholder="搜管库存酒名…" placeholder-style="color:#5B6172" @input="prodSearch = val($event)" />
+            <view v-if="prodSearch" class="wr-search-clr" @click="prodSearch = ''">清空</view>
+          </view>
+        </view>
+
+        <!-- 核心分栏：左分类 + 右商品 -->
+        <view class="wr-picker-split" data-qa="wr-picker-split">
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="wr-cat-rail" data-qa="wr-cat-rail">
+            <view class="wr-cat-list">
+              <view
+                v-for="cat in recycleCategories"
+                :key="cat.key"
+                class="wr-cat-item"
+                :class="activeCatKey === cat.key ? 'wr-cat-item-on' : ''"
+                :data-qa="'wr-cat-' + cat.key"
+                @click="activeCatKey = cat.key"
+              >
+                <text class="wr-cat-name">{{ cat.name }}</text>
+                <text v-if="cat.pickedCount > 0" class="wr-cat-badge wr-mono">{{ cat.pickedCount }}</text>
+                <text v-else class="wr-cat-cnt wr-mono">{{ cat.totalCount }}</text>
+              </view>
+            </view>
+          </scroll-view>
+
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="wr-prod-pane" data-qa="wr-prod-pane">
+            <view class="wr-prod-list">
+              <view v-if="!stockItems.length" class="wr-empty">暂无开启库存管理的酒水</view>
+              <view v-else-if="!filteredPickerItems.length" class="wr-empty-box">
+                <text class="wr-empty-txt">该分类下暂无匹配酒水</text>
+                <view v-if="prodSearch && activeCatKey !== 'all'" class="wr-empty-all-btn" @click="activeCatKey = 'all'">查看全部分类匹配</view>
+              </view>
+              <view
+                v-for="p in filteredPickerItems"
+                :key="p.productId"
+                class="wr-prod-row"
+                :class="(selectedQtyMap[p.productId] || 0) > 0 ? 'wr-prod-row-on' : ''"
+                :data-qa="'wr-prod-' + p.productId"
+              >
+                <view class="wr-prod-info" @click="stepProductQty(p, 1)">
+                  <text class="wr-prod-name">{{ p.productName }}</text>
+                  <view class="wr-prod-sub">
+                    <text class="wr-meta wr-mono">单{{ p.unitName || '支' }}提成 ¥{{ yuan(p.recycleCommFen) }}</text>
+                    <text v-if="activeCatKey === 'all' && p.categoryName" class="wr-prod-cat">{{ p.categoryName }}</text>
+                  </view>
+                </view>
+                <view v-if="(selectedQtyMap[p.productId] || 0) > 0" class="wr-step">
+                  <view class="wr-step-b" @click="stepProductQty(p, -1)">-</view>
+                  <text class="wr-step-n wr-mono">{{ selectedQtyMap[p.productId] }}</text>
+                  <view class="wr-step-b wr-step-b-add" @click="stepProductQty(p, 1)">+</view>
+                </view>
+                <view v-else class="wr-add-btn" @click="stepProductQty(p, 1)">+ 加入</view>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+
+        <!-- 底部已选摘要 + 提交 -->
         <view class="wr-foot">
-          <view class="wr-primary-btn" @click="onDoSubmit">{{ saving ? '提交中…' : '提交回收' }}</view>
+          <view class="wr-foot-sum">
+            <view class="wr-foot-sum-l">
+              <text class="wr-foot-cnt wr-mono">已选 {{ submitForm.lines.length }} 款 · 共 {{ submitTotalQty }} 件</text>
+              <text class="wr-foot-comm wr-mono">预估提成 ¥{{ yuan(submitTotalCommFen) }}</text>
+            </view>
+            <text v-if="submitForm.lines.length" class="wr-foot-clr" @click="clearSubmitLines">清空</text>
+          </view>
+          <view class="wr-primary-btn" :style="!submitForm.lines.length ? 'opacity:0.45;' : ''" data-qa="wr-submit-confirm" @click="onDoSubmit">{{ saving ? '提交中…' : '提交回收' }}</view>
         </view>
       </view>
     </view>
@@ -464,6 +567,9 @@ onShow(() => { if (mounted) loadAll() })
 .wr-scroll { flex: 1; width: 100%; }
 .wr-list { padding: 8px 14px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 10px; }
 .wr-empty { padding: 48px 0; text-align: center; font-size: 12px; color: #6E7487; }
+.wr-empty-box { padding: 40px 12px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.wr-empty-txt { font-size: 12px; color: #6E7487; }
+.wr-empty-all-btn { padding: 6px 12px; border-radius: 999px; background: rgba(207,214,230,0.12); border: 1px solid rgba(207,214,230,0.24); font-size: 11px; color: #E5E8F0; }
 .wr-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
 .wr-row-bt { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wr-name { font-size: 13.5px; font-weight: 600; color: #F3F4F8; }
@@ -487,20 +593,47 @@ onShow(() => { if (mounted) loadAll() })
 .wr-kpi-l { font-size: 10.5px; color: #8E93A4; }
 .wr-mask { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.78); display: flex; flex-direction: column; justify-content: flex-end; }
 .wr-sheet { background: #101016; border-top: 1px solid rgba(255,255,255,0.12); border-radius: 24px 24px 0 0; display: flex; flex-direction: column; overflow: hidden; }
-.wr-sh-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+.wr-sh-head { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px; border-bottom: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
 .wr-sh-title { font-size: 14.5px; font-weight: 600; color: #F3F4F8; }
 .wr-sh-close { font-size: 12px; color: #8E93A4; padding: 4px 8px; }
-.wr-sh-body { padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
-.wr-field { display: flex; flex-direction: column; gap: 6px; }
-.wr-lbl { font-size: 11px; color: #8E93A4; }
-.wr-picker { height: 38px; border-radius: 10px; background: #171822; border: 1px solid rgba(255,255,255,0.1); padding: 0 12px; display: flex; align-items: center; font-size: 12.5px; color: #F3F4F8; }
-.wr-sel-row { display: flex; align-items: center; justify-content: space-between; background: #151620; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 8px 10px; }
-.wr-step { display: flex; align-items: center; gap: 10px; }
-.wr-step-b { width: 26px; height: 26px; border-radius: 7px; background: #232635; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #F3F4F8; }
-.wr-inp { height: 36px; border-radius: 9px; background: #0C0D12; border: 1px solid rgba(255,255,255,0.1); padding: 0 10px; font-size: 12px; color: #F3F4F8; }
-.wr-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.wr-chip { padding: 6px 10px; border-radius: 10px; background: #161722; border: 1px solid rgba(255,255,255,0.09); font-size: 11px; color: #CFD6E6; }
-.wr-foot { padding: 10px 16px max(18px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+.wr-sh-top { padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,0.07); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; background: #0C0D12; }
+.wr-sh-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wr-picker-sm { height: 34px; border-radius: 9px; background: #161722; border: 1px solid rgba(255,255,255,0.09); padding: 0 9px; display: flex; align-items: center; gap: 5px; box-sizing: border-box; }
+.wr-picker-k { font-size: 10.5px; color: #7C8296; flex-shrink: 0; }
+.wr-picker-v { font-size: 11.5px; color: #F3F4F8; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-picker-arr { font-size: 10px; color: #8E93A4; flex-shrink: 0; }
+.wr-inp-sm { height: 34px; border-radius: 9px; background: #161722; border: 1px solid rgba(255,255,255,0.09); padding: 0 9px; font-size: 11.5px; color: #F3F4F8; box-sizing: border-box; }
+.wr-search-row { display: flex; align-items: center; gap: 8px; }
+.wr-search-inp { flex: 1; min-width: 0; }
+.wr-search-clr { font-size: 11px; color: #9DA4B8; padding: 4px 8px; border-radius: 8px; background: rgba(255,255,255,0.06); flex-shrink: 0; }
+.wr-picker-split { flex: 1; height: 0; min-height: 0; display: flex; overflow: hidden; }
+.wr-cat-rail { width: 92px; flex-shrink: 0; height: 100%; background: #08080D; border-right: 1px solid rgba(255,255,255,0.06); box-sizing: border-box; }
+.wr-cat-list { padding: 4px 0 18px; display: flex; flex-direction: column; }
+.wr-cat-item { padding: 11px 7px 11px 9px; display: flex; align-items: center; justify-content: space-between; gap: 3px; border-left: 2px solid transparent; color: #8E93A4; box-sizing: border-box; }
+.wr-cat-item-on { background: rgba(207,214,230,0.09); border-left-color: #C4253D; color: #F3F4F8; font-weight: 600; }
+.wr-cat-name { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-cat-cnt { font-size: 9.5px; color: #6E7487; flex-shrink: 0; }
+.wr-cat-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #C4253D; color: #fff; font-size: 9.5px; font-weight: 600; line-height: 16px; text-align: center; flex-shrink: 0; box-sizing: border-box; }
+.wr-prod-pane { flex: 1; min-width: 0; height: 100%; }
+.wr-prod-list { padding: 8px 10px 18px; display: flex; flex-direction: column; gap: 8px; }
+.wr-prod-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; border-radius: 11px; background: #151620; border: 1px solid rgba(255,255,255,0.07); }
+.wr-prod-row-on { border-color: rgba(196,37,61,0.55); background: rgba(196,37,61,0.08); }
+.wr-prod-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.wr-prod-name { font-size: 12.5px; font-weight: 600; color: #F3F4F8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-prod-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wr-prod-cat { font-size: 9.5px; color: #9DA4B8; padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,0.06); }
+.wr-add-btn { padding: 5px 10px; border-radius: 999px; background: rgba(207,214,230,0.12); border: 1px solid rgba(207,214,230,0.22); font-size: 11px; color: #E5E8F0; flex-shrink: 0; }
+.wr-step { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.wr-step-b { width: 24px; height: 24px; border-radius: 7px; background: #232635; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #F3F4F8; }
+.wr-step-b-add { background: #C4253D; color: #fff; }
+.wr-step-n { min-width: 18px; text-align: center; font-size: 12.5px; font-weight: 600; color: #F3F4F8; }
+.wr-inp { height: 34px; border-radius: 9px; background: #161722; border: 1px solid rgba(255,255,255,0.1); padding: 0 10px; font-size: 12px; color: #F3F4F8; box-sizing: border-box; }
+.wr-foot { padding: 10px 14px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(255,255,255,0.08); background: #0C0D12; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.wr-foot-sum { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wr-foot-sum-l { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.wr-foot-cnt { font-size: 11.5px; color: #CFD6E6; }
+.wr-foot-comm { font-size: 11.5px; font-weight: 600; color: #8CE0B0; }
+.wr-foot-clr { font-size: 11px; color: #8E93A4; padding: 2px 6px; flex-shrink: 0; }
 .wr-primary-btn { height: 42px; border-radius: 999px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #fff; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 .wr-mono { font-variant-numeric: tabular-nums; }
 </style>

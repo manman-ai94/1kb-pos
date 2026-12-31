@@ -110,6 +110,8 @@ export interface Payment {
   amount: number
   /** 这一笔已经退回去多少 */
   refundedAmount: number
+  /** 1.6.0 #13：遮罩前固化的无金额布尔位（amount - refundedAmount > 0） */
+  netPositive?: boolean
   /** 0 等待支付 1 已收 2 已取消 */
   status: number
   /** 扫码的：收款码那一屏点开了"结清并清台"，这一笔到账、正好收齐时顺手清台 */

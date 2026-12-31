@@ -80,6 +80,10 @@ public class BarShopController {
         MeRespVO vo = new MeRespVO();
         vo.setShopId(tenant.getId());
         vo.setShopName(tenant.getName());
+        // 1.6.0 #9：下发 6 位门店企业号供「我的」顶栏一键复制（平台只读进店或软冻结门店严格零写库）
+        vo.setShopCode((permService.visiting() || shopSettingService.isFrozen())
+                ? cn.hutool.core.util.StrUtil.nullToEmpty(shopSettingService.get().getShopCode())
+                : shopSettingService.ensureShopCode());
         vo.setUserId(userId);
         // 平台进店时 current() 第一件事就认出来，回"平台只读"，不对平台账号查角色
         BarPermService.Perms perms = permService.current();
@@ -251,6 +255,8 @@ public class BarShopController {
         /** 1.2.0：平台软冻结状态与原因（冻结态仅支持只读查账与导出） */
         private Boolean frozen;
         private String frozenReason;
+        /** 1.6.0 #9：6 位门店企业号（用于员工注册与「我的」顶栏一键复制） */
+        private String shopCode;
     }
 
     /** 门店设置。金额单位是分 */

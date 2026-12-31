@@ -61,8 +61,8 @@ async function onConfirm() {
         <view class="k63-op-head-l">
           <view class="k63-op-back" @click="onBack()">‹</view>
           <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F3F4F8]">{{ tid }} · 选择反结账账单</view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5">本营业日共 {{ candidates ? candidates.length : 0 }} 张已清台账单可反结账</view>
+            <view class="text-sm font-semibold text-[#F3F4F8]">{{ tid }} · {{ isOccupied ? '选择复台账单' : '选择反结账账单' }}</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">本营业日共 {{ candidates ? candidates.length : 0 }} 张已清台账单{{ isOccupied ? '可复台' : '可反结账' }}</view>
           </view>
         </view>
       </view>
@@ -74,16 +74,16 @@ async function onConfirm() {
         data-qa="reopen-confirm-btn"
         @click="onConfirm()"
       >
-        {{ submitting ? '处理中…' : '确认反结账' }}
+        {{ submitting ? '处理中…' : (isOccupied ? '确认复台' : '确认反结账') }}
       </view>
 
       <view v-if="isOccupied" class="k63-void-tip">
-        当前 {{ tid }} 桌已有客人在座，反结账将自动生成临时桌 {{ previewTargetNo }}，不影响现有客人消费。
+        当前 {{ tid }} 桌已有客人在座，复台将自动生成临时桌 {{ previewTargetNo }}，不影响现有客人消费。
       </view>
 
       <view v-if="pickedHasCredit" class="p-3 rounded-2xl card-crimson text-xs space-y-1" data-qa="reopen-credit-warn">
         <view class="font-medium text-[#F4F6FA]">含未回款签单{{ picked.creditSigner ? '（' + picked.creditSigner + '）' : '' }} {{ hideOrderAmt ? '--' : fmt(picked.creditAmount || picked.amount) }}</view>
-        <view class="text-[11px] text-[#CFD6E6]">该单含未回款签单，反结账将同步撤销签单并恢复挂账人额度。</view>
+        <view class="text-[11px] text-[#CFD6E6]">该单含未回款签单，复台后保留已结签单状态（不会自动撤销签单）；如需撤签重结或恢复挂账额度，请在桌台内点击「撤销签单」。</view>
       </view>
 
       <!-- 0.9.11 #13 选中账单的开台与消费明细放上面 -->
@@ -126,13 +126,13 @@ async function onConfirm() {
     <view v-if="creditConfirmOpen && picked" class="k63-cfm-mask" data-qa="reopen-credit-confirm">
       <view class="absolute inset-0 bg-black/80" @click="creditConfirmOpen = false"></view>
       <view class="k63-cfm-card">
-        <view class="text-sm font-semibold text-[#F4F6FA]">确认反结账并撤销签单？</view>
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认复台该签单账单？</view>
         <view class="text-xs text-[#CFD6E6] leading-relaxed">
-          该单含未回款签单（{{ picked.creditSigner || '挂账员工' }} · {{ hideOrderAmt ? '--' : fmt(picked.creditAmount || picked.amount) }}），反结账将同步撤销签单并恢复挂账人额度，本单回到 {{ previewTargetNo }} 桌后需重新结账。
+          该单含未回款签单（{{ picked.creditSigner || '挂账员工' }} · {{ hideOrderAmt ? '--' : fmt(picked.creditAmount || picked.amount) }}），回到 {{ previewTargetNo }} 桌后保持已结签单状态，不会自动撤销签单；如需撤销签单恢复挂账额度或重结，请在桌内点击「撤销签单」。
         </view>
         <view class="grid grid-cols-2 gap-2.5 pt-1">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="creditConfirmOpen = false">取消</view>
-          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="reopen-credit-confirm-ok" @click="doReopenNow()">确认反结账</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="reopen-credit-confirm-ok" @click="doReopenNow()">确认复台</view>
         </view>
       </view>
     </view>

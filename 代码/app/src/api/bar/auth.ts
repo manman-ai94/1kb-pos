@@ -47,6 +47,8 @@ export interface ShopLookupResult {
 export interface MeInfo {
   shopId: number
   shopName: string
+  /** 1.6.0 #9：6 位门店企业号 */
+  shopCode?: string
   userId: number
   nickname: string
   owner: boolean
@@ -176,6 +178,7 @@ export async function loadMe() {
   meApplied = sent
   Object.assign(me, data, {
     shopName: data?.shopName || '',
+    shopCode: data?.shopCode || '',
     nickname: data?.nickname || '',
     owner: !!data?.owner,
     platform: !!data?.platform,

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { me } from '@/utils/session'
+import { loadMe } from '@/api/bar/auth'
 import {
   getDeptList,
   getStaffList,
@@ -892,68 +893,92 @@ function ensurePermittedTab() {
   }
 }
 
+let loadAllInflight: Promise<void> | null = null
 async function loadAll() {
-  ensurePermittedTab()
-  loading.value = true
-  try {
-    if (canStaffTab.value || canRoleTab.value) {
-      const [dList, sList, pList, cList, aResp] = await Promise.all([
-        getDeptList(),
-        getStaffList(),
-        getPositionList(),
-        getSimpleCategories().catch(() => cats.value),
-        canApplyTab.value ? getStaffApplyList(applyStatus.value).catch(() => null) : Promise.resolve(null),
-      ])
-      depts.value = dList || []
-      staffs.value = sList || []
-      positions.value = pList || []
-      cats.value = cList || []
-      if (aResp) {
-        applyList.value = aResp.list || []
-        applyPendingCount.value = Number(aResp.pendingCount || 0)
-        applyRejectedCount.value = Number(aResp.rejectedCount || 0)
+  if (loadAllInflight) return loadAllInflight
+  loadAllInflight = (async () => {
+    // 1.6.0 #10：冷进页/刷新场景先确保 me 与权限已拉齐，防止 canApplyTab 误判为 false 导致审批页空白
+    if (!me.loaded) {
+      try {
+        await loadMe()
+      } catch (e: any) {
+        toast((e && e.message) || '获取账号权限失败，请稍后重试')
+        return
       }
-    } else if (canApplyTab.value) {
-      // 1.4.0 #17/#19：仅含 staff_apply 权限的审批员只拉 /apply/options 与 /apply/list，0 越权 403 请求
-      const [opts, aResp] = await Promise.all([
-        getStaffApplyOptions().catch(() => ({ depts: [], positions: [] })),
-        getStaffApplyList(applyStatus.value),
-      ])
-      depts.value = ((opts && opts.depts) || []).map((d) => ({
-        id: d.id, name: d.name, parentId: 0, sort: 0, canBook: false, commissionEnabled: false,
-      }))
-      positions.value = ((opts && opts.positions) || []).map((p) => ({
-        id: p.id, name: p.name, canVoid: false, canGift: false, giftLimited: false, giftCap: null,
-        discountFloor: 100, canRefund: false, canShift: false, canCash: true,
-        canStoreWineDirect: true, canAuditWine: false, canViewAllWine: true,
-        canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false,
-        editable: false, assignable: true,
-      }))
-      staffs.value = []
-      applyList.value = (aResp && aResp.list) || []
-      applyPendingCount.value = Number((aResp && aResp.pendingCount) || 0)
-      applyRejectedCount.value = Number((aResp && aResp.rejectedCount) || 0)
     }
-    // 刷新后若原选中的职位/部门已删除，自动回落到「全部」
-    if (railId.value > 0) {
-      const exists = railMode.value === 'pos'
-        ? positions.value.some((p) => p.id === railId.value)
-        : depts.value.some((d) => d.id === railId.value)
-      if (!exists) railId.value = 0
+    ensurePermittedTab()
+    loading.value = true
+    try {
+      if (canStaffTab.value || canRoleTab.value) {
+        let applyErr: any = null
+        const [dList, sList, pList, cList, aResp] = await Promise.all([
+          getDeptList(),
+          // 1.6.0 #10：严格按 canStaffTab 隔离 getStaffList，避免仅含 role_mgr+staff_apply 的审批员 403 连坐清空审批列表
+          canStaffTab.value ? getStaffList() : Promise.resolve([] as StaffRow[]),
+          getPositionList(),
+          getSimpleCategories().catch(() => cats.value),
+          canApplyTab.value
+            ? getStaffApplyList(applyStatus.value).catch((err) => { applyErr = err; return null })
+            : Promise.resolve(null),
+        ])
+        depts.value = dList || []
+        staffs.value = sList || []
+        positions.value = pList || []
+        cats.value = cList || []
+        if (aResp) {
+          applyList.value = aResp.list || []
+          applyPendingCount.value = Number(aResp.pendingCount || 0)
+          applyRejectedCount.value = Number(aResp.rejectedCount || 0)
+        } else if (applyErr && activeTab.value === 'apply') {
+          toast((applyErr && applyErr.message) || '加载员工审批失败')
+        }
+      } else if (canApplyTab.value) {
+        // 1.4.0 #17/#19：仅含 staff_apply 权限的审批员只拉 /apply/options 与 /apply/list，0 越权 403 请求
+        const [opts, aResp] = await Promise.all([
+          getStaffApplyOptions().catch(() => ({ depts: [], positions: [] })),
+          getStaffApplyList(applyStatus.value),
+        ])
+        depts.value = ((opts && opts.depts) || []).map((d) => ({
+          id: d.id, name: d.name, parentId: 0, sort: 0, canBook: false, commissionEnabled: false,
+        }))
+        positions.value = ((opts && opts.positions) || []).map((p) => ({
+          id: p.id, name: p.name, canVoid: false, canGift: false, giftLimited: false, giftCap: null,
+          discountFloor: 100, canRefund: false, canShift: false, canCash: true,
+          canStoreWineDirect: true, canAuditWine: false, canViewAllWine: true,
+          canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false,
+          editable: false, assignable: true,
+        }))
+        staffs.value = []
+        applyList.value = (aResp && aResp.list) || []
+        applyPendingCount.value = Number((aResp && aResp.pendingCount) || 0)
+        applyRejectedCount.value = Number((aResp && aResp.rejectedCount) || 0)
+      }
+      // 刷新后若原选中的职位/部门已删除，自动回落到「全部」
+      if (railId.value > 0) {
+        const exists = railMode.value === 'pos'
+          ? positions.value.some((p) => p.id === railId.value)
+          : depts.value.some((d) => d.id === railId.value)
+        if (!exists) railId.value = 0
+      }
+      // 刷新后剔除已不可编辑或已删除的勾选 ID
+      if (batchIds.value.length) {
+        const eligible = new Set<number>(staffs.value.filter((x) => !x.owner && x.editable).map((x) => x.userId))
+        batchIds.value = batchIds.value.filter((id) => eligible.has(id))
+      }
+      if (applyBatchIds.value.length) {
+        const validApply = new Set<number>(applyList.value.filter((x) => x.editable !== false).map((x) => x.id))
+        applyBatchIds.value = applyBatchIds.value.filter((id) => validApply.has(id))
+      }
+    } catch (e: any) {
+      toast((e && e.message) || '加载员工数据失败')
+    } finally {
+      loading.value = false
     }
-    // 刷新后剔除已不可编辑或已删除的勾选 ID
-    if (batchIds.value.length) {
-      const eligible = new Set<number>(staffs.value.filter((x) => !x.owner && x.editable).map((x) => x.userId))
-      batchIds.value = batchIds.value.filter((id) => eligible.has(id))
-    }
-    if (applyBatchIds.value.length) {
-      const validApply = new Set<number>(applyList.value.filter((x) => x.editable !== false).map((x) => x.id))
-      applyBatchIds.value = applyBatchIds.value.filter((id) => validApply.has(id))
-    }
-  } catch (e: any) {
-    toast((e && e.message) || '加载员工数据失败')
+  })()
+  try {
+    await loadAllInflight
   } finally {
-    loading.value = false
+    loadAllInflight = null
   }
 }
 
@@ -2697,6 +2722,9 @@ onShow(() => {
 .st-card-list { padding: 10px 10px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 8px; }
 .st-role-scroll { flex: 1; width: 100%; }
 .st-role-list { padding: 8px 16px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 10px; }
+/* 1.6.0 #10 根治：补齐 Tab 3 员工审批列表滚动容器与列表样式，消除 height:0 高度坍缩 */
+.st-scroll { flex: 1; width: 100%; }
+.st-list { padding: 8px 16px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 10px; }
 .st-empty { padding: 48px 0; text-align: center; font-size: 12px; color: #6E7487; }
 .st-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 10px 11px; display: flex; flex-direction: column; gap: 6px; }
 .st-card-off { opacity: 0.55; }

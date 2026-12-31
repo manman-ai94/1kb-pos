@@ -1398,21 +1398,54 @@ export async function loadOrderDetailExtra(oid: string) {
 }
 
 export const methodRid = ridKeeper()
-export async function changeOrderChannel(oid: string, newCh: string, newLabel: string, payMethodId?: number) {
+export async function changeOrderChannel(oid: string, newCh: string, newLabel: string, payMethodId?: number, paymentId?: number): Promise<boolean> {
   const o: any = state.orders.find((x: any) => x.id === oid)
-  if (!o || o.reversed || live.busy) return
-  if (!payMethodId && o.channel === newCh) return
+  if (!o || o.reversed || live.busy) return false
+  if (!payMethodId && !paymentId && o.channel === newCh) return false
   live.busy = true
   try {
     const info = await Api.getPayInfo(o._orderId)
-    const got = (info.payments || []).filter((p: any) => p.status === 1 && p.method !== 4)
-    if (got.length !== 1) return showToast('这张单分了几笔收，不能整单改收款方式', true)
+    const got = (info.payments || []).filter((p: any) => p && p.status === 1 && p.method !== 4
+      && (p.netPositive != null ? !!p.netPositive : ((Number(p.amount) || 0) - (Number(p.refundedAmount) || 0)) > 0))
+    let targetPay: any = null
+    if (paymentId) {
+      targetPay = got.find((p: any) => Number(p.id) === Number(paymentId)) || null
+      if (!targetPay) {
+        showToast('未找到可修改的那笔收款记录，请刷新重试', true)
+        return false
+      }
+    } else {
+      if (got.length !== 1) {
+        showToast('该单分了多笔收款，请点选具体那笔支付方式进行更改', true)
+        return false
+      }
+      targetPay = got[0]
+    }
     const targetMethod = payMethodId ? (METHOD[newCh] || 90) : METHOD[newCh]
-    await Api.changePayMethod(got[0].id, targetMethod, methodRid.get(), payMethodId)
+    const sameAlready = targetPay.payMethodId != null
+      ? (payMethodId ? Number(targetPay.payMethodId) === Number(payMethodId) : Number(targetPay.method) === Number(targetMethod))
+      : Number(targetPay.method) === Number(targetMethod)
+    if (sameAlready) return false
+    await Api.changePayMethod(targetPay.id, targetMethod, methodRid.get(), payMethodId)
     methodRid.done()
     await refreshOrders()
+    // 1.6.0 #13：同步刷新订单详情 payDetails 与在桌批次卡，杜绝改方式后详情块残留旧支付方式名
+    await Promise.all([
+      loadOrderDetailExtra(oid).catch(() => {}),
+      refreshTables().catch(() => {}),
+    ])
     showToast(`已改为 ${newLabel} · 渠道与现金账同步修正`)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) methodRid.done(); fail(e) } finally { live.busy = false }
+    return true
+  } catch (e: any) {
+    // 确定性业务拒绝（带非 0 业务码）时清理 requestId，避免切换其他目标时撞 REQUEST_ID_REUSED；网络未知超时保留原 requestId 供重试幂等
+    if (e && (e.code === Api.REQUEST_ID_REUSED || (typeof e.code === 'number' && e.code >= 1000))) {
+      methodRid.done()
+    }
+    fail(e)
+    return false
+  } finally {
+    live.busy = false
+  }
 }
 
 export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean> {

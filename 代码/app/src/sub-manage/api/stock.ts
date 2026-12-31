@@ -261,6 +261,9 @@ export interface RecycleProductOpt {
   productName: string
   unitName: string
   recycleCommFen: number
+  categoryId?: number | null
+  categoryName?: string
+  categorySort?: number
 }
 
 export const getRecycleProducts = () => request<RecycleProductOpt[]>('GET', '/bar/wine-recycle/products')

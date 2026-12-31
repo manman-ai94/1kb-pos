@@ -15,8 +15,8 @@ export function openOrderDetailModal(oid) {
   openOverlay('OrderDetailModal', { oid, prevOverlay });
 }
 
-export function changeOrderChannel(oid, newCh, newLabel, payMethodId?) {
-  if (live.on) return L.changeOrderChannel(oid, newCh, newLabel, payMethodId);
+export function changeOrderChannel(oid, newCh, newLabel, payMethodId?, paymentId?) {
+  if (live.on) return L.changeOrderChannel(oid, newCh, newLabel, payMethodId, paymentId);
   const o = state.orders.find(x => x.id === oid);
   if (!o || o.reversed || o.channel === newCh) return;
   const oldCh = o.channel;

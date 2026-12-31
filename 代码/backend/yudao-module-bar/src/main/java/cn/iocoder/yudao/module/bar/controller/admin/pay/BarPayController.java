@@ -189,6 +189,10 @@ public class BarPayController {
         vo.setPayments(payService.getPaymentList(orderId).stream().map(p -> {
             PaymentRespVO pv = BeanUtils.toBean(p, PaymentRespVO.class);
             pv.setReceivedByName(name.apply(p.getReceivedBy()));
+            // 1.6.0 #13（L2 P1-4）：遮罩归零前固化无金额语义布尔位，确保 hideOrderAmount && canRefund 员工仍可识别有效收款并原位改渠道
+            int rawAmt = p.getAmount() == null ? 0 : p.getAmount();
+            int rawRef = p.getRefundedAmount() == null ? 0 : p.getRefundedAmount();
+            pv.setNetPositive((rawAmt - rawRef) > 0);
             return pv;
         }).toList());
         vo.setRefunds(payService.getRefundList(orderId).stream().map(r -> {
@@ -1134,6 +1138,8 @@ public class BarPayController {
         private Integer amount;
         /** 这一笔已经退回去多少 */
         private Integer refundedAmount;
+        /** 1.6.0 #13（L2 P1-4）：遮罩前固化的无金额布尔位（amount - refundedAmount > 0），避免 hideOrderAmount 员工改渠道误判 */
+        private Boolean netPositive;
         private Integer status;
         /** 扫码的：收款码那一屏点开了"结清并清台"，这一笔到账、正好收齐时顺手清台 */
         private Boolean clearTable;

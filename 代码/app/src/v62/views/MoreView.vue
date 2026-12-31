@@ -45,6 +45,20 @@ const displayName = computed(() => state.currentStaff || me.nickname || '员工'
 const avatarChar = computed(() => (displayName.value ? displayName.value.slice(0, 1) : '我'))
 const shiftName = computed(() => (state.shift && state.shift.name ? String(state.shift.name) : '当前营业班'))
 const appVersion = computed(() => getAppVersionLabel())
+// 1.6.0 #9：「我的」最上方紧凑醒目企业号 + 一键复制
+const shopCode = computed(() => (live.on ? String(me.shopCode || '').trim() : 'DEMO01'))
+
+function copyShopCode() {
+  const code = shopCode.value
+  if (!code) return
+  tapHaptic()
+  uni.setClipboardData({
+    data: code,
+    showToast: false,
+    success: () => showToast(`已复制企业号 ${code}`),
+    fail: () => showToast('复制失败，请手动抄录企业号', true),
+  })
+}
 
 const roleBadge = computed(() => {
   if (live.on) {
@@ -737,8 +751,22 @@ onUnmounted(() => {
   <view class="mine-page fade-in" data-qa="mine-view">
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="mine-body">
-        <!-- 轻顶栏：紧凑身份名片（第一行严格避让右上微信胶囊，快捷操作胶囊置下一行防 360/375px 窄屏挤压姓名） -->
+        <!-- 轻顶栏：最上方紧凑醒目企业号条 + 身份名片（均严格避让右上微信胶囊） -->
         <view class="mine-header" data-qa="mine-header">
+          <view v-if="shopCode" class="mine-code-wrap" style="padding-right:var(--cap-right, 112px)">
+            <view
+              class="mine-code-pill"
+              hover-class="k63-press"
+              :hover-stay-time="70"
+              data-qa="mine-shop-code"
+              @click="copyShopCode()"
+            >
+              <text class="mine-code-lbl">企业号</text>
+              <text class="font-mono-num mine-code-val">{{ shopCode }}</text>
+              <text class="mine-code-sep">|</text>
+              <text class="mine-code-copy">复制</text>
+            </view>
+          </view>
           <view class="mine-header-top" style="padding-right:var(--cap-right, 112px)">
             <view class="mine-avatar">
               <text class="mine-avatar-txt">{{ avatarChar }}</text>
@@ -1348,10 +1376,47 @@ onUnmounted(() => {
 .mine-header {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding-top: 2px;
   padding-bottom: 11px;
   border-bottom: 0.5px solid rgba(255, 255, 255, 0.06);
+}
+.mine-code-wrap {
+  display: flex;
+  align-items: center;
+}
+.mine-code-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(196, 37, 61, 0.15);
+  border: 0.5px solid rgba(224, 100, 120, 0.45);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+}
+.mine-code-lbl {
+  font-size: 9.5px;
+  color: #CFD6E6;
+  white-space: nowrap;
+}
+.mine-code-val {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  color: #F8FAFC;
+  white-space: nowrap;
+}
+.mine-code-sep {
+  font-size: 9.5px;
+  color: rgba(255, 255, 255, 0.22);
+}
+.mine-code-copy {
+  font-size: 10px;
+  font-weight: 600;
+  color: #FF8DA3;
+  white-space: nowrap;
 }
 .mine-header-top {
   display: flex;

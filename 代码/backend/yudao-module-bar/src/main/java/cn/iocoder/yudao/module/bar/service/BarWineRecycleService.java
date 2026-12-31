@@ -39,6 +39,8 @@ public class BarWineRecycleService {
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarCategoryMapper categoryMapper;
+    @Resource
     private BarTableMapper tableMapper;
     @Resource
     private BarPermService permService;
@@ -71,20 +73,41 @@ public class BarWineRecycleService {
         return p.isOwner() || p.isCanAdmin() || p.isCanSeeSales() || canApproveRecycle();
     }
 
-    /** Helium P1-5：供普通员工回收选酒的轻量商品列表（严禁暴露进货成本均价与全店库存估值） */
+    /** Helium P1-5 & 1.6.0 #15：供普通员工回收选酒的轻量商品列表（带分类供左分类右商品选择，严禁暴露进货成本均价与全店库存估值） */
     public List<RecycleProductOpt> listRecyclableProducts() {
-        return productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
-                        .eq(BarProductDO::getManageStock, true)
-                        .orderByAsc(BarProductDO::getSort)
-                        .orderByAsc(BarProductDO::getId))
-                .stream().map(p -> {
-                    RecycleProductOpt o = new RecycleProductOpt();
-                    o.setProductId(p.getId());
-                    o.setProductName(p.getName());
-                    o.setUnitName(StrUtil.blankToDefault(p.getUnitName(), "支"));
-                    o.setRecycleCommFen(p.getRecycleCommFen() == null ? 0 : Math.max(0, p.getRecycleCommFen()));
-                    return o;
-                }).toList();
+        List<BarCategoryDO> cats = categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>()
+                .orderByAsc(BarCategoryDO::getSort)
+                .orderByAsc(BarCategoryDO::getId));
+        Map<Long, BarCategoryDO> catMap = new HashMap<>(cats.size());
+        Map<Long, Integer> catRank = new HashMap<>(cats.size());
+        for (int i = 0; i < cats.size(); i++) {
+            BarCategoryDO c = cats.get(i);
+            if (c != null && c.getId() != null) {
+                catMap.put(c.getId(), c);
+                // 按数据库已排序列表位次固化 categorySort，避免 sort=null 分类混排时反超显式 sort 分类
+                catRank.put(c.getId(), i);
+            }
+        }
+        List<BarProductDO> prods = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                .eq(BarProductDO::getManageStock, true)
+                .orderByAsc(BarProductDO::getSort)
+                .orderByAsc(BarProductDO::getId));
+        return prods.stream().map(p -> {
+            RecycleProductOpt o = new RecycleProductOpt();
+            o.setProductId(p.getId());
+            o.setProductName(p.getName());
+            o.setUnitName(StrUtil.blankToDefault(p.getUnitName(), "支"));
+            o.setRecycleCommFen(p.getRecycleCommFen() == null ? 0 : Math.max(0, p.getRecycleCommFen()));
+            Long cid = p.getCategoryId();
+            BarCategoryDO cat = cid == null ? null : catMap.get(cid);
+            o.setCategoryId(cat != null ? cat.getId() : null);
+            o.setCategoryName(cat != null ? StrUtil.blankToDefault(cat.getName(), "未分类") : "未分类");
+            o.setCategorySort(cat != null ? catRank.getOrDefault(cat.getId(), Integer.MAX_VALUE) : Integer.MAX_VALUE);
+            return o;
+        }).sorted(Comparator
+                .comparing((RecycleProductOpt o) -> o.getCategorySort() == null ? Integer.MAX_VALUE : o.getCategorySort())
+                .thenComparing(o -> o.getCategoryId() == null ? Long.MAX_VALUE : o.getCategoryId()))
+                .toList();
     }
 
     /** 提交回收酒水（有回收审核权直接置已审；无权限置待审） */
@@ -554,6 +577,9 @@ public class BarWineRecycleService {
         private String productName;
         private String unitName;
         private Integer recycleCommFen;
+        private Long categoryId;
+        private String categoryName;
+        private Integer categorySort;
     }
 
     @Data

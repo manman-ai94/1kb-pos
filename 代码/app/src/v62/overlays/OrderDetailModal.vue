@@ -5,6 +5,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 新增「复台」按钮（附确认弹窗，调用既有 /bar/order/reopen-table）
 // - 「原位全退冲回」增加两层差异化确认弹窗（第 1 层列明各支付方式精确可退金额与渠道属性 + 存酒提醒；第 2 层高危终极确认），按退款权限显隐
 import { computed, ref, watch } from 'vue'
+import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { state as coreState, fmt, openOverlay, closeOverlay } from '../core'
 import { itemUnitQty } from '../fmt'
@@ -26,32 +27,118 @@ function goBackPrev() {
 }
 
 const o = computed<any>(() => (state.orders || []).find((x: any) => x.id === props.oid))
-const canSwitchChannel = computed(() =>
-  !!o.value && !o.value.reversed && !(o.value._refunded > 0)
-  && o.value.tag !== '签单' && o.value.tag !== '签单已作废' && o.value.tag !== '没收定金'
-  // 1.0.4 #2 (1B) + 1.3.0 Slice 3 (Helium P1-8 / Carbon P1-3)：允许纯现金单与自定义线下单原位修正，微信/支付宝/团购/会员卡/混合支付不可直接改
-  && (o.value.channel === 'cash' || o.value.channel === 'custom')
-  && (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund)),
-)
+const canSwitchChannel = computed(() => {
+  if (!o.value || o.value.reversed || (o.value._refunded > 0)) return false
+  if (o.value.tag === '签单' || o.value.tag === '签单已回' || o.value.tag === '签单已作废' || o.value.tag === '没收定金') return false
+  if (live.on && !me.owner && !((me.perms as any) && (me.perms as any).canRefund)) return false
+  // 1.6.0 #13：允许纯现金单、自定义线下单及多笔全线下单原位改渠道为现金或其他自定义方式（含扫码/会员卡/团购的仍严禁原位改）
+  if (o.value.channel === 'cash' || o.value.channel === 'custom') return true
+  const ms: number[] = Array.isArray(o.value.methods) ? o.value.methods : []
+  return ms.length > 0 && ms.every((m) => m === 3 || m === 90)
+})
 const canRefundAll = computed(() =>
   (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
   && (!live.on || totalRefundableYuan.value > 0 || hasCreditVoidLine.value || hasVoucherReleaseLine.value),
 )
 const channels = ref<{ k: string; l: string; id?: number }[]>([
-  { k: 'wx', l: '微信支付' },
-  { k: 'ali', l: '支付宝' },
   { k: 'cash', l: '现金' },
 ])
+interface OfflinePayRow {
+  id: number
+  method: number
+  payMethodId?: number | null
+  label: string
+  amountFen: number
+}
+const offlinePayments = ref<OfflinePayRow[]>([])
+const pickedPayId = ref<number>(0)
+const switchPanelOpen = ref(false)
+let switchLoadSeq = 0
+
 async function loadSwitchChannels() {
   if (!live.on) return
   const pms = await fetchPayMethods('pos_order')
   if (Array.isArray(pms)) {
-    const avail = pms.filter((x) => x.legacyMethod !== 4 && x.legacyMethod !== 5)
+    // 1.6.0 #13：目标方式严格收敛为「现金(3) + 全部已启用自定义线下方式(90)」，排除微信/支付宝/团购/会员卡
+    const avail = pms.filter((x) => x.legacyMethod === 3 || x.legacyMethod === 90 || !x.legacyMethod)
     channels.value = avail.map((pm) => ({
-      k: pm.legacyMethod === 1 ? 'wx' : pm.legacyMethod === 2 ? 'ali' : pm.legacyMethod === 3 ? 'cash' : 'custom',
+      k: pm.legacyMethod === 3 ? 'cash' : 'custom',
       l: pm.name,
       id: pm.id,
     }))
+  }
+}
+
+async function loadSwitchPayments() {
+  if (!live.on || !o.value || !o.value._orderId || !canSwitchChannel.value) {
+    offlinePayments.value = []
+    pickedPayId.value = 0
+    return
+  }
+  const seq = ++switchLoadSeq
+  try {
+    const info: any = await Api.getPayInfo(o.value._orderId)
+    if (seq !== switchLoadSeq) return
+    const list: OfflinePayRow[] = ((info && info.payments) || [])
+      .filter((p: any) => p && p.status === 1 && (p.method === 3 || p.method === 90)
+        && (p.netPositive != null ? !!p.netPositive : ((Number(p.amount) || 0) - (Number(p.refundedAmount) || 0)) > 0))
+      .map((p: any) => ({
+        id: Number(p.id),
+        method: Number(p.method),
+        payMethodId: p.payMethodId ? Number(p.payMethodId) : null,
+        label: String(p.payMethodName || (p.method === 3 ? '现金' : '自定义收款')),
+        amountFen: Math.max(0, (Number(p.amount) || 0) - (Number(p.refundedAmount) || 0)),
+      }))
+    offlinePayments.value = list
+    if (list.length === 1) {
+      pickedPayId.value = list[0].id
+    } else if (list.length > 1 && !list.some((x) => x.id === pickedPayId.value)) {
+      pickedPayId.value = list[0].id
+    } else if (!list.length) {
+      pickedPayId.value = 0
+    }
+  } catch (_) {}
+}
+
+const activeOfflinePay = computed<OfflinePayRow | null>(() => {
+  if (!offlinePayments.value.length) return null
+  return offlinePayments.value.find((p) => p.id === pickedPayId.value) || offlinePayments.value[0] || null
+})
+
+function canClickPayDetailLine(pd: any): boolean {
+  if (!canSwitchChannel.value || !pd || pd.voucher || pd.credit) return false
+  return pd.method === 3 || pd.method === 90
+}
+
+function onTapPayDetailLine(pd: any) {
+  if (!canClickPayDetailLine(pd)) return
+  switchPanelOpen.value = true
+  if (offlinePayments.value.length > 1) {
+    const match = offlinePayments.value.find((p) =>
+      (pd.payMethodId && p.payMethodId && Number(p.payMethodId) === Number(pd.payMethodId))
+      || (p.method === pd.method && p.label === pd.label),
+    )
+    if (match) pickedPayId.value = match.id
+  } else if (offlinePayments.value.length === 1) {
+    pickedPayId.value = offlinePayments.value[0].id
+  }
+}
+
+function isChannelSelected(ch: { k: string; l: string; id?: number }): boolean {
+  const cur = activeOfflinePay.value
+  if (cur) {
+    if (ch.id && cur.payMethodId) return Number(cur.payMethodId) === Number(ch.id)
+    return cur.label === ch.l
+  }
+  return !!(o.value && (o.value.realPayLabel || o.value.pay) === ch.l)
+}
+
+async function onPickSwitchChannel(ch: { k: string; l: string; id?: number }) {
+  if (!o.value) return
+  const targetPayId = activeOfflinePay.value ? activeOfflinePay.value.id : undefined
+  const changed = await changeOrderChannel(o.value.id, ch.k, ch.l, ch.id, targetPayId)
+  if (changed && live.on) {
+    await loadSwitchPayments()
   }
 }
 
@@ -64,9 +151,13 @@ watch(() => props.oid, (v) => {
   tab.value = 0
   refundStep.value = 0
   reopenAsk.value = false
+  switchPanelOpen.value = false
+  pickedPayId.value = 0
+  offlinePayments.value = []
   if (live.on && v) {
     loadOrderDetailExtra(v)
     loadSwitchChannels()
+    loadSwitchPayments()
   }
 }, { immediate: true })
 
@@ -383,15 +474,25 @@ async function confirmRefundAllFinal() {
               <view class="pt-2 border-t border-white/[0.06] flex justify-between font-semibold"><text>实结金额</text><text class="font-mono-num">{{ isOrdMasked ? '--' : fmt(o.total) }}</text></view>
             </view>
 
-            <!-- 1.5.0 #1：支付方式详情块（逐渠道净已付 + 会员本赠拆分 + 门店代金券实抵与券码；代金券严守不计实收） -->
+            <!-- 1.5.0 #1 & 1.6.0 #13：支付方式详情块（自定义/现金方式可点击直接更改为现金或其他自定义方式；代金券严守不计实收） -->
             <view v-if="payDetailLines.length" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-pay-details">
-              <view class="text-[11px] text-[#8E95A8] font-medium">支付方式详情</view>
-              <view v-for="(pd, idx) in payDetailLines" :key="'od-pd-' + idx" class="py-1 border-b border-white/[0.05] last:border-0 space-y-1">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[11px] text-[#8E95A8] font-medium">支付方式详情</text>
+                <text v-if="canSwitchChannel" class="text-[10px] text-[#CFD6E6]">点击自定义 / 现金方式可更改</text>
+              </view>
+              <view
+                v-for="(pd, idx) in payDetailLines"
+                :key="'od-pd-' + idx"
+                class="py-1 border-b border-white/[0.05] last:border-0 space-y-1"
+                :class="canClickPayDetailLine(pd) ? 'od-pd-clickable' : ''"
+                @click="onTapPayDetailLine(pd)"
+              >
                 <view class="flex items-center justify-between gap-2">
                   <view class="flex items-center gap-1.5 min-w-0">
                     <text class="text-[#F4F6FA] font-medium truncate">{{ pd.label }}</text>
                     <text v-if="pd.voucher" class="od-pill-silver shrink-0">优惠抵扣 · 不计实收</text>
                     <text v-else-if="pd.credit" class="od-pill-red shrink-0">挂账</text>
+                    <text v-else-if="canClickPayDetailLine(pd)" class="od-pd-edit-pill shrink-0" data-qa="od-pd-switch">更改 ›</text>
                   </view>
                   <text class="font-mono-num font-semibold shrink-0" :class="pd.voucher ? 'text-[#CFD6E6]' : 'text-[#F4F6FA]'">
                     {{ (pd.voucher ? '−' : '') + fmtFen(pd.amount) }}
@@ -410,11 +511,29 @@ async function confirmRefundAllFinal() {
               </view>
             </view>
 
-            <view v-if="canSwitchChannel" class="space-y-1.5">
-              <view class="text-[10px] text-[#8E93A4]">仅现金 / 自定义线下单可直接改收款方式（其余渠道请反结账或整单退款）</view>
+            <view v-if="canSwitchChannel" class="space-y-2 p-3 rounded-2xl card-metal" :class="switchPanelOpen ? 'od-switch-focus' : ''" data-qa="od-switch-panel">
+              <view class="text-[10.5px] text-[#9DA4B8]">更改收款方式（支持改为现金或其他自定义方式，其余渠道请反结账或整单退款）</view>
+              <view v-if="offlinePayments.length > 1" class="flex flex-wrap gap-1.5">
+                <view
+                  v-for="(op, opi) in offlinePayments"
+                  :key="op.id"
+                  class="px-2.5 py-1 rounded-full text-[10.5px] font-mono-num"
+                  :class="pickedPayId === op.id ? 'od-pill-red' : 'od-pill-silver'"
+                  :data-qa="'od-switch-pay-' + opi"
+                  @click="pickedPayId = op.id"
+                >第{{ opi + 1 }}笔 · {{ op.label }} {{ isOrdMasked ? '--' : fmtFen(op.amountFen) }}</view>
+              </view>
               <view v-if="!channels.length" class="text-[10.5px] text-[#6A6E80] py-1">暂无可用目标支付方式</view>
               <view v-else class="flex flex-wrap gap-2 text-xs">
-                <view v-for="ch in channels" :key="(ch.id || ch.k) + '-' + ch.l" class="as-btn px-3.5 py-2 rounded-full text-center" style="min-width:74px;flex:1 0 28%;" :class="(o.realPayLabel || o.pay) === ch.l ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l, ch.id)">{{ ch.l }}</view>
+                <view
+                  v-for="ch in channels"
+                  :key="(ch.id || ch.k) + '-' + ch.l"
+                  class="as-btn px-3.5 py-2 rounded-full text-center"
+                  style="min-width:74px;flex:1 0 28%;"
+                  :class="isChannelSelected(ch) ? 'btn-silver' : 'btn-dark'"
+                  :data-qa="'od-switch-ch-' + (ch.id || ch.k)"
+                  @click="onPickSwitchChannel(ch)"
+                >{{ ch.l }}</view>
               </view>
             </view>
 
@@ -519,6 +638,26 @@ async function confirmRefundAllFinal() {
   background: rgba(255, 255, 255, 0.10);
   color: #CFD6E6;
   font-size: 10px;
+}
+.od-pd-clickable {
+  border-radius: 10px;
+  padding-left: 6px;
+  padding-right: 6px;
+  margin-left: -6px;
+  margin-right: -6px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.od-pd-edit-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(196, 37, 61, 0.18);
+  border: 0.5px solid rgba(224, 100, 120, 0.42);
+  color: #FF8DA3;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.od-switch-focus {
+  border-color: rgba(224, 100, 120, 0.42);
 }
 .od-btn-reopen {
   background: rgba(207, 214, 230, 0.12);

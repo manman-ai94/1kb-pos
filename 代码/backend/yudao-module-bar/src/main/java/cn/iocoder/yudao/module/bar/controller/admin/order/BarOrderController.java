@@ -1156,13 +1156,22 @@ public class BarOrderController {
         Map<Long, String> memberCoupons = giftItemIds.isEmpty() ? Map.of() : memberCouponService.codesByUsedItemIds(giftItemIds);
         Map<Long, String> unitByProduct = productUnitMap(all.stream().map(BarOrderItemDO::getProductId).toList());
         Map<Long, String> unitBySku = skuUnitMap(all.stream().map(BarOrderItemDO::getSkuId).toList());
-        // 1.5.0 #1 + 1.5.3 #4（Helium/Carbon P1-4）：统计每个订单走整单合付的有效批次集合、每行商品折后净额映射与每批次未标按品付常规商品净额
+        // 1.5.0 #1 + 1.5.3 #4 + 1.6.0 #11（L2 P1-1/P1-2）：统计每个订单走整单合付的有效批次集合、每行商品折后净额映射、
+        // 代金券常规净额映射（仅 KIND_NORMAL）与整单实付分摊权重映射（含未核券 KIND_SET，严格剔除 prepayCanceled 已取消批次）
+        Set<Long> canceledBatchIds = new HashSet<>();
+        for (BarOrderBatchDO b : batches) {
+            if (b != null && b.getId() != null && Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                canceledBatchIds.add(b.getId());
+            }
+        }
         Map<Long, Set<Long>> wholePayBatchIdsByOrder = new HashMap<>();
         Map<Long, Long> itemNetById = new HashMap<>();
         Map<Long, Long> batchUnmarkedNormalNetByBatchId = new HashMap<>();
+        Map<Long, Long> batchUnmarkedPayWeightByBatchId = new HashMap<>();
         if (payCtx != null) {
             for (BarOrderItemDO it : all) {
                 if (it == null || it.getId() == null) continue;
+                if (it.getBatchId() != null && canceledBatchIds.contains(it.getBatchId())) continue;
                 int kind = BarOrderItemDO.kindOf(it.getKind());
                 if (kind == BarOrderItemDO.KIND_IN_SET) continue;
                 int left = Math.max(0, (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()));
@@ -1176,8 +1185,17 @@ public class BarOrderController {
                                 - (it.getPromoOff() == null ? 0L : it.getPromoOff())
                                 - (it.getMemberPriceOff() == null ? 0L : it.getMemberPriceOff()));
                 itemNetById.put(it.getId(), lineNet);
-                if (kind == BarOrderItemDO.KIND_NORMAL && it.getBatchId() != null && !Boolean.TRUE.equals(it.getPaidMark())) {
-                    batchUnmarkedNormalNetByBatchId.merge(it.getBatchId(), lineNet, Long::sum);
+                if (it.getBatchId() != null) {
+                    if (kind == BarOrderItemDO.KIND_NORMAL && !Boolean.TRUE.equals(it.getPaidMark())) {
+                        batchUnmarkedNormalNetByBatchId.merge(it.getBatchId(), lineNet, Long::sum);
+                        batchUnmarkedPayWeightByBatchId.merge(it.getBatchId(), lineNet, Long::sum);
+                    } else if (kind == BarOrderItemDO.KIND_SET) {
+                        int usedC = Math.min(charged, coupons.getOrDefault(it.getId(), 0));
+                        if (charged > usedC) {
+                            long unredeemedSetNet = Math.multiplyExact((long) unit, (long) (charged - usedC));
+                            batchUnmarkedPayWeightByBatchId.merge(it.getBatchId(), unredeemedSetNet, Long::sum);
+                        }
+                    }
                 }
             }
             for (BarOrderBatchDO b : batches) {
@@ -1208,7 +1226,23 @@ public class BarOrderController {
                 }
             }
         }
-        return batches.stream().map(batch -> {
+        // 1.6.0 #11：两阶段构造 BatchRespVO，先识别独立代金券全覆批次，再按剩余整单合付批次精确核算每批 paidAmount（抹零/折扣/多批合付零重复计算、零舍入漂移）
+        record BatchDraft(
+                BarOrderBatchDO batch,
+                BatchRespVO vo,
+                BarOrderDO order,
+                boolean orderPaid,
+                boolean batchSettled,
+                boolean hasAnyCharged,
+                boolean allChargedDirectlyMarked,
+                Set<Long> batchItemIds,
+                LinkedHashSet<String> methodLabels,
+                int rawPaidSum,
+                BatchPayBuild preScopedBuild
+        ) {}
+        List<BatchDraft> drafts = new ArrayList<>(batches.size());
+        Map<Long, Set<Long>> scopedCoveredBatchIdsByOrder = new HashMap<>();
+        for (BarOrderBatchDO batch : batches) {
             BatchRespVO vo = BeanUtils.toBean(batch, BatchRespVO.class);
             vo.setMade(Boolean.TRUE.equals(batch.getMade()));
             vo.setBackfill(Boolean.TRUE.equals(batch.getBackfill()));
@@ -1278,24 +1312,81 @@ public class BarOrderController {
             }
             vo.setPaidAmount(paidSum);
             vo.setUnpaidAmount(unpaidSum);
-            if (payCtx != null && hasAnyCharged && !Boolean.TRUE.equals(batch.getPrepayCanceled())) {
+            vo.setItems(bItems.stream()
+                    .map(i -> toItemVO(i, coupons, couponCodesMap, pendingByItem, paidMethods, memberCoupons, names, unitByProduct, unitBySku)).toList());
+            BatchPayBuild preScoped = null;
+            if (payCtx != null && hasAnyCharged && !Boolean.TRUE.equals(batch.getPrepayCanceled())
+                    && (orderPaid || batchSettled) && !allChargedDirectlyMarked) {
                 Set<Long> orderWholeBatchIds = wholePayBatchIdsByOrder.getOrDefault(batch.getOrderId(), Set.of());
-                BatchPayBuild bpb = buildBatchPayDetails(order, batch.getOrderId(), batch.getId(), batchItemIds,
-                        orderPaid || batchSettled, allChargedDirectlyMarked,
-                        orderWholeBatchIds, itemNetById, batchUnmarkedNormalNetByBatchId, payCtx);
+                BatchPayBuild candidate = buildBatchPayDetails(order, batch.getOrderId(), batch.getId(), batchItemIds,
+                        true, false, orderWholeBatchIds, orderWholeBatchIds, canceledBatchIds,
+                        itemNetById, batchUnmarkedNormalNetByBatchId, payCtx);
+                if (candidate.scopedCovered()) {
+                    preScoped = candidate;
+                    if (batch.getId() != null) {
+                        scopedCoveredBatchIdsByOrder.computeIfAbsent(batch.getOrderId(), k -> new LinkedHashSet<>()).add(batch.getId());
+                    }
+                }
+            }
+            drafts.add(new BatchDraft(batch, vo, order, orderPaid, batchSettled, hasAnyCharged,
+                    allChargedDirectlyMarked, batchItemIds, methodLabels, paidSum, preScoped));
+        }
+
+        List<BatchRespVO> result = new ArrayList<>(drafts.size());
+        for (BatchDraft d : drafts) {
+            BarOrderBatchDO batch = d.batch();
+            BatchRespVO vo = d.vo();
+            if (payCtx != null && d.hasAnyCharged() && !Boolean.TRUE.equals(batch.getPrepayCanceled())) {
+                Set<Long> orderWholeBatchIds = wholePayBatchIdsByOrder.getOrDefault(batch.getOrderId(), Set.of());
+                Set<Long> scopedCovered = scopedCoveredBatchIdsByOrder.getOrDefault(batch.getOrderId(), Set.of());
+                Set<Long> remainingWholeBatchIds = new LinkedHashSet<>();
+                for (Long bid : orderWholeBatchIds) {
+                    if (!scopedCovered.contains(bid)) {
+                        remainingWholeBatchIds.add(bid);
+                    }
+                }
+                BatchPayBuild bpb = d.preScopedBuild() != null
+                        ? d.preScopedBuild()
+                        : buildBatchPayDetails(d.order(), batch.getOrderId(), batch.getId(), d.batchItemIds(),
+                                d.orderPaid() || d.batchSettled(), d.allChargedDirectlyMarked(),
+                                orderWholeBatchIds, remainingWholeBatchIds, canceledBatchIds,
+                                itemNetById, batchUnmarkedNormalNetByBatchId, payCtx);
                 vo.setPayDetails(bpb.details());
                 vo.setWholeOrderPay(bpb.wholeOrderPay());
                 String sumLbl = summarizePayDetails(bpb.details());
-                vo.setPaidMethodSummary(sumLbl != null ? sumLbl : (methodLabels.isEmpty() ? null : String.join("+", methodLabels)));
+                vo.setPaidMethodSummary(sumLbl != null ? sumLbl : (d.methodLabels().isEmpty() ? null : String.join("+", d.methodLabels())));
+                // 1.6.0 #11（L2 P1-1/P2-2）：已结批次/已付按品批次的 paidAmount 严格对齐对应支付方式的实际付款金额（抹零/折扣/0元减免/直付全退归零/含未核券团购多批合付分摊）
+                int detailTotalFen = sumPayDetailAmounts(bpb.details());
+                if (d.allChargedDirectlyMarked()) {
+                    vo.setPaidAmount(detailTotalFen);
+                } else if (d.orderPaid() || d.batchSettled()) {
+                    if (bpb.scopedCovered()) {
+                        if (bpb.scopedBatchUnion().size() <= 1) {
+                            vo.setPaidAmount(detailTotalFen);
+                        } else {
+                            int share = allocateFenByWeight(bpb.scopedVoucherSum(), bpb.scopedBatchUnion(),
+                                    batchUnmarkedNormalNetByBatchId, batch.getId());
+                            vo.setPaidAmount(bpb.directPaySum() + share);
+                        }
+                    } else if (!bpb.wholeOrderPay()) {
+                        vo.setPaidAmount(detailTotalFen);
+                    } else {
+                        int sharedPool = Math.max(0, detailTotalFen - bpb.directPaySum());
+                        int share = allocateFenByWeight(sharedPool, remainingWholeBatchIds,
+                                batchUnmarkedPayWeightByBatchId, batch.getId());
+                        vo.setPaidAmount(bpb.directPaySum() + share);
+                    }
+                } else if (!bpb.details().isEmpty()) {
+                    vo.setPaidAmount(detailTotalFen);
+                }
             } else {
                 vo.setPayDetails(List.of());
                 vo.setWholeOrderPay(false);
-                vo.setPaidMethodSummary(methodLabels.isEmpty() ? null : String.join("+", methodLabels));
+                vo.setPaidMethodSummary(d.methodLabels().isEmpty() ? null : String.join("+", d.methodLabels()));
             }
-            vo.setItems(bItems.stream()
-                    .map(i -> toItemVO(i, coupons, couponCodesMap, pendingByItem, paidMethods, memberCoupons, names, unitByProduct, unitBySku)).toList());
-            return vo;
-        }).toList();
+            result.add(vo);
+        }
+        return result;
     }
 
     /** 1.5.0 #1：单次批量预取多张订单的收款流水、会员本赠净拆、已核销门店代金券与未回签单（0 N+1） */
@@ -1317,7 +1408,82 @@ public class BarOrderController {
         }
     }
 
-    private record BatchPayBuild(List<PayDetailLineVO> details, boolean wholeOrderPay) {}
+    private record BatchPayBuild(
+            List<PayDetailLineVO> details,
+            boolean wholeOrderPay,
+            boolean scopedCovered,
+            int directPaySum,
+            int scopedVoucherSum,
+            Set<Long> scopedBatchUnion
+    ) {}
+
+    private static int sumPayDetailAmounts(List<PayDetailLineVO> details) {
+        if (details == null || details.isEmpty()) {
+            return 0;
+        }
+        int sum = 0;
+        for (PayDetailLineVO d : details) {
+            if (d != null && d.getAmount() != null) {
+                sum += Math.max(0, d.getAmount());
+            }
+        }
+        return sum;
+    }
+
+    /** 1.6.0 #11：最大余数法整数分确定性分摊（按 batchId 升序破平），确保多批次合付总额 100% 守恒、零舍入漂移 */
+    private static int allocateFenByWeight(int totalFen, Set<Long> groupBatchIds,
+                                           Map<Long, Long> weightByBatchId, Long targetBatchId) {
+        if (totalFen <= 0 || groupBatchIds == null || groupBatchIds.isEmpty() || targetBatchId == null
+                || !groupBatchIds.contains(targetBatchId)) {
+            return 0;
+        }
+        List<Long> ids = groupBatchIds.stream().filter(Objects::nonNull).sorted().toList();
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        if (ids.size() == 1) {
+            return ids.get(0).equals(targetBatchId) ? totalFen : 0;
+        }
+        int n = ids.size();
+        long[] weights = new long[n];
+        long weightSum = 0L;
+        for (int i = 0; i < n; i++) {
+            long w = Math.max(0L, weightByBatchId.getOrDefault(ids.get(i), 0L));
+            weights[i] = w;
+            weightSum += w;
+        }
+        if (weightSum <= 0L) {
+            Arrays.fill(weights, 1L);
+            weightSum = n;
+        }
+        long[] floors = new long[n];
+        long[] rems = new long[n];
+        long floorSum = 0L;
+        for (int i = 0; i < n; i++) {
+            long num = (long) totalFen * weights[i];
+            floors[i] = num / weightSum;
+            rems[i] = num % weightSum;
+            floorSum += floors[i];
+        }
+        int remain = (int) Math.max(0L, (long) totalFen - floorSum);
+        if (remain > 0) {
+            Integer[] idx = new Integer[n];
+            for (int i = 0; i < n; i++) idx[i] = i;
+            Arrays.sort(idx, (a, b) -> {
+                int cmp = Long.compare(rems[b], rems[a]);
+                return cmp != 0 ? cmp : Long.compare(ids.get(a), ids.get(b));
+            });
+            for (int k = 0; k < Math.min(remain, n); k++) {
+                floors[idx[k]]++;
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            if (ids.get(i).equals(targetBatchId)) {
+                return (int) floors[i];
+            }
+        }
+        return 0;
+    }
 
     private OrderPayContext loadOrderPayContext(Collection<Long> orderIds, Map<Long, Integer> preloadedCredits) {
         if (orderIds == null || orderIds.isEmpty()) {
@@ -1352,10 +1518,11 @@ public class BarOrderController {
     }
 
     private BatchPayBuild buildBatchPayDetails(BarOrderDO order, Long orderId, Long batchId, Set<Long> batchItemIds, boolean batchSettledOrOrderPaid,
-                                               boolean allChargedDirectlyMarked, Set<Long> orderWholeBatchIds,
+                                               boolean allChargedDirectlyMarked, Set<Long> orderWholeBatchIds, Set<Long> remainingWholeBatchIds,
+                                               Set<Long> canceledBatchIds,
                                                Map<Long, Long> itemNetById, Map<Long, Long> batchUnmarkedNormalNetByBatchId,
                                                OrderPayContext ctx) {
-        boolean multiWholeBatches = orderWholeBatchIds != null && orderWholeBatchIds.size() > 1;
+        boolean multiWholeBatches = remainingWholeBatchIds != null && remainingWholeBatchIds.size() > 1;
         List<BarPaymentDO> allPays = ctx.paymentsByOrder().getOrDefault(orderId, List.of());
         List<BarPaymentDO> directPays = new ArrayList<>();
         Map<Long, Integer> directAllocByPayId = new HashMap<>();
@@ -1383,9 +1550,11 @@ public class BarOrderController {
                 wholePaysNetSum += net;
             }
         }
+        int directPaySum = directPays.isEmpty() ? 0
+                : sumPayDetailAmounts(aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), List.of(), 0));
         if (allChargedDirectlyMarked && !directPays.isEmpty()) {
             List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), List.of(), 0);
-            return new BatchPayBuild(lines, false);
+            return new BatchPayBuild(lines, false, false, directPaySum, 0, Set.of());
         }
         if (batchSettledOrOrderPaid) {
             // 1.5.3 #4（Helium/Carbon P1-4）：按 usedBatchIds 精确隔离各批次代金券归属（历史空值回退整单）；
@@ -1396,7 +1565,7 @@ public class BarOrderController {
                     ctx.vouchersByOrder().getOrDefault(orderId, List.of());
             List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult> batchVouchers = new ArrayList<>();
             long scopedVoucherSum = 0L;
-            Set<Long> scopedBatchUnion = new HashSet<>();
+            Set<Long> scopedBatchUnion = new LinkedHashSet<>();
             for (cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult v : allOrderVouchers) {
                 List<Long> scope = v.usedBatchIds();
                 if (scope == null || scope.isEmpty()) {
@@ -1404,7 +1573,11 @@ public class BarOrderController {
                 } else if (batchId != null && scope.contains(batchId)) {
                     batchVouchers.add(v);
                     scopedVoucherSum += Math.max(0, v.actualDiscount());
-                    scopedBatchUnion.addAll(scope);
+                    for (Long sbid : scope) {
+                        if (sbid != null && (canceledBatchIds == null || !canceledBatchIds.contains(sbid))) {
+                            scopedBatchUnion.add(sbid);
+                        }
+                    }
                 }
             }
             long scopedTargetNet = 0L;
@@ -1440,20 +1613,20 @@ public class BarOrderController {
                     && (wholeAndCreditSum == 0L || hasOtherWholeBatch);
             if (fullyCoveredByScopedVouchers) {
                 List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), batchVouchers, 0);
-                return new BatchPayBuild(lines, scopedBatchUnion.size() > 1);
+                return new BatchPayBuild(lines, scopedBatchUnion.size() > 1, true, directPaySum, (int) Math.min(Integer.MAX_VALUE, scopedVoucherSum), scopedBatchUnion);
             }
             List<BarPaymentDO> combined = new ArrayList<>(directPays);
             combined.addAll(wholePays);
             List<PayDetailLineVO> lines = aggregatePayDetails(combined, directAllocByPayId, ctx.memberSplitByPayId(), batchVouchers, credit);
             boolean isWhole = multiWholeBatches && (!wholePays.isEmpty() || !batchVouchers.isEmpty() || credit > 0);
-            return new BatchPayBuild(lines, isWhole);
+            return new BatchPayBuild(lines, isWhole, false, directPaySum, 0, Set.of());
         }
         // 未结批次但有部分按品付/团购核销
         if (!directPays.isEmpty()) {
             List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), List.of(), 0);
-            return new BatchPayBuild(lines, false);
+            return new BatchPayBuild(lines, false, false, directPaySum, 0, Set.of());
         }
-        return new BatchPayBuild(List.of(), false);
+        return new BatchPayBuild(List.of(), false, false, 0, 0, Set.of());
     }
 
     private static List<PayDetailLineVO> aggregatePayDetails(

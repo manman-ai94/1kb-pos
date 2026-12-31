@@ -1742,7 +1742,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <view class="k63-td-top-btn" data-qa="td-move" @click="openTargetTablePicker('transfer')">转台</view>
             <view class="k63-td-top-btn" data-qa="td-split" @click="addSubBill()">拼台</view>
             <view class="k63-td-top-btn" data-qa="td-merge" @click="openTargetTablePicker('merge')">并台</view>
-            <view v-if="!t.isSubCard" class="k63-td-top-btn" data-qa="td-reopen" @click="openReopenTableModal(t.id)">反结账</view>
+            <view v-if="!t.isSubCard" class="k63-td-top-btn" data-qa="td-reopen" @click="openReopenTableModal(t.id)">复台</view>
           </view>
         </view>
 
@@ -1970,7 +1970,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     <text class="k63-td-staff-tap">经手 <text class="k63-td-comm-who">{{ tp.staff || activeTurnBill.staff || '自来客' }}</text></text>
                     <view class="k63-td-bsum font-mono-num">
                       <text class="k63-td-chtag">{{ tp.undone ? '已撤销' : (tp.pay || '已付') }}</text>
-                      <text class="k63-td-chamt" :class="tp.undone ? 'k63-bname-void' : ''">{{ fmtMoney2(tp.amount) }}</text>
+                      <text class="k63-td-chamt" :class="tp.undone ? 'k63-bname-void' : ''">{{ hideTopupAmt ? '--' : fmtMoney2(tp.amount) }}</text>
                     </view>
                   </view>
                 </view>
@@ -2126,7 +2126,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <view v-else class="k63-td-bsum font-mono-num">
                     <view class="k63-td-chdot" :class="c.payDotCls"></view>
                     <text class="k63-td-chtag" data-qa="td-batch-paid-label">{{ c.payLabel }}</text>
-                    <text class="k63-td-chamt">{{ hideOrderAmt ? '--' : fmtMoney2(c.total) }}</text>
+                    <text class="k63-td-chamt" data-qa="td-batch-paid-amt">{{ hideOrderAmt ? '--' : fmtMoney2(c.paidAmt != null ? c.paidAmt : c.total) }}</text>
                   </view>
                 </view>
               </view>

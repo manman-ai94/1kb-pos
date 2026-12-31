@@ -965,7 +965,7 @@ export async function commitReopenTable(orderId: number, tid: string) {
     const isCreditLanded = !!(landed && landed.subBills && landed.subBills[0] && (landed.subBills[0] as any)._hasCredit)
     showToast(isCreditLanded
       ? (res.spawnedTemp ? `原桌已占 · 已复台至临时桌「${showName}」（已结签单）` : `${showName} 复台成功（已结签单）`)
-      : (res.spawnedTemp ? `原桌已占 · 已反结账至临时桌「${showName}」` : `${showName} 反结账成功`))
+      : (res.spawnedTemp ? `原桌已占 · 已复台至临时桌「${showName}」` : `${showName} 反结账成功`))
   } catch (e) {
     fail(e)
     refreshTables().catch(() => {})

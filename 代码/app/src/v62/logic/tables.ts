@@ -827,7 +827,9 @@ export async function openReopenTableModal(tid) {
       }));
   }
   if (!candidates.length) {
-    showToast(`${tid} 当营业日没有可反结账账单`, true);
+    const srcTbl = (state.tables || []).find(x => x.id === tid);
+    const isOcc = !!(srcTbl && srcTbl.status !== 'empty');
+    showToast(`${tid} 当营业日没有可${isOcc ? '复台' : '反结账'}账单`, true);
     return;
   }
   openOverlay('ReopenTableModal', { tid, candidates });
