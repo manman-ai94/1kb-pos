@@ -1,9 +1,10 @@
 // 【v62 真数据层 · 会员储值】查卡、建卡充值、扣卡结账、充值流水和撤回。
+import { watch } from 'vue'
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
-import { ridKeeper } from '@/utils/rid'
+import { ridKeeper, buildMemberPayRidSig } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay, activeSubBill } from '../core'
-import { K, LABEL, METHOD, fail, fen, hhmmOn, live, yuan } from './shared'
+import { K, LABEL, METHOD, fail, fen, hhmmOn, live, onLeaveLive, yuan } from './shared'
 import { refreshTables } from './tables'
 import { P, afterMoney, checkoutLost, collect, collectFor, finishQuickCheckout, isFakePayEnabled, leaveLostCheckout, linkRid, loadPay, overDeposit, payRid, syncCheckoutAfterFail } from './orders'
 import { loadTeamRank, refreshBoard } from './board'
@@ -321,6 +322,10 @@ function hasForbiddenUnpaidItem(tid: string): boolean {
 }
 
 export const memberRid = ridKeeper()
+export { buildMemberPayRidSig }
+onLeaveLive(() => memberRid.done())
+watch(() => P.orderId, () => memberRid.done())
+
 export async function memberPayNow(cardId: number, amountYuan: number, smsCode?: string, fromPrincipalYuan?: number, fromGiftYuan?: number) {
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
@@ -330,9 +335,6 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
   const amountFen = fen(amountYuan)
   const fromPFen = fromPrincipalYuan != null ? fen(fromPrincipalYuan) : undefined
   const fromGFen = fromGiftYuan != null ? fen(fromGiftYuan) : undefined
-  const p = fromPFen != null ? fromPFen : ''
-  const g = fromGFen != null ? fromGFen : ''
-  const ridSig = `${cardId}:${amountFen}:${p}:${g}`
   // Carbon P0-7：非按品分账时，仅当“本次扣款足以结清全部剩余待付 且 全部未付明细不含 B3 禁卡品”才走 keepOpenItems 标已付留桌；
   // 混单部分扣卡走整单 memberPay（不传 itemIds），天然保持 STATUS_OPEN 在座并执行整单 4 桶求解
   const canKeepOpenFull = !isSplit
@@ -340,6 +342,7 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
     && amountFen >= ((P.info && P.info.normalDue) || 0)
     && !hasForbiddenUnpaidItem(tid)
   const keepOpenItems = isSplit ? unpaidNormalItemIds(tid, true) : (canKeepOpenFull ? unpaidNormalItemIds(tid, false) : [])
+  const ridSig = buildMemberPayRidSig(P.orderId, cardId, amountFen, fromPFen, fromGFen, autoClear, keepOpenItems)
   live.busy = true
   try {
     if (keepOpenItems.length > 0) {

@@ -2485,6 +2485,8 @@ public class BarOrderController {
         private Integer promoOff;
         /** 谁点的。客人自己扫码点的是空 */
         private Long orderedBy;
+        /** 1.5.0 L3+ P2-B：下单时是否计入点单业绩快照（默认 true，供前端改下单人确认卡 0 分对齐后端口径） */
+        private Boolean countOrderPerf;
         /** 1.1.2 #10：促销员 userId 与姓名快照（可空） */
         private Long promoterId;
         private String promoterName;

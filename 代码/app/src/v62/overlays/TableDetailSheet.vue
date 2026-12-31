@@ -229,6 +229,55 @@ const orderedByChoices = computed<StaffChoice[]>(() => {
 })
 const filteredOrderedByChoices = computed<StaffChoice[]>(() => filterStaffChoices(orderedByChoices.value, staffFilterQuery.value))
 
+/** 1.5.0 L3+ P1-E：判断本轮批次是否已结清/已付（含 STATUS_PAID、clearReady、batch.settledMark、按品 paidMark 或团购已核券），非管理员一律拦截 */
+function isBatchPaidOrSettled(c: BatchCard): boolean {
+  if (!c) return false
+  if (sb.value && (sb.value._settled || sb.value._clearReady)) return true
+  const allItems: any[] = (sb.value && sb.value.items) || []
+  const sameBatch = c.batchId != null ? allItems.filter((it: any) => it && it._batchId === c.batchId) : (c.items || [])
+  return sameBatch.some((it: any) =>
+    !!it._batchSettled || !!it.paidOnline || (!!it.isGroupPkg && Number(it._couponCount || 0) > 0),
+  )
+}
+
+/** 1.5.0 L3+ P1-E / P2-B：纯整数分汇总本 batchId 全量受影响点单业绩（跨消费+赠送页签，对齐 BarOrderService / BarWaiterPerfService，严禁因 isGiftBatch 显示 ¥0.00） */
+function batchOrderPerfFen(c: BatchCard | null | undefined): number {
+  if (!c) return 0
+  const allItems: any[] = (sb.value && sb.value.items) || []
+  const sameBatch = c.batchId != null ? allItems.filter((it: any) => it && it._batchId === c.batchId) : (c.items || [])
+  if (sameBatch.some((it: any) => it && !it.voided && it._prepayPending)) return 0
+  let sumFen = 0
+  for (const it of sameBatch) {
+    if (!it || it.gifted || it.voided || it._wine) continue
+    if (it._countOrderPerf === false) continue
+    const qty = Math.max(0, Math.round(Number(it.qty) || 0))
+    if (qty <= 0) continue
+    const unitFen = it._unitPriceFen != null ? Math.max(0, Math.round(Number(it._unitPriceFen) || 0)) : Math.max(0, Math.round((Number(it.price) || 0) * 100))
+    const rawFen = unitFen * qty
+    if (it.isGroupPkg) {
+      sumFen += rawFen
+    } else {
+      const promoOff = Math.max(0, Math.min(Math.round(Number(it._promoOff) || 0), rawFen))
+      const memberOff = Math.max(0, Math.min(Math.round(Number(it._memberPriceOff) || 0), Math.max(0, rawFen - promoOff)))
+      sumFen += Math.max(0, rawFen - promoOff - memberOff)
+    }
+  }
+  return sumFen
+}
+
+function fmtFenYuan2(fenVal: number): string {
+  const n = Math.round(Number(fenVal) || 0)
+  const sign = n < 0 ? '-' : ''
+  const abs = Math.abs(n)
+  const y = Math.floor(abs / 100)
+  const f = String(abs % 100).padStart(2, '0')
+  return `${sign}¥${y}.${f}`
+}
+
+const confirmOrderedByPerfFen = computed<number>(() =>
+  confirmOrderedBy.value ? batchOrderPerfFen(confirmOrderedBy.value.batch) : 0,
+)
+
 function canEditOrderedBy(c: BatchCard): boolean {
   if (!c || c.selfOrder) return false
   if (liveOn.on && !c.batchId) return false
@@ -236,8 +285,8 @@ function canEditOrderedBy(c: BatchCard): boolean {
   const perms: any = me.perms || {}
   if ((me as any).readOnly || perms.readOnly) return false
   if (me.owner || perms.owner || perms.canAdmin) return true
-  // P1-2 / UX-5：普通员工不可改 STATUS_PAID 已结单批次，仅可改本人 STATUS_OPEN 未日结批次
-  if (sb.value && sb.value._settled) return false
+  // P1-2 / P1-E / UX-5：普通员工不可改已结单或已付批次（含默认留桌下按品已付/代金券抵清/团购已核批次），仅可改本人未付 STATUS_OPEN 未日结批次
+  if (isBatchPaidOrSettled(c)) return false
   return !!(c.orderedById && Number(c.orderedById) === Number((me as any).userId))
 }
 
@@ -248,8 +297,8 @@ function openOrderedByFilter(c: BatchCard) {
     return
   }
   if (!canEditOrderedBy(c)) {
-    const isSettled = !!(sb.value && sb.value._settled)
-    showToast(isSettled ? '已结订单仅店主或管理员可修改下单人' : '仅本人或管理员可修改该轮下单人', true)
+    const isPaid = isBatchPaidOrSettled(c)
+    showToast(isPaid ? '已结/已付批次仅店主或管理员可修改下单人' : '仅本人或管理员可修改该轮下单人', true)
     return
   }
   editingOrderedByBatch.value = c
@@ -2622,7 +2671,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <view class="flex justify-between"><text class="text-[#8E95A8]">新下单人</text><text class="text-[#F4F6FA] font-medium">{{ confirmOrderedBy.staff.name }}</text></view>
         </view>
         <view class="text-xs text-[#E5687D] font-medium leading-relaxed font-mono-num" data-qa="td-ordered-by-confirm-msg">
-          本轮点单业绩 {{ confirmOrderedBy.batch.isGiftBatch ? '¥0.00' : (hideOrderAmt ? '--' : fmtMoney2(confirmOrderedBy.batch.total)) }} 将转给 {{ confirmOrderedBy.staff.name }}
+          本轮点单业绩 {{ hideOrderAmt ? '--' : fmtFenYuan2(confirmOrderedByPerfFen) }} 将转给 {{ confirmOrderedBy.staff.name }}
         </view>
         <view class="text-[11px] text-[#9DA4B8] leading-relaxed">
           修改下单人将同步调整本轮点单业绩与单品固定提成归属（不改整桌营销归属），请核对后再确认。

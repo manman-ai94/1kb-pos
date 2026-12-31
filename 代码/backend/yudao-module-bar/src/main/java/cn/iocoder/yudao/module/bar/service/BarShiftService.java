@@ -205,37 +205,30 @@ public class BarShiftService {
         if (floatAmount != null && amount != fixed) {
             permService.requireCash("修改开班备用金");
         }
-        // 1.5.0 Slice 4（L3 双红队 P0-2）+ L3+ P1-1：在事务外获取单店 EOD 互斥锁（Redis 优先，异常降级 MySQL GET_LOCK），
-        // 内部以 ISOLATION_READ_COMMITTED 单连接完成 bizDate 判定与插入提交后再释锁，彻底消除 Write Skew 与 Redis 抖动阻断
+        // 1.5.0 Slice 4（L3 双红队 P0-2）+ L3+ P1-1 / P1-B / P1-C：
+        // 通过单连接 executeInRcTxWithShiftOpenEodLock（Redis 外层排队 + 事务单连接 MySQL GET_LOCK，COMMIT 后释锁）
+        // 完成 bizDate 判定与插入，彻底消除 Write Skew、双连接池饥饿死锁与 Redis/DB 双脑
         Long tenantId = TenantContextHolder.getTenantId();
-        BarDailyCloseService.EodLock eodLock = dailyCloseService.acquireEodLockForShiftOpen(tenantId);
-        if (eodLock == null) {
-            throw exception(SHIFT_BUSY);
-        }
-        try {
-            return rcTx.execute(tx -> {
-                LocalDateTime now = LocalDateTime.now();
-                BarShiftDO shift = new BarShiftDO();
-                shift.setStatus(BarShiftDO.STATUS_OPEN);
-                shift.setOpenKey(1);
-                shift.setFloatAmount(amount);
-                shift.setAutoOpened(false);
-                shift.setOpenedBy(SecurityFrameworkUtils.getLoginUserId());
-                shift.setOpenedAt(now);
-                shift.setBizDate(bizDayService.resolveBizDateForNewShiftLocked(tenantId, now));
-                try {
-                    shiftMapper.insert(shift);
-                } catch (DuplicateKeyException e) {
-                    throw exception(SHIFT_ALREADY_OPEN);
-                }
-                if (amount != fixed) {
-                    logChange(shift.getId(), BarShiftChangeLogDO.FIELD_FLOAT, BarShiftChangeLogDO.STAGE_OPEN, fixed, amount, now);
-                }
-                return shift.getId();
-            });
-        } finally {
-            dailyCloseService.releaseEodLock(eodLock);
-        }
+        return dailyCloseService.executeInRcTxWithShiftOpenEodLock(tenantId, rcTx, tx -> {
+            LocalDateTime now = LocalDateTime.now();
+            BarShiftDO shift = new BarShiftDO();
+            shift.setStatus(BarShiftDO.STATUS_OPEN);
+            shift.setOpenKey(1);
+            shift.setFloatAmount(amount);
+            shift.setAutoOpened(false);
+            shift.setOpenedBy(SecurityFrameworkUtils.getLoginUserId());
+            shift.setOpenedAt(now);
+            shift.setBizDate(bizDayService.resolveBizDateForNewShiftLocked(tenantId, now));
+            try {
+                shiftMapper.insert(shift);
+            } catch (DuplicateKeyException e) {
+                throw exception(SHIFT_ALREADY_OPEN);
+            }
+            if (amount != fixed) {
+                logChange(shift.getId(), BarShiftChangeLogDO.FIELD_FLOAT, BarShiftChangeLogDO.STAGE_OPEN, fixed, amount, now);
+            }
+            return shift.getId();
+        });
     }
 
     /**

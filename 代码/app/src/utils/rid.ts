@@ -42,3 +42,24 @@ export function ridKeeper() {
     }
   }
 }
+
+/**
+ * 1.5.0 L3+ UX-4 & P2-A：构造会员卡扣款幂等指纹（含 orderId + cardId + amountFen + 手填本金/赠金拆分 + autoClear + 按品分账明细 IDs）。
+ * 放在纯 TS 工具模块中，供 member.ts 生产调用与自动化单测直接导入实测（杜绝假通过）。
+ */
+export function buildMemberPayRidSig(
+  orderId: number | null | undefined,
+  cardId: number,
+  amountFen: number,
+  fromPFen?: number,
+  fromGFen?: number,
+  autoClear?: boolean,
+  keepOpenItems?: number[],
+): string {
+  const p = fromPFen != null ? fromPFen : ''
+  const g = fromGFen != null ? fromGFen : ''
+  const keepKey = keepOpenItems && keepOpenItems.length > 0
+    ? [...keepOpenItems].sort((a, b) => a - b).join(',')
+    : ''
+  return `${orderId || 0}:${cardId}:${amountFen}:${p}:${g}:${autoClear ? 1 : 0}:${keepKey}`
+}

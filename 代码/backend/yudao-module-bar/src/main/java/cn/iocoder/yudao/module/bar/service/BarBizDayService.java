@@ -120,11 +120,13 @@ public class BarBizDayService {
     }
 
     /**
-     * 1.5.0 L3+ P0-1：探测本店最早未日结营业日与滞后天数（供看板"滞后 N 天"、eod-check 与 eod-catchup 统一口径）：
-     * - 扫描近 366 天 bar_daily_close（走 idx_bdc_tenant_biz_del 索引只读），识别包括"漏结一晚后次晚正常日结"形成的中间缺口日；
-     * - 若近 366 天无台账但更早存在历史台账（如滞后 > 366 天），回退至 latestClosedDate + 1；
+     * 1.5.0 L3+ P0-1 & P1-A：探测本店最早未日结营业日与滞后天数（供看板"滞后 N 天"、eod-check 与 eod-catchup 统一口径）：
+     * - O(1) 索引点查 `beforeFloor = MAX(biz_date < floor)` + 扫描近 366 天 bar_daily_close（走 idx_bdc_tenant_biz_del）：
+     *   - 若存在 `< floor` 历史台账（如滞后 > 366 天老店今晚做了一次正常日结），起点严格从 `beforeFloor + 1` 起算，
+     *     绝不因近 366 天内出现单条新日结而吞掉历史 400+ 天缺口；
+     *   - 否则若近 366 天内有台账，从最早一条日结日起顺延跳过已结日，识别中间缺口日；
      * - 若存在开放班次且其 bizDate 更早，起始日取 min(开放班 bizDate, 台账缺口起始日)；
-     * - lagDays 统计 [catchupFrom, naturalDate(now) - 1] 区间内实际缺失 bar_daily_close 的天数（>0 看板显示滞后告警）。
+     * - lagDays 精确统计 `[catchupFrom, naturalDate(now) - 1]` 区间内实际缺失 bar_daily_close 的天数（不重复扣除 closedSet）。
      */
     public LagInfo inspectLag(BarShiftDO openShift, LocalDateTime now) {
         LocalDateTime refNow = now != null ? now : LocalDateTime.now();
@@ -132,58 +134,67 @@ public class BarBizDayService {
         LocalDate openBiz = openShift != null ? bizDateOf(openShift) : null;
         LocalDate floor = natural.minusDays(LAG_SCAN_WINDOW_DAYS);
 
+        BarDailyCloseDO beforeFloor = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                .select(BarDailyCloseDO::getBizDate)
+                .lt(BarDailyCloseDO::getBizDate, floor)
+                .orderByDesc(BarDailyCloseDO::getBizDate)
+                .last("LIMIT 1"));
         List<BarDailyCloseDO> recent = dailyCloseMapper.selectList(new LambdaQueryWrapperX<BarDailyCloseDO>()
                 .select(BarDailyCloseDO::getBizDate)
                 .ge(BarDailyCloseDO::getBizDate, floor)
                 .orderByAsc(BarDailyCloseDO::getBizDate));
 
-        if (!recent.isEmpty()) {
-            Set<LocalDate> closedSet = new HashSet<>(recent.size() * 2);
-            LocalDate firstClosed = null;
-            for (BarDailyCloseDO r : recent) {
-                if (r != null && r.getBizDate() != null) {
-                    if (firstClosed == null) {
-                        firstClosed = r.getBizDate();
-                    }
-                    closedSet.add(r.getBizDate());
+        Set<LocalDate> closedSet = new HashSet<>(Math.max(16, recent.size() * 2));
+        LocalDate firstRecentClosed = null;
+        for (BarDailyCloseDO r : recent) {
+            if (r != null && r.getBizDate() != null) {
+                if (firstRecentClosed == null) {
+                    firstRecentClosed = r.getBizDate();
                 }
-            }
-            if (firstClosed != null) {
-                LocalDate cursor = firstClosed;
-                while (closedSet.contains(cursor)) {
-                    cursor = cursor.plusDays(1);
-                }
-                LocalDate catchupFrom = (openBiz != null && openBiz.isBefore(cursor)) ? openBiz : cursor;
-                int missing = 0;
-                if (catchupFrom.isBefore(natural)) {
-                    if (catchupFrom.isBefore(floor)) {
-                        missing = (int) ChronoUnit.DAYS.between(catchupFrom, natural);
-                    } else {
-                        for (LocalDate d = catchupFrom; d.isBefore(natural); d = d.plusDays(1)) {
-                            if (!closedSet.contains(d)) {
-                                missing++;
-                            }
-                        }
-                    }
-                }
-                return new LagInfo(catchupFrom, missing);
+                closedSet.add(r.getBizDate());
             }
         }
 
-        LocalDate latest = latestClosedDate();
-        LocalDate fromClosed = latest != null ? latest.plusDays(1) : null;
+        LocalDate cursor = null;
+        if (beforeFloor != null && beforeFloor.getBizDate() != null) {
+            // 存在早于 366 天窗口的历史台账：从其后一日开始，若恰好衔接 floor 则顺延跳过窗口内已结日
+            cursor = beforeFloor.getBizDate().plusDays(1);
+            while (closedSet.contains(cursor)) {
+                cursor = cursor.plusDays(1);
+            }
+        } else if (firstRecentClosed != null) {
+            cursor = firstRecentClosed;
+            while (closedSet.contains(cursor)) {
+                cursor = cursor.plusDays(1);
+            }
+        }
+
         LocalDate catchupFrom;
-        if (openBiz != null && fromClosed != null) {
-            catchupFrom = openBiz.isBefore(fromClosed) ? openBiz : fromClosed;
+        if (openBiz != null && cursor != null) {
+            catchupFrom = openBiz.isBefore(cursor) ? openBiz : cursor;
         } else if (openBiz != null) {
             catchupFrom = openBiz;
-        } else if (fromClosed != null) {
-            catchupFrom = fromClosed;
+        } else if (cursor != null) {
+            catchupFrom = cursor;
         } else {
             catchupFrom = natural;
         }
-        int lag = catchupFrom.isBefore(natural) ? (int) ChronoUnit.DAYS.between(catchupFrom, natural) : 0;
-        return new LagInfo(catchupFrom, lag);
+
+        int missing = 0;
+        if (catchupFrom.isBefore(natural)) {
+            LocalDate scanStart = catchupFrom;
+            if (scanStart.isBefore(floor)) {
+                // beforeFloor 是严格小于 floor 的最后一条日结记录，因此 (beforeFloor, floor) 区间内必定全缺
+                missing += (int) ChronoUnit.DAYS.between(scanStart, floor);
+                scanStart = floor;
+            }
+            for (LocalDate d = scanStart; d.isBefore(natural); d = d.plusDays(1)) {
+                if (!closedSet.contains(d)) {
+                    missing++;
+                }
+            }
+        }
+        return new LagInfo(catchupFrom, missing);
     }
 
     /** 最早未日结营业日（eod-catchup 区间起点） */

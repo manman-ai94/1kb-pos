@@ -215,6 +215,11 @@ async function runEodCheck(openModal = true) {
       eodCashOpen.value = false
       eodBlockerOpen.value = false
       eodPreAdvOpen.value = true
+    } else if (!res.canDailyClose && res.totalBlockerCount === 0 && res.dailyCloseBlockReason) {
+      eodCashOpen.value = false
+      eodBlockerOpen.value = false
+      eodPreAdvOpen.value = false
+      toast(res.dailyCloseBlockReason)
     } else if (!res.canDailyClose) {
       eodCashOpen.value = false
       eodPreAdvOpen.value = false
@@ -1061,7 +1066,11 @@ onShow(() => {
         <view class="rp-eod-summary">
           <view class="rp-eod-srow">
             <text class="rp-eod-sk">营业日</text>
-            <text class="rp-eod-sv rp-mono">{{ eodCheck.bizDate }}</text>
+            <text class="rp-eod-sv rp-mono">{{ eodCheck.closeBizDate || eodCheck.bizDate }}</text>
+          </view>
+          <view v-if="eodCheck.closeBizDate && eodCheck.closeBizDate !== eodCheck.bizDate" class="rp-eod-srow">
+            <text class="rp-eod-sk">补结说明</text>
+            <text class="rp-eod-sv">补结昨日未日结营业日（不影响今日 {{ eodCheck.bizDate }} 正常营业）</text>
           </view>
           <view class="rp-eod-srow">
             <text class="rp-eod-sk">未完成项体检</text>

@@ -167,6 +167,8 @@ export function itemsOf(detail: any) {
         isCombo: !!(it as any).isCombo,
         _comboSnapshot: (it as any).comboSnapshot || '',
         _memberPayPolicy: Number((it as any).memberPayPolicy || 0),
+        _unitPriceFen: Math.max(0, Math.round(Number(it.unitPrice) || 0)),
+        _countOrderPerf: (it as any).countOrderPerf !== false,
         _promoOff: Number((it as any).promoOff || 0),
         _memberPriceOff: Number((it as any).memberPriceOff || 0),
         _recipeOptionIds: Array.isArray((it as any).recipeSnaps)
@@ -425,6 +427,7 @@ export async function refreshTables(): Promise<void> {
         partialLogs: [],
         items: finalItems,
         _live: true,
+        _clearReady: !!(o as any).clearReady,
         _unpaid: o.settled ? 0 : Math.max(0, yuan(o.unpaid - (o.minDiff || 0) + (o.depositAmount || 0))),
         _overpaid: Math.max(0, yuan((o as any).overpaid || 0)),
         _hasUnpaid: !!(o as any).hasUnpaid,

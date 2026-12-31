@@ -943,8 +943,29 @@ public class BarOrderService {
                 throw exception(PERM_DENIED, "修改批次下单人");
             }
             boolean isAdmin = perms.isOwner() || perms.isCanAdmin();
-            if (paidOnTable && !isAdmin) {
-                throw exception(PERM_DENIED, "修改已结订单批次的下单人");
+            // P1-E：查出本轮全部明细，同步识别默认留桌（STATUS_OPEN）下已结清/按品已付/已核团购券的批次，禁止非管理员越权改下单人
+            List<BarOrderItemDO> batchItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getBatchId, batch.getId()));
+            boolean batchHasPaidItem = false;
+            for (BarOrderItemDO it : batchItems) {
+                if (it == null) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(it.getPaidMark())) {
+                    batchHasPaidItem = true;
+                    break;
+                }
+                if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_SET
+                        && couponQuery != null && couponQuery.recordedOf(order.getId(), it.getId()) > 0) {
+                    batchHasPaidItem = true;
+                    break;
+                }
+            }
+            boolean batchPaidOrSettled = paidOnTable
+                    || Boolean.TRUE.equals(batch.getSettledMark())
+                    || batchHasPaidItem;
+            if (batchPaidOrSettled && !isAdmin) {
+                throw exception(PERM_DENIED, "修改已结/已付批次的下单人");
             }
             if (!Objects.equals(batch.getOrderedBy(), me) && !isAdmin) {
                 throw exception(PERM_DENIED, "修改他人名下批次的下单人");
@@ -970,8 +991,11 @@ public class BarOrderService {
                     checkDates.add(BarBizDayService.naturalDate(order.getClosedAt()));
                 }
             }
-            if (!checkDates.isEmpty() && dailyCloseMapper.selectCount(new LambdaQueryWrapperX<BarDailyCloseDO>()
-                    .in(BarDailyCloseDO::getBizDate, checkDates)) > 0) {
+            // P2-B：bar_daily_close 采用当前读 FOR SHARE（bar_order -> bar_daily_close 严守锁序），消除与并发日结的 RR 写偏斜窗口
+            if (!checkDates.isEmpty() && dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                    .select(BarDailyCloseDO::getId)
+                    .in(BarDailyCloseDO::getBizDate, checkDates)
+                    .last("LIMIT 1 FOR SHARE")) != null) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
                         .invalidParamException("该单所属营业日已日结，不可修改下单人");
             }
@@ -982,23 +1006,32 @@ public class BarOrderService {
             if (Objects.equals(batch.getOrderedBy(), orderedBy)) {
                 return;
             }
-            // P1-2：纯整数分汇总本轮受影响的点单业绩金额写入 op_log（严禁 double）
+            // P1-2 & P2-B：纯整数分汇总本轮受影响的点单业绩金额（严格对齐 BarWaiterPerfService 口径：跳过 prepayPending、KIND_IN_SET 与 countOrderPerf=false，KIND_SET 不扣 promoOff/memberPriceOff，严禁 double）
             long affectedPerfFen = 0L;
-            List<BarOrderItemDO> batchItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                    .eq(BarOrderItemDO::getBatchId, batch.getId()));
-            for (BarOrderItemDO it : batchItems) {
-                if (it == null || BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
-                    continue;
+            if (!Boolean.TRUE.equals(batch.getPrepayPending())) {
+                for (BarOrderItemDO it : batchItems) {
+                    if (it == null) {
+                        continue;
+                    }
+                    int kind = BarOrderItemDO.kindOf(it.getKind());
+                    if (kind == BarOrderItemDO.KIND_IN_SET || Boolean.FALSE.equals(it.getCountOrderPerf())) {
+                        continue;
+                    }
+                    int soldQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+                    if (soldQty <= 0) {
+                        continue;
+                    }
+                    long rawAmt = nz(it.getUnitPrice()) > 0
+                            ? Math.multiplyExact((long) nz(it.getUnitPrice()), soldQty)
+                            : Math.max(0L, nz(it.getAmount()));
+                    if (kind == BarOrderItemDO.KIND_SET) {
+                        affectedPerfFen += rawAmt;
+                    } else {
+                        long itemPromo = Math.max(0L, Math.min(nz(it.getPromoOff()), rawAmt));
+                        long itemMember = Math.max(0L, Math.min(nz(it.getMemberPriceOff()), Math.max(0L, rawAmt - itemPromo)));
+                        affectedPerfFen += Math.max(0L, rawAmt - itemPromo - itemMember);
+                    }
                 }
-                int left = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()));
-                int gift = Math.min(nz(it.getGiftQuantity()), left);
-                int charged = Math.max(0, left - gift);
-                if (charged <= 0) {
-                    continue;
-                }
-                long gross = Math.multiplyExact((long) nz(it.getUnitPrice()), charged);
-                long net = Math.max(0L, gross - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
-                affectedPerfFen += net;
             }
             String oldName = batch.getOrderedBy() == null ? "未指定" : staffNameService.getNickname(batch.getOrderedBy());
             String newName = staffNameService.getNickname(orderedBy);
@@ -1592,6 +1625,56 @@ public class BarOrderService {
             }
         }
         Map<Long, Integer> groupShortfallCache = new HashMap<>();
+        // P2-C：与 clearOrder:1733 门禁 100% 对齐——参数 postpayAllowCancel=false 时，同物理桌存在其他未结后结账兄弟单时不可清台
+        boolean allowPostpayCancel = shopSettingService == null || shopSettingService.postpayAllowCancel();
+        Map<Long, Set<Long>> unpaidPostpayOrdersByTable = new HashMap<>();
+        if (!allowPostpayCancel) {
+            Set<Long> tableIds = onTable.stream().map(BarOrderDO::getTableId)
+                    .filter(tid -> tid != null && tid > 0).collect(Collectors.toSet());
+            List<BarOrderDO> tableOpenOrders = new ArrayList<>();
+            for (List<Long> chunk : chunkIds(tableIds)) {
+                tableOpenOrders.addAll(orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                        .in(BarOrderDO::getTableId, chunk)
+                        .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                        .isNotNull(BarOrderDO::getOpenKey)));
+            }
+            List<BarOrderDO> unpaidOpen = new ArrayList<>();
+            for (BarOrderDO so : tableOpenOrders) {
+                BarPayService.Quote sq = quotesByOrder != null ? quotesByOrder.get(so.getId()) : null;
+                if (sq == null) {
+                    sq = payService.quote(so);
+                }
+                if (sq != null && sq.getRemaining() > 0) {
+                    unpaidOpen.add(so);
+                }
+            }
+            if (!unpaidOpen.isEmpty()) {
+                Set<Long> unpaidIds = unpaidOpen.stream().map(BarOrderDO::getId).collect(Collectors.toSet());
+                Map<Long, List<BarOrderBatchDO>> batchesByOrder = new HashMap<>();
+                Map<Long, Set<Long>> giftBatchesByOrder = new HashMap<>();
+                for (List<Long> chunk : chunkIds(unpaidIds)) {
+                    for (BarOrderBatchDO b : batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                            .select(BarOrderBatchDO::getId, BarOrderBatchDO::getOrderId,
+                                    BarOrderBatchDO::getPrepayPending, BarOrderBatchDO::getPrepayCanceled)
+                            .in(BarOrderBatchDO::getOrderId, chunk))) {
+                        batchesByOrder.computeIfAbsent(b.getOrderId(), k -> new ArrayList<>()).add(b);
+                    }
+                    for (BarOrderItemDO gi : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                            .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getBatchId)
+                            .in(BarOrderItemDO::getOrderId, chunk)
+                            .eq(BarOrderItemDO::getOpenGift, true))) {
+                        if (gi.getOrderId() != null && gi.getBatchId() != null) {
+                            giftBatchesByOrder.computeIfAbsent(gi.getOrderId(), k -> new HashSet<>()).add(gi.getBatchId());
+                        }
+                    }
+                }
+                for (BarOrderDO so : unpaidOpen) {
+                    if (hasNonGiftPostpayBatch(batchesByOrder.get(so.getId()), giftBatchesByOrder.get(so.getId()))) {
+                        unpaidPostpayOrdersByTable.computeIfAbsent(so.getTableId(), k -> new HashSet<>()).add(so.getId());
+                    }
+                }
+            }
+        }
         Set<Long> ready = new HashSet<>();
         for (BarOrderDO o : onTable) {
             Long oid = o.getId();
@@ -1603,6 +1686,12 @@ public class BarOrderService {
             }
             if (cashCalled != null && cashCalled.contains(oid)) {
                 continue;
+            }
+            if (!allowPostpayCancel && o.getTableId() != null) {
+                Set<Long> tblUnpaid = unpaidPostpayOrdersByTable.get(o.getTableId());
+                if (tblUnpaid != null && tblUnpaid.stream().anyMatch(otherId -> !oid.equals(otherId))) {
+                    continue;
+                }
             }
             BarPayService.Quote q = quotesByOrder != null ? quotesByOrder.get(oid) : null;
             if (q == null && !Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {

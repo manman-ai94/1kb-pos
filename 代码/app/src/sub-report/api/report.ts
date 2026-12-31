@@ -1015,12 +1015,15 @@ export interface EodCheckResp {
   openShiftId: number | null
   openShiftFloatFen: number | null
   bizDate: string
+  closeBizDate?: string
+  catchupFromBizDate?: string
   naturalBizDate?: string
   bizLagDays?: number
   preAdvanced?: boolean
   maxCatchupTargetDate?: string
   nextBizDateIfClosed?: string
   canDailyClose: boolean
+  dailyCloseBlockReason?: string
   totalBlockerCount: number
   lastClosedAt?: number | string | null
   pendingApprovals: EodPendingApproval[]

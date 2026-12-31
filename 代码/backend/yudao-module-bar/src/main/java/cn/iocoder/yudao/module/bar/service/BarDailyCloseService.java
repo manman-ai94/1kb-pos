@@ -20,6 +20,8 @@ import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -35,6 +37,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -80,41 +84,57 @@ public class BarDailyCloseService {
                     + "if (not cur) or (string.sub(cur, 1, 10) <= string.sub(ARGV[1], 1, 10)) then "
                     + "redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2])); return 1; end; return 0",
             Long.class);
-    /** Redis 缺失时的进程内兜底互斥锁，杜绝静默无锁并发 */
+    /** Redis 异常短熔断窗口（30 秒内本进程统一走 MySQL GET_LOCK，消除反复超时与抖动） */
+    private static final long REDIS_CIRCUIT_BREAKER_MS = 30_000L;
+    private volatile long redisFallbackUntilMs = 0L;
+    /** Redis 与 DataSource 均缺失时的进程内兜底互斥锁（仅纯单测态），杜绝静默无锁并发 */
     private final ConcurrentHashMap<String, String> localLocks = new ConcurrentHashMap<>();
+
+    /** 内部标记异常：EOD 互斥锁获取超时或失败（用于在外层区分幂等回放与 SHIFT_BUSY） */
+    static final class EodLockBusyException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
+
     /**
-     * 单店 EOD 互斥锁句柄（1.5.0 L3+ P1-1）：
-     * - 正常态：Redis UUID+Lua 分布式锁；
-     * - Redis 异常降级态：MySQL GET_LOCK('bar:eod:<tenant>', timeoutSec) / RELEASE_LOCK（严禁静默无锁）；
-     * - 无 Redis 且无 DataSource 单测态：进程内 ConcurrentHashMap 锁兜底。
+     * 单店 EOD 互斥锁句柄（1.5.0 L3+ P1-1 / P1-B / P1-C）：
+     * - 严格单源互斥：Redis 锁（外层快速排队）+ MySQL GET_LOCK('bar:eod:<tenant>', remainSec) 复用事务当前单连接，
+     *   消除非事务入口双连接池饥饿死锁、消除 Redis 瞬时抖动双脑、并通过 TransactionSynchronization.afterCompletion
+     *   在 COMMIT/ROLLBACK 后且连接归还连接池前释锁（释锁失败强制 abort 物理连接防带锁回池）。
      */
     static final class EodLock {
-        enum Mode { REDIS, DB, LOCAL }
-        final Mode mode;
-        final String key;
-        final String token;
+        final String redisKey;
+        final String redisToken;
+        final String localKey;
+        final String localToken;
+        final String dbLockName;
         final Connection dbConn;
         final boolean borrowedConn;
+        final boolean txManaged;
 
-        private EodLock(Mode mode, String key, String token, Connection dbConn, boolean borrowedConn) {
-            this.mode = mode;
-            this.key = key;
-            this.token = token;
+        private EodLock(String redisKey, String redisToken, String localKey, String localToken,
+                        String dbLockName, Connection dbConn, boolean borrowedConn, boolean txManaged) {
+            this.redisKey = redisKey;
+            this.redisToken = redisToken;
+            this.localKey = localKey;
+            this.localToken = localToken;
+            this.dbLockName = dbLockName;
             this.dbConn = dbConn;
             this.borrowedConn = borrowedConn;
+            this.txManaged = txManaged;
         }
 
-        static EodLock redis(String key, String token) {
-            return new EodLock(Mode.REDIS, key, token, null, false);
+        static EodLock managed() {
+            return new EodLock(null, null, null, null, null, null, false, true);
         }
 
-        static EodLock db(String lockName, Connection conn, boolean borrowedConn) {
-            return new EodLock(Mode.DB, lockName, null, conn, borrowedConn);
+        static EodLock manual(String redisKey, String redisToken, String localKey, String localToken,
+                              String dbLockName, Connection dbConn, boolean borrowedConn) {
+            return new EodLock(redisKey, redisToken, localKey, localToken, dbLockName, dbConn, borrowedConn, false);
         }
+    }
 
-        static EodLock local(String key, String token) {
-            return new EodLock(Mode.LOCAL, key, token, null, false);
-        }
+    void resetRedisCircuitBreakerForTest() {
+        this.redisFallbackUntilMs = 0L;
     }
 
     /** 近期已提交日结提示（用于单连接穿透外层 RR ReadView，零 REQUIRES_NEW 连接池风险） */
@@ -210,16 +230,35 @@ public class BarDailyCloseService {
     }
 
     /**
-     * 1.5.0 Slice 4（L3 双红队 P0-2）+ L3+ P1-1：供开班 / 自动开班获取单店 EOD 互斥锁（Redis 优先，异常自动降级 MySQL GET_LOCK），
-     * 彻底杜绝 Redis 抖动导致整店无法开班与无锁 Write Skew 窗口。
+     * 1.5.0 Slice 4（L3 双红队 P0-2）+ L3+ P1-1 / P1-B / P1-C：
+     * 供外层已有事务的自动开班（BarShiftLock.insertAuto）获取单店 EOD 互斥锁：
+     * - 严格按 RedisLock -> MySQL GET_LOCK(复用当前事务单连接) 顺序拿锁，insert(open_key=1) 占住唯一键 X 锁后立即在 finally 释放，
+     *   避免 DuplicateKeyException 重试时同线程自锁。
      */
-    EodLock acquireEodLockForShiftOpen(Long tenantId) {
-        return acquireEodLock(tenantId, EOD_SHIFT_OPEN_LOCK_TTL, EOD_SHIFT_OPEN_WAIT_MS);
+    EodLock acquireEodLockForShiftOpenInTx(Long tenantId) {
+        return acquireEodLockInCurrentTx(tenantId, EOD_SHIFT_OPEN_LOCK_TTL, EOD_SHIFT_OPEN_WAIT_MS, false);
     }
 
-    /** 1.5.0 L3+ P1-3：供充值转单 / 改人获取单店 EOD 互斥锁（复用 P1-1 降级锁），消除与无班日结的 RR 写偏斜 */
-    EodLock acquireEodLockForTopupMutation(Long tenantId) {
-        return acquireEodLock(tenantId, EOD_SHIFT_OPEN_LOCK_TTL, EOD_SHIFT_OPEN_WAIT_MS);
+    /**
+     * 1.5.0 L3+ P1-1 / P1-B / P1-C：供非事务入口（手动开班 BarShiftService.open / 充值改人 BarMemberService.updateTopupStaff）
+     * 在单层 READ_COMMITTED 事务中单连接持有 EOD 互斥锁，并在 COMMIT/ROLLBACK 后自动释放，0 双连接饥饿死锁、0 Redis/DB 双脑。
+     */
+    <T> T executeInRcTxWithShiftOpenEodLock(Long tenantId, TransactionTemplate txTemplate,
+                                            Function<TransactionStatus, T> body) {
+        try {
+            return executeInRcTxWithEodLock(tenantId, EOD_SHIFT_OPEN_LOCK_TTL, EOD_SHIFT_OPEN_WAIT_MS,
+                    txTemplate, body, null);
+        } catch (EodLockBusyException e) {
+            throw exception(SHIFT_BUSY);
+        }
+    }
+
+    /**
+     * 1.5.0 L3+ P1-3 / P1-B / P1-C：供事务内充值转单（BarMemberService.transferTopupTable，已在 bar_order FOR SHARE 之后）
+     * 复用当前事务单连接获取 EOD 互斥锁，并将释放动作延迟绑定至 TransactionSynchronization.afterCompletion（COMMIT 后释锁）。
+     */
+    EodLock acquireEodLockForTopupMutationInTx(Long tenantId) {
+        return acquireEodLockInCurrentTx(tenantId, EOD_SHIFT_OPEN_LOCK_TTL, EOD_SHIFT_OPEN_WAIT_MS, true);
     }
 
     /** 在事务提交后、释放 Redis EOD 锁前写入近期已提交日结提示，供同连接穿透外层 RR ReadView */
@@ -316,6 +355,7 @@ public class BarDailyCloseService {
         }
         LocalDateTime now = LocalDateTime.now();
         LocalDate naturalToday = BarBizDayService.naturalDate(now);
+        Long tenantId = TenantContextHolder.getTenantId();
         BarShiftDO openShift = shiftService.getOpen();
         boolean allowPostpayCancel = shopSettingService.postpayAllowCancel();
         LocalDate bizDate = openShift != null
@@ -324,21 +364,39 @@ public class BarDailyCloseService {
         BarBizDayService.LagInfo lagInfo = bizDayService.inspectLag(openShift, now);
         int lagDays = lagInfo.lagDays();
         boolean preAdvanced = bizDate.isAfter(naturalToday);
+        LocalDate closeBizDate = openShift != null
+                ? bizDate
+                : resolveNoShiftCloseTarget(tenantId, now, false);
+        if (closeBizDate == null) {
+            closeBizDate = bizDate;
+        }
+        // P0-B：无开放班且处于白天未开业窗口（06:00+ 今日无班次无流水）时，若昨日已结但更早存在历史缺口，
+        // 禁止普通手工日结把尚未开业的今日结成 0 并推进至 D+1，引导店主走「一键补日结」
+        boolean historicalHoleDaytimeBlock = openShift == null
+                && !preAdvanced
+                && closeBizDate.equals(naturalToday)
+                && now.getHour() >= BarBizDayService.CUT_HOUR
+                && lagDays > 0
+                && !hasShiftOrActivityOn(tenantId, naturalToday);
         EodCheckResult res = inspectBlockers(allowPostpayCancel, perms);
         res.setHasOpenShift(openShift != null);
         res.setOpenShiftId(openShift == null ? null : openShift.getId());
         res.setOpenShiftFloatFen(openShift == null ? null : nz(openShift.getFloatAmount()));
         res.setBizDate(bizDate.toString());
+        res.setCloseBizDate(closeBizDate.toString());
         res.setCatchupFromBizDate(lagInfo.catchupFrom().toString());
         res.setNaturalBizDate(naturalToday.toString());
         res.setBizLagDays(lagDays);
         res.setPreAdvanced(preAdvanced);
         res.setMaxCatchupTargetDate(naturalToday.plusDays(1).toString());
-        res.setNextBizDateIfClosed(bizDate.plusDays(1).toString());
-        // 1.5.0 #11：若当前营业日已超前于自然营业日（preAdvanced=true），严禁再次日结，须走普通盲盘交班
-        res.setCanDailyClose(res.getTotalBlockerCount() == 0 && !preAdvanced);
+        res.setNextBizDateIfClosed(closeBizDate.plusDays(1).toString());
+        // 1.5.0 #11 + P0-B：preAdvanced 或白天历史缺口未开业拦截时不可执行普通日结
+        res.setCanDailyClose(res.getTotalBlockerCount() == 0 && !preAdvanced && !historicalHoleDaytimeBlock);
+        if (historicalHoleDaytimeBlock) {
+            res.setDailyCloseBlockReason("当前存在历史未日结营业日（滞后 " + lagDays + " 天）且今日尚未开班营业，请店主前往「门店设置 → 一键日结」补齐历史台账");
+        }
         BarDailyCloseDO latest = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
-                .eq(BarDailyCloseDO::getBizDate, bizDate)
+                .eq(BarDailyCloseDO::getBizDate, closeBizDate)
                 .orderByDesc(BarDailyCloseDO::getId)
                 .last("LIMIT 1"));
         if (latest != null) {
@@ -348,33 +406,103 @@ public class BarDailyCloseService {
     }
 
     /**
-     * POST /bar/shift/eod-close：执行手工收银日结（Redis 单店串行锁 + READ_COMMITTED + PK 行锁 + 盲盘交班 + 幂等落库 + 营业日推进+1）。
+     * POST /bar/shift/eod-close：执行手工收银日结（单连接 EOD 互斥锁 + READ_COMMITTED + PK 行锁 + 盲盘交班 + 幂等落库 + 营业日推进+1）。
      */
     public EodCloseResult eodClose(Integer cashCountedFen, Long expectedShiftId, String requestId) {
-        return eodCloseInternal(cashCountedFen, expectedShiftId, requestId, BarDailyCloseDO.SOURCE_MANUAL, false);
+        return eodCloseInternal(cashCountedFen, expectedShiftId, requestId, BarDailyCloseDO.SOURCE_MANUAL, false, null);
     }
 
     /**
-     * 1.5.0 Slice 4（P0-11）：供 BarShopAutoScheduleJob 定时自动日结统一调用。
-     * 复用完整 4 类+待清台体检 + Redis 单店锁 + cashExpected==0 强校验 + operatorId=0L 无 NPE + close_source=2 落库。
+     * 1.5.0 Slice 4（P0-11）+ L3+ P0-A：供 BarShopAutoScheduleJob 定时自动日结统一调用。
+     * - 有开放班次时结开放班次所属营业日（需 cashExpected == 0，不超前于 naturalToday）；
+     * - 无开放班次时：
+     *   - 06:00 及之后（默认 06:00 触发）：若昨日尚未日结且门店存在历史台账或昨日班次/流水，自动补结昨日，绝不误结尚未开业的今日；
+     *   - 00:00~05:59 凌晨窗口：若当晚 naturalToday 尚未日结且未预推进，自动日结 naturalToday。
      */
     public EodCloseResult runScheduledAutoClose(LocalDateTime now) {
         LocalDateTime refNow = now != null ? now : LocalDateTime.now();
         LocalDate naturalToday = BarBizDayService.naturalDate(refNow);
+        Long tenantId = TenantContextHolder.getTenantId();
         BarShiftDO openShift = shiftService.getOpen();
-        LocalDate curBiz = openShift != null
-                ? BarBizDayService.bizDateOf(openShift)
-                : bizDayService.todayWithoutOpenShift(refNow);
-        if (curBiz.isAfter(naturalToday)) {
-            return null;
+        LocalDate targetBiz;
+        if (openShift != null) {
+            targetBiz = BarBizDayService.bizDateOf(openShift);
+            if (targetBiz.isAfter(naturalToday)) {
+                return null;
+            }
+        } else {
+            targetBiz = resolveNoShiftCloseTarget(tenantId, refNow, true);
+            if (targetBiz == null || targetBiz.isAfter(naturalToday)) {
+                return null;
+            }
         }
-        // 无开放班次且已处于自然营业日当天 06:00 及之后（如默认 06:00 触发而前一日已手动日结），绝不提前误结尚未开始的今日
-        if (openShift == null && !curBiz.isBefore(naturalToday) && refNow.getHour() >= BarBizDayService.CUT_HOUR) {
-            return null;
-        }
-        String autoRid = "auto-eod-" + curBiz;
+        String autoRid = "auto-eod-" + targetBiz;
         return eodCloseInternal(null, openShift == null ? null : openShift.getId(), autoRid,
-                BarDailyCloseDO.SOURCE_AUTO, true);
+                BarDailyCloseDO.SOURCE_AUTO, true, refNow);
+    }
+
+    /** 1.5.0 L3+ P0-A/P0-B：判断指定营业日是否存在已开/已关班次或业务流水（区分已开业的今日 vs 尚未开业的白天今日） */
+    private boolean hasShiftOrActivityOn(Long tenantId, LocalDate day) {
+        if (day == null) {
+            return false;
+        }
+        BarShiftDO anyShift = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
+                .select(BarShiftDO::getId)
+                .eq(BarShiftDO::getBizDate, day)
+                .last("LIMIT 1"));
+        if (anyShift != null) {
+            return true;
+        }
+        if (tenantId == null) {
+            return false;
+        }
+        List<LocalDate> active = dailyCloseMapper.selectActiveBizDates(tenantId, day, day);
+        return active != null && !active.isEmpty();
+    }
+
+    private boolean isBizDateClosed(LocalDate day) {
+        if (day == null) {
+            return false;
+        }
+        return dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                .select(BarDailyCloseDO::getId)
+                .eq(BarDailyCloseDO::getBizDate, day)
+                .last("LIMIT 1")) != null;
+    }
+
+    /**
+     * 1.5.0 L3+ P0-A/P0-B：推导无开放班次状态下本次日结目标营业日：
+     * - 若已预推进至 D+1（todayWithoutOpenShift > naturalToday），返回 D+1 供上层拦 EOD_ALREADY_ADVANCED 或自动日结跳过；
+     * - 00:00~05:59 凌晨窗口：目标为 naturalToday（尚未日结时）；
+     * - 06:00~23:59 窗口：
+     *   - 定时自动日结（systemCall=true）：绝不误结尚未开业的 naturalToday；仅当昨日未日结且门店已有历史日结或昨日班次/流水时返回昨日，否则返回 null；
+     *   - 手工日结（systemCall=false）：若今日已有班次或业务流水则结今日；若今日尚未开业且昨日未日结（且有历史日结或昨日流水）则目标为昨日，避免跳过昨晚误结今日把今晚顶入明日。
+     */
+    private LocalDate resolveNoShiftCloseTarget(Long tenantId, LocalDateTime now, boolean systemCall) {
+        LocalDate naturalToday = BarBizDayService.naturalDate(now);
+        LocalDate todayNoShift = bizDayService.todayWithoutOpenShift(now);
+        if (todayNoShift.isAfter(naturalToday)) {
+            return todayNoShift;
+        }
+        if (now.getHour() < BarBizDayService.CUT_HOUR) {
+            return isBizDateClosed(naturalToday) ? naturalToday.plusDays(1) : naturalToday;
+        }
+        LocalDate yesterday = naturalToday.minusDays(1);
+        if (systemCall) {
+            if (!isBizDateClosed(yesterday)
+                    && (bizDayService.latestClosedDate() != null || hasShiftOrActivityOn(tenantId, yesterday))) {
+                return yesterday;
+            }
+            return null;
+        }
+        if (hasShiftOrActivityOn(tenantId, naturalToday)) {
+            return naturalToday;
+        }
+        if (!isBizDateClosed(yesterday)
+                && (bizDayService.latestClosedDate() != null || hasShiftOrActivityOn(tenantId, yesterday))) {
+            return yesterday;
+        }
+        return naturalToday;
     }
 
     /**
@@ -382,6 +510,11 @@ public class BarDailyCloseService {
      */
     EodCloseResult eodCloseInternal(Integer cashCountedFen, Long expectedShiftId, String requestId,
                                     int closeSource, boolean systemCall) {
+        return eodCloseInternal(cashCountedFen, expectedShiftId, requestId, closeSource, systemCall, null);
+    }
+
+    EodCloseResult eodCloseInternal(Integer cashCountedFen, Long expectedShiftId, String requestId,
+                                    int closeSource, boolean systemCall, LocalDateTime overrideNow) {
         BarPermService.Perms perms = systemCall ? null : requireEodPerm(true);
         boolean isOwner = systemCall || perms.isOwner();
         boolean canSeeBizReport = systemCall || permService.canReportModule("rpt_biz");
@@ -400,13 +533,179 @@ public class BarDailyCloseService {
             }
         }
 
-        // 1.5) 在获取 Redis 锁前惰性清理超时 prepayPending（避免持 Redis 锁期间锁 bar_order 引发跨系统等待）
+        // 1.5) 在获取 EOD 锁前惰性清理超时 prepayPending 并读取只读门店配置（绝不持锁碰 bar_order / bar_shop_setting）
         orderService.sweepExpiredPrepayForCurrentTenant();
+        boolean allowPostpayCancel = shopSettingService.postpayAllowCancel();
 
-        // 2) 单租户 EOD 互斥锁串行化日结（Redis UUID+Lua 优先，异常降级 MySQL GET_LOCK，消除无班次并发双写、同 rid 间隙锁 1213 与 +supremum 跨店阻塞）
+        // 2) 单店 EOD 互斥锁 + 单层 READ_COMMITTED 事务（Redis 外层排队 + 事务当前单连接 MySQL GET_LOCK，0 双连接死锁、0 双脑）
         Long tenantId = TenantContextHolder.getTenantId();
-        EodLock eodLock = acquireEodLock(tenantId, EOD_LOCK_TTL, EOD_LOCK_WAIT_MS);
-        if (eodLock == null) {
+        try {
+            return executeInRcTxWithEodLock(tenantId, EOD_LOCK_TTL, EOD_LOCK_WAIT_MS, rcTx, tx -> {
+                // 3) 拿锁后二次幂等快查
+                if (rid != null) {
+                    BarDailyCloseDO hit = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                            .eq(BarDailyCloseDO::getRequestId, rid));
+                    if (hit != null) {
+                        if (!sameCloseRequest(hit, operatorId, cashCountedFen, expectedShiftId, closeSource, systemCall)) {
+                            throw exception(REQUEST_ID_REUSED);
+                        }
+                        return toCloseResult(hit, isOwner, canSeeBizReport, true);
+                    }
+                }
+
+                LocalDateTime now = overrideNow != null ? overrideNow : LocalDateTime.now();
+                LocalDate naturalToday = BarBizDayService.naturalDate(now);
+
+                // 4) READ_COMMITTED 下先普通读查当前开放班次；若有班按主键 id 加单行 FOR UPDATE；
+                //    若未见开放班则对 uk_tenant_open(open_key=1) 执行 FOR SHARE NOWAIT 当前读，封死未提交 insertAuto 窗口
+                BarShiftDO seen = shiftMapper.selectOne(BarShiftDO::getOpenKey, 1);
+                BarShiftDO openShift = null;
+                if (seen != null) {
+                    BarShiftDO locked = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
+                            .eq(BarShiftDO::getId, seen.getId())
+                            .last("FOR UPDATE"));
+                    if (BarShiftService.isOpen(locked)) {
+                        openShift = locked;
+                    }
+                }
+                if (openShift == null) {
+                    BarShiftDO probed = probeOpenShiftForShareNowait();
+                    if (probed != null) {
+                        throw exception(systemCall || cashCountedFen == null ? EOD_CASH_REQUIRED : SHIFT_CHANGED);
+                    }
+                }
+
+                // 5) 确定本次日结目标营业日并执行防超前与白天未开业空洞闸门（P0-A / P0-B）
+                LocalDate bizDate;
+                if (openShift != null) {
+                    bizDate = BarBizDayService.bizDateOf(openShift);
+                } else {
+                    bizDate = resolveNoShiftCloseTarget(tenantId, now, systemCall);
+                    if (bizDate == null) {
+                        return null;
+                    }
+                    if (!systemCall
+                            && bizDate.equals(naturalToday)
+                            && now.getHour() >= BarBizDayService.CUT_HOUR
+                            && !hasShiftOrActivityOn(tenantId, naturalToday)) {
+                        int lag = bizDayService.lagDays(now);
+                        if (lag > 0) {
+                            throw exception(EOD_CATCHUP_DATE_INVALID,
+                                    "当前存在历史未日结营业日（滞后 " + lag + " 天）且今日尚未开班营业，请店主前往「门店设置 → 一键日结」补齐历史台账");
+                        }
+                    }
+                }
+                if (openShift != null && expectedShiftId != null && !expectedShiftId.equals(openShift.getId())) {
+                    throw exception(SHIFT_CHANGED);
+                }
+                if (bizDate.isAfter(naturalToday)) {
+                    if (systemCall) {
+                        return null;
+                    }
+                    throw exception(EOD_ALREADY_ADVANCED, bizDate.toString(), naturalToday.toString());
+                }
+                if (systemCall && openShift == null && !bizDate.isBefore(naturalToday) && now.getHour() >= BarBizDayService.CUT_HOUR) {
+                    return null;
+                }
+                if (!systemCall) {
+                    if (openShift != null) {
+                        if (cashCountedFen == null) {
+                            throw exception(EOD_CASH_REQUIRED);
+                        }
+                    } else if (expectedShiftId != null || cashCountedFen != null) {
+                        throw exception(SHIFT_CHANGED);
+                    }
+                }
+
+                // 5.5) 落库前物理去重检查：该目标营业日若已有日结台账，严禁写双行（配合 SQL 144 uk_bdc_tenant_active_biz 双保险）
+                BarDailyCloseDO existedDay = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                        .select(BarDailyCloseDO::getId)
+                        .eq(BarDailyCloseDO::getBizDate, bizDate)
+                        .last("LIMIT 1 FOR UPDATE"));
+                if (existedDay != null) {
+                    if (systemCall) {
+                        return null;
+                    }
+                    throw exception(EOD_ALREADY_ADVANCED, bizDate.plusDays(1).toString(), naturalToday.toString());
+                }
+
+                // 6) READ_COMMITTED 下全量阻断项实时复验（每句读最新已提交快照，零反向 bar_order FOR SHARE 防 AB-BA 死锁）
+                EodCheckResult check = inspectBlockers(allowPostpayCancel, perms);
+                if (check.getTotalBlockerCount() > 0) {
+                    throw exception(EOD_BLOCKED, buildBlockedSummary(check));
+                }
+
+                // 7) 存在开放班次时同事务复用 BarShiftService.closeLockedInTx 执行盲盘交班 + 日结库存单 + 异步打单
+                Long closedShiftId = null;
+                Integer recordedCashCounted = null;
+                Integer recordedCashExpected = null;
+                Integer recordedCashDiff = null;
+                LocalDateTime closedAt;
+                if (openShift != null) {
+                    int effectiveCash;
+                    BarShiftDO.Report precomputedRpt = null;
+                    if (systemCall) {
+                        // 定时自动日结仅在应有现金 == 0 时自动结班，严禁伪造 0 差异盲盘（Helium P2-5 复用报表防双算）
+                        precomputedRpt = shiftService.report(openShift);
+                        int expected = precomputedRpt == null ? 0 : precomputedRpt.getCashExpected();
+                        if (expected != 0) {
+                            throw exception(EOD_CASH_REQUIRED);
+                        }
+                        effectiveCash = 0;
+                    } else {
+                        effectiveCash = cashCountedFen;
+                    }
+                    BarShiftService.ClosedShiftSnap snap = shiftService.closeLockedInTx(
+                            openShift, effectiveCash, true, operatorId, precomputedRpt);
+                    bizDate = snap.bizDate();
+                    closedShiftId = snap.shiftId();
+                    recordedCashCounted = snap.cashCounted();
+                    recordedCashExpected = snap.cashExpected();
+                    recordedCashDiff = snap.cashDiff();
+                    closedAt = snap.closedAt();
+                } else {
+                    closedAt = now;
+                }
+
+                // 8) 计算当日三大财务快照（先算快照再做落库前最终复核，收敛 READ_COMMITTED 并发窗口）
+                BarReportService.DayFinancialSnap fin = reportService.computeDayFinancialSnapshot(bizDate);
+
+                // 9) 落库前最终当前读复核（FOR SHARE NOWAIT 零等待、零 Gap Lock、封死并发开班窗口）
+                if (openShift == null) {
+                    BarShiftDO lateOpen = probeOpenShiftForShareNowait();
+                    if (lateOpen != null) {
+                        throw exception(EOD_CASH_REQUIRED);
+                    }
+                }
+                if (hasAnyLateBlockerHint()) {
+                    EodCheckResult recheck = inspectBlockers(allowPostpayCancel, perms);
+                    if (recheck.getTotalBlockerCount() > 0) {
+                        throw exception(EOD_BLOCKED, buildBlockedSummary(recheck));
+                    }
+                }
+
+                // 10) 落库 bar_daily_close（撞 uk_bar_daily_close_req 或 uk_bdc_tenant_active_biz 时滚回事务交由外层分类处理）
+                BarDailyCloseDO logRow = new BarDailyCloseDO();
+                logRow.setBizDate(bizDate);
+                logRow.setShiftId(closedShiftId);
+                logRow.setOperatorId(operatorId == null ? 0L : operatorId);
+                logRow.setCashCounted(recordedCashCounted);
+                logRow.setCashExpected(recordedCashExpected);
+                logRow.setCashDiff(recordedCashDiff);
+                logRow.setTurnoverFen(fin.turnoverFen());
+                logRow.setActualRevFen(fin.actualRevFen());
+                logRow.setTotalReceivedFen(fin.totalReceivedFen());
+                logRow.setClosedAt(closedAt);
+                logRow.setRequestId(rid);
+                logRow.setCloseSource(closeSource);
+                dailyCloseMapper.insert(logRow);
+                return toCloseResult(logRow, isOwner, canSeeBizReport, false);
+            }, result -> {
+                if (result != null && result.getId() != null && !result.isAlreadyDone() && StrUtil.isNotBlank(result.getBizDate())) {
+                    recordLastClosedDateHint(tenantId, result.getId(), LocalDate.parse(result.getBizDate()));
+                }
+            });
+        } catch (EodLockBusyException e) {
             if (rid != null) {
                 BarDailyCloseDO lateHit = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
                         .eq(BarDailyCloseDO::getRequestId, rid));
@@ -418,162 +717,23 @@ public class BarDailyCloseService {
                 }
             }
             throw exception(SHIFT_BUSY);
-        }
-
-        try {
-            // 3) 拿锁后二次幂等快查 + 事务外读取门店配置（绝不锁 bar_shop_setting）
+        } catch (DuplicateKeyException e) {
             if (rid != null) {
-                BarDailyCloseDO hit = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
-                        .eq(BarDailyCloseDO::getRequestId, rid));
-                if (hit != null) {
-                    if (!sameCloseRequest(hit, operatorId, cashCountedFen, expectedShiftId, closeSource, systemCall)) {
-                        throw exception(REQUEST_ID_REUSED);
-                    }
-                    return toCloseResult(hit, isOwner, canSeeBizReport, true);
-                }
-            }
-            boolean allowPostpayCancel = shopSettingService.postpayAllowCancel();
-
-            EodCloseResult result;
-            try {
-                result = rcTx.execute(tx -> {
-                    LocalDateTime now = LocalDateTime.now();
-                    LocalDate naturalToday = BarBizDayService.naturalDate(now);
-
-                    // 4) READ_COMMITTED 下先普通读查当前开放班次；若有班按主键 id 加单行 FOR UPDATE；
-                    //    若未见开放班则对 uk_tenant_open(open_key=1) 执行 FOR SHARE NOWAIT 当前读，封死未提交 insertAuto 窗口
-                    BarShiftDO seen = shiftMapper.selectOne(BarShiftDO::getOpenKey, 1);
-                    BarShiftDO openShift = null;
-                    if (seen != null) {
-                        BarShiftDO locked = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
-                                .eq(BarShiftDO::getId, seen.getId())
-                                .last("FOR UPDATE"));
-                        if (BarShiftService.isOpen(locked)) {
-                            openShift = locked;
-                        }
-                    }
-                    if (openShift == null) {
-                        BarShiftDO probed = probeOpenShiftForShareNowait();
-                        if (probed != null) {
-                            throw exception(systemCall || cashCountedFen == null ? EOD_CASH_REQUIRED : SHIFT_CHANGED);
-                        }
-                    }
-
-                    // 5) 确定当前营业日并执行防超前硬闸门（currentBizDate <= naturalDate(now)，D+1 凌晨走普通盲盘交班）
-                    LocalDate bizDate = openShift != null
-                            ? BarBizDayService.bizDateOf(openShift)
-                            : bizDayService.todayWithoutOpenShift(now);
-                    if (openShift != null && expectedShiftId != null && !expectedShiftId.equals(openShift.getId())) {
-                        throw exception(SHIFT_CHANGED);
-                    }
-                    if (bizDate.isAfter(naturalToday)) {
-                        if (systemCall) {
-                            return null;
-                        }
-                        throw exception(EOD_ALREADY_ADVANCED, bizDate.toString(), naturalToday.toString());
-                    }
-                    if (systemCall && openShift == null && !bizDate.isBefore(naturalToday) && now.getHour() >= BarBizDayService.CUT_HOUR) {
-                        return null;
-                    }
-                    if (!systemCall) {
-                        if (openShift != null) {
-                            if (cashCountedFen == null) {
-                                throw exception(EOD_CASH_REQUIRED);
-                            }
-                        } else if (expectedShiftId != null || cashCountedFen != null) {
-                            throw exception(SHIFT_CHANGED);
-                        }
-                    }
-
-                    // 6) READ_COMMITTED 下全量阻断项实时复验（每句读最新已提交快照，零反向 bar_order FOR SHARE 防 AB-BA 死锁）
-                    EodCheckResult check = inspectBlockers(allowPostpayCancel, perms);
-                    if (check.getTotalBlockerCount() > 0) {
-                        throw exception(EOD_BLOCKED, buildBlockedSummary(check));
-                    }
-
-                    // 7) 存在开放班次时同事务复用 BarShiftService.closeLockedInTx 执行盲盘交班 + 日结库存单 + 异步打单
-                    Long closedShiftId = null;
-                    Integer recordedCashCounted = null;
-                    Integer recordedCashExpected = null;
-                    Integer recordedCashDiff = null;
-                    LocalDateTime closedAt;
-                    if (openShift != null) {
-                        int effectiveCash;
-                        BarShiftDO.Report precomputedRpt = null;
-                        if (systemCall) {
-                            // 定时自动日结仅在应有现金 == 0 时自动结班，严禁伪造 0 差异盲盘（Helium P2-5 复用报表防双算）
-                            precomputedRpt = shiftService.report(openShift);
-                            int expected = precomputedRpt == null ? 0 : precomputedRpt.getCashExpected();
-                            if (expected != 0) {
-                                throw exception(EOD_CASH_REQUIRED);
-                            }
-                            effectiveCash = 0;
-                        } else {
-                            effectiveCash = cashCountedFen;
-                        }
-                        BarShiftService.ClosedShiftSnap snap = shiftService.closeLockedInTx(
-                                openShift, effectiveCash, true, operatorId, precomputedRpt);
-                        bizDate = snap.bizDate();
-                        closedShiftId = snap.shiftId();
-                        recordedCashCounted = snap.cashCounted();
-                        recordedCashExpected = snap.cashExpected();
-                        recordedCashDiff = snap.cashDiff();
-                        closedAt = snap.closedAt();
-                    } else {
-                        closedAt = now;
-                    }
-
-                    // 8) 计算当日三大财务快照（先算快照再做落库前最终复核，收敛 READ_COMMITTED 并发窗口）
-                    BarReportService.DayFinancialSnap fin = reportService.computeDayFinancialSnapshot(bizDate);
-
-                    // 9) 落库前最终当前读复核（FOR SHARE NOWAIT 零等待、零 Gap Lock、封死并发开班窗口）
-                    if (openShift == null) {
-                        BarShiftDO lateOpen = probeOpenShiftForShareNowait();
-                        if (lateOpen != null) {
-                            throw exception(EOD_CASH_REQUIRED);
-                        }
-                    }
-                    if (hasAnyLateBlockerHint()) {
-                        EodCheckResult recheck = inspectBlockers(allowPostpayCancel, perms);
-                        if (recheck.getTotalBlockerCount() > 0) {
-                            throw exception(EOD_BLOCKED, buildBlockedSummary(recheck));
-                        }
-                    }
-
-                    // 10) 落库 bar_daily_close（撞 uk_bar_daily_close_req 时放任 DuplicateKeyException 滚回事务再由外层幂等回放）
-                    BarDailyCloseDO log = new BarDailyCloseDO();
-                    log.setBizDate(bizDate);
-                    log.setShiftId(closedShiftId);
-                    log.setOperatorId(operatorId == null ? 0L : operatorId);
-                    log.setCashCounted(recordedCashCounted);
-                    log.setCashExpected(recordedCashExpected);
-                    log.setCashDiff(recordedCashDiff);
-                    log.setTurnoverFen(fin.turnoverFen());
-                    log.setActualRevFen(fin.actualRevFen());
-                    log.setTotalReceivedFen(fin.totalReceivedFen());
-                    log.setClosedAt(closedAt);
-                    log.setRequestId(rid);
-                    log.setCloseSource(closeSource);
-                    dailyCloseMapper.insert(log);
-                    return toCloseResult(log, isOwner, canSeeBizReport, false);
-                });
-            } catch (DuplicateKeyException e) {
-                if (rid == null) {
-                    throw exception(REQUEST_ID_REUSED);
-                }
                 BarDailyCloseDO existed = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
                         .eq(BarDailyCloseDO::getRequestId, rid));
-                if (existed == null || !sameCloseRequest(existed, operatorId, cashCountedFen, expectedShiftId, closeSource, systemCall)) {
-                    throw exception(REQUEST_ID_REUSED);
+                if (existed != null) {
+                    if (!sameCloseRequest(existed, operatorId, cashCountedFen, expectedShiftId, closeSource, systemCall)) {
+                        throw exception(REQUEST_ID_REUSED);
+                    }
+                    return toCloseResult(existed, isOwner, canSeeBizReport, true);
                 }
-                return toCloseResult(existed, isOwner, canSeeBizReport, true);
             }
-            if (result != null && result.getId() != null && !result.isAlreadyDone() && StrUtil.isNotBlank(result.getBizDate())) {
-                recordLastClosedDateHint(tenantId, result.getId(), LocalDate.parse(result.getBizDate()));
+            // 命中 uk_bdc_tenant_active_biz（同营业日已被并发日结）：定时任务静默跳过，手工日结报已超前
+            if (systemCall) {
+                return null;
             }
-            return result;
-        } finally {
-            releaseEodLock(eodLock);
+            LocalDate nat = BarBizDayService.naturalDate(overrideNow != null ? overrideNow : LocalDateTime.now());
+            throw exception(EOD_ALREADY_ADVANCED, nat.plusDays(1).toString(), nat.toString());
         }
     }
 
@@ -624,13 +784,232 @@ public class BarDailyCloseService {
             }
         }
 
-        // 1.5) 拿 EOD 锁前清理超时 prepayPending，避免持锁期间锁 bar_order
+        // 1.5) 拿 EOD 锁前清理超时 prepayPending 并读取只读门店配置，避免持锁碰 bar_order / bar_shop_setting
         orderService.sweepExpiredPrepayForCurrentTenant();
+        boolean allowPostpayCancel = shopSettingService.postpayAllowCancel();
 
-        // 2) 单店 EOD 互斥锁（Redis TTL 120s，异常降级 MySQL GET_LOCK）
+        // 2) 单店 EOD 互斥锁 + 单层 READ_COMMITTED 事务（0 双连接饥饿死锁、0 Redis/DB 双脑）
         Long tenantId = TenantContextHolder.getRequiredTenantId();
-        EodLock eodLock = acquireEodLock(tenantId, EOD_CATCHUP_LOCK_TTL, EOD_LOCK_WAIT_MS);
-        if (eodLock == null) {
+        AtomicReference<ClosedDateHint> committedHint = new AtomicReference<>();
+        // P1-D：即便调用方未传 requestId，也为锚点行生成唯一内部批次键，确保 findCatchupShiftRow 的 prevAnchor 严格隔离同秒多批次
+        String anchorRid = (rid != null) ? rid : ("catchup-auto-" + UUID.randomUUID().toString().replace("-", ""));
+        try {
+            return executeInRcTxWithEodLock(tenantId, EOD_CATCHUP_LOCK_TTL, EOD_LOCK_WAIT_MS, rcTx, tx -> {
+                if (rid != null) {
+                    BarDailyCloseDO hit = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                            .eq(BarDailyCloseDO::getRequestId, rid));
+                    if (hit != null) {
+                        BarDailyCloseDO shiftRow = findCatchupShiftRow(hit);
+                        if (!sameCatchupRequest(hit, shiftRow, operatorId, targetDate, cashCountedFen, expectedShiftId)) {
+                            throw exception(REQUEST_ID_REUSED);
+                        }
+                        return toCatchupReplayResult(hit, shiftRow, targetDate);
+                    }
+                }
+
+                LocalDateTime now = LocalDateTime.now();
+                LocalDate naturalToday = BarBizDayService.naturalDate(now);
+                LocalDate maxTarget = naturalToday.plusDays(1);
+
+                // 3) 若有开放班次按主键加单行 FOR UPDATE；无开放班次则 FOR SHARE NOWAIT 封死未提交 insertAuto 窗口
+                BarShiftDO seen = shiftMapper.selectOne(BarShiftDO::getOpenKey, 1);
+                BarShiftDO openShift = null;
+                if (seen != null) {
+                    BarShiftDO locked = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
+                            .eq(BarShiftDO::getId, seen.getId())
+                            .last("FOR UPDATE"));
+                    if (BarShiftService.isOpen(locked)) {
+                        openShift = locked;
+                    }
+                }
+                if (openShift == null) {
+                    BarShiftDO probed = probeOpenShiftForShareNowait();
+                    if (probed != null) {
+                        throw exception(cashCountedFen == null ? EOD_CASH_REQUIRED : SHIFT_CHANGED);
+                    }
+                }
+
+                // 4) 校验目标营业日区间：(catchupFrom, naturalDate(now)+1] 且跨度 <= 366 天；
+                //    P1-D 解耦：当存在开放班次且 targetDate <= openShift.bizDate（仅补结早于当前班次的历史缺口）时，
+                //    不关闭当前开放班、无需录盲盘现金，彻底消除滞后 >=366 天数学死锁与默认误关今晚班次风险；
+                //    仅当 targetDate > openShift.bizDate（补结覆盖到当前开放班次所在日）时才盲盘关闭当前班次。
+                LocalDate currentBizDate = bizDayService.earliestUnclosedDate(openShift, now);
+                if (!targetDate.isAfter(currentBizDate)) {
+                    throw exception(EOD_CATCHUP_DATE_INVALID,
+                            "目标营业日（" + targetDate + "）必须晚于当前待补结营业日（" + currentBizDate + "）");
+                }
+                if (targetDate.isAfter(maxTarget)) {
+                    throw exception(EOD_CATCHUP_DATE_INVALID,
+                            "目标营业日最多只能推进至自然营业日次日（" + maxTarget + "）");
+                }
+                long spanDays = ChronoUnit.DAYS.between(currentBizDate, targetDate);
+                if (spanDays > EOD_CATCHUP_MAX_DAYS) {
+                    throw exception(EOD_CATCHUP_DATE_INVALID,
+                            "单次补结跨度不能超过 " + EOD_CATCHUP_MAX_DAYS + " 天（当前 " + spanDays + " 天），请分批推进");
+                }
+
+                LocalDate openShiftBiz = openShift != null ? BarBizDayService.bizDateOf(openShift) : null;
+                boolean closesOpenShift = openShift != null && openShiftBiz != null && targetDate.isAfter(openShiftBiz);
+
+                // 5) 校验开放班次与盲盘实点现金一致性（仅 closesOpenShift=true 需盲盘现金）
+                if (closesOpenShift) {
+                    if (expectedShiftId != null && !expectedShiftId.equals(openShift.getId())) {
+                        throw exception(SHIFT_CHANGED);
+                    }
+                    if (cashCountedFen == null) {
+                        throw exception(EOD_CASH_REQUIRED);
+                    }
+                } else if (expectedShiftId != null || cashCountedFen != null) {
+                    throw exception(SHIFT_CHANGED);
+                }
+
+                // 6) 全量阻断体检，零脏账才允许一键补结
+                EodCheckResult check = inspectBlockers(allowPostpayCancel, perms);
+                if (check.getTotalBlockerCount() > 0) {
+                    throw exception(EOD_BLOCKED, buildBlockedSummary(check));
+                }
+
+                // 7) 查出 [currentBizDate, targetDate - 1] 已存在台账日期，提前确认开放班次日是否在待写区间（防落错日）
+                LocalDate lastCloseDate = targetDate.minusDays(1);
+                Map<LocalDate, Long> existedIdByDate = new HashMap<>();
+                for (BarDailyCloseDO ex : dailyCloseMapper.selectList(new LambdaQueryWrapperX<BarDailyCloseDO>()
+                        .select(BarDailyCloseDO::getId, BarDailyCloseDO::getBizDate)
+                        .ge(BarDailyCloseDO::getBizDate, currentBizDate)
+                        .le(BarDailyCloseDO::getBizDate, lastCloseDate)
+                        .orderByDesc(BarDailyCloseDO::getId))) {
+                    if (ex.getBizDate() != null) {
+                        existedIdByDate.putIfAbsent(ex.getBizDate(), ex.getId());
+                    }
+                }
+                Set<LocalDate> existedDates = existedIdByDate.keySet();
+
+                List<LocalDate> pendingDays = new ArrayList<>();
+                for (LocalDate d = currentBizDate; !d.isAfter(lastCloseDate); d = d.plusDays(1)) {
+                    if (!existedDates.contains(d)) {
+                        pendingDays.add(d);
+                    }
+                }
+                if (pendingDays.isEmpty()) {
+                    throw exception(EOD_CATCHUP_DATE_INVALID, "所选区间内营业日均已日结，无需重复补结");
+                }
+                // P1-D：严禁将班次现金差异静默回落到 anchorDate；若班次日已存在日结台账必须显式拒绝
+                if (closesOpenShift && !pendingDays.contains(openShiftBiz)) {
+                    throw exception(EOD_CATCHUP_DATE_INVALID,
+                            "当前开放班次所属营业日（" + openShiftBiz + "）已存在日结台账，请先走普通盲盘交班后再补结其他缺口营业日");
+                }
+
+                // 8) 仅在 closesOpenShift=true 时关闭开放班次（盲盘交班 + 日结库存单 + 异步打单）；记录班次自身 bizDate 供 P1-5 精准落行
+                Long closedShiftId = null;
+                LocalDate closedShiftBizDate = null;
+                Integer recordedCashCounted = null;
+                Integer recordedCashExpected = null;
+                Integer recordedCashDiff = null;
+                LocalDateTime closedAt = now.truncatedTo(ChronoUnit.SECONDS);
+                if (closesOpenShift) {
+                    BarShiftService.ClosedShiftSnap snap = shiftService.closeLockedInTx(openShift, cashCountedFen, true, operatorId);
+                    closedShiftId = snap.shiftId();
+                    closedShiftBizDate = snap.bizDate();
+                    recordedCashCounted = snap.cashCounted();
+                    recordedCashExpected = snap.cashExpected();
+                    recordedCashDiff = snap.cashDiff();
+                    closedAt = (snap.closedAt() != null ? snap.closedAt() : now).truncatedTo(ChronoUnit.SECONDS);
+                }
+
+                int skippedDays = Math.max(0, (int) spanDays - pendingDays.size());
+                LocalDate anchorDate = pendingDays.get(pendingDays.size() - 1);
+
+                Set<LocalDate> activeDates = new HashSet<>(
+                        dailyCloseMapper.selectActiveBizDates(tenantId, currentBizDate, lastCloseDate));
+                List<LocalDate> activePendingDates = pendingDays.stream()
+                        .filter(activeDates::contains)
+                        .toList();
+                Map<LocalDate, BarReportService.DayFinancialSnap> activeSnaps =
+                        reportService.computeDayFinancialSnapshotsBatch(activePendingDates);
+
+                // 9) 落库前当前读复核，拦截并发新开班或新阻断
+                if (openShift == null) {
+                    BarShiftDO lateOpen = probeOpenShiftForShareNowait();
+                    if (lateOpen != null) {
+                        throw exception(EOD_CASH_REQUIRED);
+                    }
+                }
+                if (hasAnyLateBlockerHint()) {
+                    EodCheckResult recheck = inspectBlockers(allowPostpayCancel, perms);
+                    if (recheck.getTotalBlockerCount() > 0) {
+                        throw exception(EOD_BLOCKED, buildBlockedSummary(recheck));
+                    }
+                }
+
+                // 10) 批量落库 bar_daily_close：
+                //     - 空日直落 0,0,0；
+                //     - P1-5：shift_id / cash_counted / cash_expected / cash_diff 严格只写入 biz_date == closedShiftBizDate 的那一行；
+                //     - request_id 仅写锚点行（空 rid 时写唯一内部批次键 anchorRid 隔离同秒批次，撞唯一键原子回滚整个补结事务）
+                int activeCnt = 0;
+                int emptyCnt = 0;
+                BarDailyCloseDO anchorRow = null;
+                for (LocalDate d : pendingDays) {
+                    boolean isAnchor = d.equals(anchorDate);
+                    boolean isShiftRow = closedShiftId != null && closedShiftBizDate != null && d.equals(closedShiftBizDate);
+                    BarReportService.DayFinancialSnap fin;
+                    if (activeDates.contains(d)) {
+                        fin = activeSnaps.getOrDefault(d, ZERO_SNAP);
+                        activeCnt++;
+                    } else {
+                        fin = ZERO_SNAP;
+                        emptyCnt++;
+                    }
+                    BarDailyCloseDO row = new BarDailyCloseDO();
+                    row.setBizDate(d);
+                    row.setShiftId(isShiftRow ? closedShiftId : null);
+                    row.setOperatorId(operatorId == null ? 0L : operatorId);
+                    row.setCashCounted(isShiftRow ? recordedCashCounted : null);
+                    row.setCashExpected(isShiftRow ? recordedCashExpected : null);
+                    row.setCashDiff(isShiftRow ? recordedCashDiff : null);
+                    row.setTurnoverFen(fin.turnoverFen());
+                    row.setActualRevFen(fin.actualRevFen());
+                    row.setTotalReceivedFen(fin.totalReceivedFen());
+                    row.setClosedAt(closedAt);
+                    row.setRequestId(isAnchor ? anchorRid : null);
+                    row.setCloseSource(BarDailyCloseDO.SOURCE_CATCHUP);
+                    dailyCloseMapper.insert(row);
+                    if (isAnchor) {
+                        anchorRow = row;
+                    }
+                }
+
+                Long endRowId = (anchorRow != null && lastCloseDate.equals(anchorDate))
+                        ? anchorRow.getId()
+                        : existedIdByDate.get(lastCloseDate);
+                if (endRowId != null) {
+                    committedHint.set(new ClosedDateHint(endRowId, lastCloseDate));
+                } else if (anchorRow != null && anchorRow.getId() != null) {
+                    committedHint.set(new ClosedDateHint(anchorRow.getId(), anchorDate));
+                }
+
+                EodCatchupResult out = new EodCatchupResult();
+                out.setAnchorId(anchorRow != null ? anchorRow.getId() : endRowId);
+                out.setFromBizDate(currentBizDate.toString());
+                out.setToBizDate(lastCloseDate.toString());
+                out.setTargetBizDate(targetDate.toString());
+                out.setClosedDays(pendingDays.size());
+                out.setSkippedDays(skippedDays);
+                out.setActiveDays(activeCnt);
+                out.setEmptyDays(emptyCnt);
+                out.setShiftId(closedShiftId);
+                out.setShiftClosed(closedShiftId != null);
+                out.setCashCountedFen(recordedCashCounted);
+                out.setCashExpectedFen(recordedCashExpected);
+                out.setCashDiffFen(recordedCashDiff);
+                out.setClosedAt(closedAt);
+                out.setAlreadyDone(false);
+                return out;
+            }, res -> {
+                ClosedDateHint hint = committedHint.get();
+                if (hint != null) {
+                    recordLastClosedDateHint(tenantId, hint.id(), hint.bizDate());
+                }
+            });
+        } catch (EodLockBusyException e) {
             if (rid != null) {
                 BarDailyCloseDO lateHit = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
                         .eq(BarDailyCloseDO::getRequestId, rid));
@@ -643,243 +1022,19 @@ public class BarDailyCloseService {
                 }
             }
             throw exception(SHIFT_BUSY);
-        }
-
-        try {
+        } catch (DuplicateKeyException e) {
             if (rid != null) {
-                BarDailyCloseDO hit = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
-                        .eq(BarDailyCloseDO::getRequestId, rid));
-                if (hit != null) {
-                    BarDailyCloseDO shiftRow = findCatchupShiftRow(hit);
-                    if (!sameCatchupRequest(hit, shiftRow, operatorId, targetDate, cashCountedFen, expectedShiftId)) {
-                        throw exception(REQUEST_ID_REUSED);
-                    }
-                    return toCatchupReplayResult(hit, shiftRow, targetDate);
-                }
-            }
-            boolean allowPostpayCancel = shopSettingService.postpayAllowCancel();
-
-            AtomicReference<ClosedDateHint> committedHint = new AtomicReference<>();
-            EodCatchupResult result;
-            try {
-                result = rcTx.execute(tx -> {
-                    LocalDateTime now = LocalDateTime.now();
-                    LocalDate naturalToday = BarBizDayService.naturalDate(now);
-                    LocalDate maxTarget = naturalToday.plusDays(1);
-
-                    // 3) 若有开放班次按主键加单行 FOR UPDATE；无开放班次则 FOR SHARE NOWAIT 封死未提交 insertAuto 窗口
-                    BarShiftDO seen = shiftMapper.selectOne(BarShiftDO::getOpenKey, 1);
-                    BarShiftDO openShift = null;
-                    if (seen != null) {
-                        BarShiftDO locked = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
-                                .eq(BarShiftDO::getId, seen.getId())
-                                .last("FOR UPDATE"));
-                        if (BarShiftService.isOpen(locked)) {
-                            openShift = locked;
-                        }
-                    }
-                    if (openShift == null) {
-                        BarShiftDO probed = probeOpenShiftForShareNowait();
-                        if (probed != null) {
-                            throw exception(cashCountedFen == null ? EOD_CASH_REQUIRED : SHIFT_CHANGED);
-                        }
-                    }
-
-                    // 4) 校验目标营业日区间：(catchupFrom, naturalDate(now)+1] 且跨度 <= 366 天；
-                    //    若存在开放班次，目标营业日还必须晚于该班次自身营业日（确保班次现金差异有对应 biz_date 台账行承载）
-                    LocalDate currentBizDate = bizDayService.earliestUnclosedDate(openShift, now);
-                    if (!targetDate.isAfter(currentBizDate)) {
-                        throw exception(EOD_CATCHUP_DATE_INVALID,
-                                "目标营业日（" + targetDate + "）必须晚于当前待补结营业日（" + currentBizDate + "）");
-                    }
-                    if (openShift != null) {
-                        LocalDate openShiftBiz = BarBizDayService.bizDateOf(openShift);
-                        if (!targetDate.isAfter(openShiftBiz)) {
-                            throw exception(EOD_CATCHUP_DATE_INVALID,
-                                    "当前存在营业日 " + openShiftBiz + " 的开放班次，目标营业日须晚于该班次营业日（或先交班后再补结历史营业日）");
-                        }
-                    }
-                    if (targetDate.isAfter(maxTarget)) {
-                        throw exception(EOD_CATCHUP_DATE_INVALID,
-                                "目标营业日最多只能推进至自然营业日次日（" + maxTarget + "）");
-                    }
-                    long spanDays = ChronoUnit.DAYS.between(currentBizDate, targetDate);
-                    if (spanDays > EOD_CATCHUP_MAX_DAYS) {
-                        throw exception(EOD_CATCHUP_DATE_INVALID,
-                                "单次补结跨度不能超过 " + EOD_CATCHUP_MAX_DAYS + " 天（当前 " + spanDays + " 天），请分批推进");
-                    }
-
-                    // 5) 校验开放班次与盲盘实点现金一致性
-                    if (openShift != null) {
-                        if (expectedShiftId != null && !expectedShiftId.equals(openShift.getId())) {
-                            throw exception(SHIFT_CHANGED);
-                        }
-                        if (cashCountedFen == null) {
-                            throw exception(EOD_CASH_REQUIRED);
-                        }
-                    } else if (expectedShiftId != null || cashCountedFen != null) {
-                        throw exception(SHIFT_CHANGED);
-                    }
-
-                    // 6) 全量阻断体检，零脏账才允许一键补结
-                    EodCheckResult check = inspectBlockers(allowPostpayCancel, perms);
-                    if (check.getTotalBlockerCount() > 0) {
-                        throw exception(EOD_BLOCKED, buildBlockedSummary(check));
-                    }
-
-                    // 7) 关闭滞留开放班次（盲盘交班 + 日结库存单 + 异步打单）；记录班次自身 bizDate 供 P1-5 精准落行
-                    Long closedShiftId = null;
-                    LocalDate closedShiftBizDate = null;
-                    Integer recordedCashCounted = null;
-                    Integer recordedCashExpected = null;
-                    Integer recordedCashDiff = null;
-                    LocalDateTime closedAt = now.truncatedTo(ChronoUnit.SECONDS);
-                    if (openShift != null) {
-                        BarShiftService.ClosedShiftSnap snap = shiftService.closeLockedInTx(openShift, cashCountedFen, true, operatorId);
-                        closedShiftId = snap.shiftId();
-                        closedShiftBizDate = snap.bizDate();
-                        recordedCashCounted = snap.cashCounted();
-                        recordedCashExpected = snap.cashExpected();
-                        recordedCashDiff = snap.cashDiff();
-                        closedAt = (snap.closedAt() != null ? snap.closedAt() : now).truncatedTo(ChronoUnit.SECONDS);
-                    }
-
-                    // 8) 查出 [currentBizDate, targetDate - 1] 已存在台账日期（含末端 lastCloseDate 一律跳过防双行）
-                    //    + 1 条 GROUP BY SQL 预查有流水日期 + 分批 O(1) 计算全部活跃日财务快照
-                    LocalDate lastCloseDate = targetDate.minusDays(1);
-                    Map<LocalDate, Long> existedIdByDate = new HashMap<>();
-                    for (BarDailyCloseDO ex : dailyCloseMapper.selectList(new LambdaQueryWrapperX<BarDailyCloseDO>()
-                            .select(BarDailyCloseDO::getId, BarDailyCloseDO::getBizDate)
-                            .ge(BarDailyCloseDO::getBizDate, currentBizDate)
-                            .le(BarDailyCloseDO::getBizDate, lastCloseDate)
-                            .orderByDesc(BarDailyCloseDO::getId))) {
-                        if (ex.getBizDate() != null) {
-                            existedIdByDate.putIfAbsent(ex.getBizDate(), ex.getId());
-                        }
-                    }
-                    Set<LocalDate> existedDates = existedIdByDate.keySet();
-
-                    List<LocalDate> pendingDays = new ArrayList<>();
-                    for (LocalDate d = currentBizDate; !d.isAfter(lastCloseDate); d = d.plusDays(1)) {
-                        if (!existedDates.contains(d)) {
-                            pendingDays.add(d);
-                        }
-                    }
-                    if (pendingDays.isEmpty()) {
-                        throw exception(EOD_CATCHUP_DATE_INVALID, "所选区间内营业日均已日结，无需重复补结");
-                    }
-                    int skippedDays = Math.max(0, (int) spanDays - pendingDays.size());
-                    LocalDate anchorDate = pendingDays.get(pendingDays.size() - 1);
-                    boolean shiftDateInPending = closedShiftId != null
-                            && closedShiftBizDate != null
-                            && pendingDays.contains(closedShiftBizDate);
-
-                    Set<LocalDate> activeDates = new HashSet<>(
-                            dailyCloseMapper.selectActiveBizDates(tenantId, currentBizDate, lastCloseDate));
-                    List<LocalDate> activePendingDates = pendingDays.stream()
-                            .filter(activeDates::contains)
-                            .toList();
-                    Map<LocalDate, BarReportService.DayFinancialSnap> activeSnaps =
-                            reportService.computeDayFinancialSnapshotsBatch(activePendingDates);
-
-                    // 9) 落库前当前读复核，拦截并发新开班或新阻断
-                    if (openShift == null) {
-                        BarShiftDO lateOpen = probeOpenShiftForShareNowait();
-                        if (lateOpen != null) {
-                            throw exception(EOD_CASH_REQUIRED);
-                        }
-                    }
-                    if (hasAnyLateBlockerHint()) {
-                        EodCheckResult recheck = inspectBlockers(allowPostpayCancel, perms);
-                        if (recheck.getTotalBlockerCount() > 0) {
-                            throw exception(EOD_BLOCKED, buildBlockedSummary(recheck));
-                        }
-                    }
-
-                    // 10) 批量落库 bar_daily_close：
-                    //     - 空日直落 0,0,0；
-                    //     - P1-5：shift_id / cash_counted / cash_expected / cash_diff 写入 biz_date == 班次自身 bizDate 的行；
-                    //     - request_id 仍只写锚点行作幂等键（撞 DuplicateKeyException 原子回滚整个补结事务）
-                    int activeCnt = 0;
-                    int emptyCnt = 0;
-                    BarDailyCloseDO anchorRow = null;
-                    for (LocalDate d : pendingDays) {
-                        boolean isAnchor = d.equals(anchorDate);
-                        boolean isShiftRow = closedShiftId != null
-                                && (shiftDateInPending ? d.equals(closedShiftBizDate) : isAnchor);
-                        BarReportService.DayFinancialSnap fin;
-                        if (activeDates.contains(d)) {
-                            fin = activeSnaps.getOrDefault(d, ZERO_SNAP);
-                            activeCnt++;
-                        } else {
-                            fin = ZERO_SNAP;
-                            emptyCnt++;
-                        }
-                        BarDailyCloseDO row = new BarDailyCloseDO();
-                        row.setBizDate(d);
-                        row.setShiftId(isShiftRow ? closedShiftId : null);
-                        row.setOperatorId(operatorId == null ? 0L : operatorId);
-                        row.setCashCounted(isShiftRow ? recordedCashCounted : null);
-                        row.setCashExpected(isShiftRow ? recordedCashExpected : null);
-                        row.setCashDiff(isShiftRow ? recordedCashDiff : null);
-                        row.setTurnoverFen(fin.turnoverFen());
-                        row.setActualRevFen(fin.actualRevFen());
-                        row.setTotalReceivedFen(fin.totalReceivedFen());
-                        row.setClosedAt(closedAt);
-                        row.setRequestId(isAnchor ? rid : null);
-                        row.setCloseSource(BarDailyCloseDO.SOURCE_CATCHUP);
-                        dailyCloseMapper.insert(row);
-                        if (isAnchor) {
-                            anchorRow = row;
-                        }
-                    }
-
-                    Long endRowId = (anchorRow != null && lastCloseDate.equals(anchorDate))
-                            ? anchorRow.getId()
-                            : existedIdByDate.get(lastCloseDate);
-                    if (endRowId != null) {
-                        committedHint.set(new ClosedDateHint(endRowId, lastCloseDate));
-                    } else if (anchorRow != null && anchorRow.getId() != null) {
-                        committedHint.set(new ClosedDateHint(anchorRow.getId(), anchorDate));
-                    }
-
-                    EodCatchupResult out = new EodCatchupResult();
-                    out.setAnchorId(anchorRow != null ? anchorRow.getId() : endRowId);
-                    out.setFromBizDate(currentBizDate.toString());
-                    out.setToBizDate(lastCloseDate.toString());
-                    out.setTargetBizDate(targetDate.toString());
-                    out.setClosedDays(pendingDays.size());
-                    out.setSkippedDays(skippedDays);
-                    out.setActiveDays(activeCnt);
-                    out.setEmptyDays(emptyCnt);
-                    out.setShiftId(closedShiftId);
-                    out.setShiftClosed(closedShiftId != null);
-                    out.setCashCountedFen(recordedCashCounted);
-                    out.setCashExpectedFen(recordedCashExpected);
-                    out.setCashDiffFen(recordedCashDiff);
-                    out.setClosedAt(closedAt);
-                    out.setAlreadyDone(false);
-                    return out;
-                });
-            } catch (DuplicateKeyException e) {
-                if (rid == null) {
-                    throw exception(REQUEST_ID_REUSED);
-                }
                 BarDailyCloseDO existed = dailyCloseMapper.selectOne(new LambdaQueryWrapperX<BarDailyCloseDO>()
                         .eq(BarDailyCloseDO::getRequestId, rid));
-                BarDailyCloseDO shiftRow = existed == null ? null : findCatchupShiftRow(existed);
-                if (existed == null || !sameCatchupRequest(existed, shiftRow, operatorId, targetDate, cashCountedFen, expectedShiftId)) {
-                    throw exception(REQUEST_ID_REUSED);
+                if (existed != null) {
+                    BarDailyCloseDO shiftRow = findCatchupShiftRow(existed);
+                    if (!sameCatchupRequest(existed, shiftRow, operatorId, targetDate, cashCountedFen, expectedShiftId)) {
+                        throw exception(REQUEST_ID_REUSED);
+                    }
+                    return toCatchupReplayResult(existed, shiftRow, targetDate);
                 }
-                return toCatchupReplayResult(existed, shiftRow, targetDate);
             }
-            ClosedDateHint hint = committedHint.get();
-            if (hint != null) {
-                recordLastClosedDateHint(tenantId, hint.id(), hint.bizDate());
-            }
-            return result;
-        } finally {
-            releaseEodLock(eodLock);
+            throw exception(EOD_CATCHUP_DATE_INVALID, "所选区间内部分营业日刚被并发日结，请刷新后重试");
         }
     }
 
@@ -1423,32 +1578,209 @@ public class BarDailyCloseService {
                 .last("LIMIT 1")) != null;
     }
 
-    private EodLock acquireEodLock(Long tenantId, Duration ttl, long waitMs) {
+    /**
+     * 1.5.0 L3+ P1-B / P1-C：非事务入口专用 EOD 单连接互斥执行器：
+     * 1) 外层 Redis 锁快速排队（Redis 异常自动触发 30 秒短熔断直切 DB，不阻塞且不反复超时）；
+     * 2) 进入单层 READ_COMMITTED 事务，复用事务当前唯一 JDBC 连接获取 MySQL GET_LOCK('bar:eod:<tid>', remainSec)，
+     *    彻底杜绝「事务外借连接#1 + 事务内借连接#2」导致的 20 连接池饥饿死锁，以及 Redis 瞬时抖动下的 Redis/DB 双脑并发；
+     * 3) 注册 TransactionSynchronization：afterCommit 写近期日结提示、afterCompletion（COMMIT/ROLLBACK 后、连接回池前）
+     *    执行 RELEASE_LOCK（若释放异常则立即 abort 废弃底层物理连接，杜绝带锁回池），最后外层 finally 释放 Redis 锁。
+     */
+    private <T> T executeInRcTxWithEodLock(Long tenantId, Duration redisTtl, long waitMs,
+                                           TransactionTemplate txTemplate,
+                                           Function<TransactionStatus, T> body,
+                                           Consumer<T> afterCommitHook) {
         long tid = tenantId == null ? 0L : tenantId;
         String redisKey = EOD_LOCK_PREFIX + tid;
         String dbLockName = DB_EOD_LOCK_PREFIX + tid;
-        int dbTimeoutSec = Math.max(1, (int) ((Math.max(1000L, waitMs) + 999L) / 1000L));
-        String token = UUID.randomUUID().toString();
         long deadline = System.currentTimeMillis() + Math.max(0L, waitMs);
-        while (true) {
-            if (redis == null) {
-                if (dataSource != null) {
-                    return acquireDbEodLock(dbLockName, dbTimeoutSec);
-                }
-                if (localLocks.putIfAbsent(redisKey, token) == null) {
-                    return EodLock.local(redisKey, token);
-                }
-            } else {
-                try {
-                    Boolean ok = redis.opsForValue().setIfAbsent(redisKey, token, ttl);
-                    if (Boolean.TRUE.equals(ok)) {
-                        return EodLock.redis(redisKey, token);
+
+        // 1) Redis 锁快速排队（未熔断且 Redis 可用时先拿 Redis 锁）
+        String redisToken = acquireRedisLockWithBreaker(tid, redisKey, redisTtl, deadline);
+        // 2) Redis 与 DataSource 均缺失的纯单测环境：走进程内并发锁兜底
+        String localToken = null;
+        if (redisToken == null && dataSource == null) {
+            localToken = acquireLocalLock(dbLockName, deadline);
+            if (localToken == null) {
+                throw new EodLockBusyException();
+            }
+        }
+
+        try {
+            AtomicReference<T> resultRef = new AtomicReference<>();
+            boolean syncHandledHint = false;
+            T result;
+            if (dataSource != null) {
+                final boolean[] hintScheduled = {false};
+                result = txTemplate.execute(tx -> {
+                    int remainSec = remainTimeoutSeconds(deadline);
+                    DbLockHandle dbHandle = acquireDbLockOnCurrentConn(dbLockName, remainSec);
+                    if (dbHandle == null) {
+                        throw new EodLockBusyException();
                     }
-                } catch (Exception e) {
-                    // 1.5.0 L3+ P1-1：Redis 抛异常时降级为 DB 互斥（MySQL GET_LOCK），严禁静默无锁或阻断整店开班
-                    log.warn("[EOD锁] Redis 异常，降级为 MySQL GET_LOCK 互斥 tenantId={} err={}", tid, e.getMessage());
-                    return acquireDbEodLock(dbLockName, dbTimeoutSec);
+                    boolean hasSync = TransactionSynchronizationManager.isSynchronizationActive();
+                    if (hasSync) {
+                        hintScheduled[0] = true;
+                        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                if (afterCommitHook != null) {
+                                    try {
+                                        afterCommitHook.accept(resultRef.get());
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }
+
+                            @Override
+                            public void afterCompletion(int status) {
+                                releaseDbLockAndConn(dbLockName, dbHandle.conn, dbHandle.borrowed);
+                            }
+                        });
+                        T out = body.apply(tx);
+                        resultRef.set(out);
+                        return out;
+                    } else {
+                        try {
+                            T out = body.apply(tx);
+                            resultRef.set(out);
+                            return out;
+                        } finally {
+                            releaseDbLockAndConn(dbLockName, dbHandle.conn, dbHandle.borrowed);
+                        }
+                    }
+                });
+                syncHandledHint = hintScheduled[0];
+            } else {
+                result = txTemplate.execute(tx -> {
+                    T out = body.apply(tx);
+                    resultRef.set(out);
+                    return out;
+                });
+            }
+            if (!syncHandledHint && afterCommitHook != null) {
+                try {
+                    afterCommitHook.accept(result);
+                } catch (Throwable ignored) {
                 }
+            }
+            return result;
+        } finally {
+            releaseRedisLockQuietly(redisKey, redisToken);
+            if (localToken != null) {
+                localLocks.remove(dbLockName, localToken);
+            }
+        }
+    }
+
+    /**
+     * 1.5.0 L3+ P1-B / P1-C：事务内调用方（BarShiftLock.insertAuto / BarMemberService.transferTopupTable）专用：
+     * 严格按 RedisLock -> MySQL GET_LOCK(复用当前事务单连接) 顺序拿锁，0 双连接占用、0 Redis/DB 双脑。
+     * @param deferReleaseToAfterCompletion true 时绑定至 TransactionSynchronization.afterCompletion（COMMIT 后释锁，用于 transferTopupTable）；
+     *                                      false 时由调用方 finally 立即释锁（用于 insertAuto 防 DuplicateKeyException 重试自锁）。
+     */
+    private EodLock acquireEodLockInCurrentTx(Long tenantId, Duration redisTtl, long waitMs,
+                                              boolean deferReleaseToAfterCompletion) {
+        long tid = tenantId == null ? 0L : tenantId;
+        String redisKey = EOD_LOCK_PREFIX + tid;
+        String dbLockName = DB_EOD_LOCK_PREFIX + tid;
+        long deadline = System.currentTimeMillis() + Math.max(0L, waitMs);
+
+        String redisToken;
+        try {
+            redisToken = acquireRedisLockWithBreaker(tid, redisKey, redisTtl, deadline);
+        } catch (EodLockBusyException e) {
+            return null;
+        }
+
+        String localToken = null;
+        DbLockHandle dbHandle = null;
+        if (dataSource != null) {
+            int remainSec = remainTimeoutSeconds(deadline);
+            dbHandle = acquireDbLockOnCurrentConn(dbLockName, remainSec);
+            if (dbHandle == null) {
+                releaseRedisLockQuietly(redisKey, redisToken);
+                return null;
+            }
+        } else if (redisToken == null) {
+            localToken = acquireLocalLock(dbLockName, deadline);
+            if (localToken == null) {
+                return null;
+            }
+        }
+
+        if (deferReleaseToAfterCompletion && TransactionSynchronizationManager.isSynchronizationActive()) {
+            final String rKey = redisKey;
+            final String rTok = redisToken;
+            final String lKey = dbLockName;
+            final String lTok = localToken;
+            final DbLockHandle dHandle = dbHandle;
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (dHandle != null) {
+                        releaseDbLockAndConn(dbLockName, dHandle.conn, dHandle.borrowed);
+                    }
+                    releaseRedisLockQuietly(rKey, rTok);
+                    if (lTok != null) {
+                        localLocks.remove(lKey, lTok);
+                    }
+                }
+            });
+            return EodLock.managed();
+        }
+        return EodLock.manual(redisKey, redisToken, dbLockName, localToken,
+                dbHandle != null ? dbLockName : null,
+                dbHandle != null ? dbHandle.conn : null,
+                dbHandle != null && dbHandle.borrowed);
+    }
+
+    private record DbLockHandle(Connection conn, boolean borrowed) {}
+
+    private int remainTimeoutSeconds(long deadlineMs) {
+        long remainMs = Math.max(1000L, deadlineMs - System.currentTimeMillis());
+        return Math.max(1, (int) ((remainMs + 999L) / 1000L));
+    }
+
+    /**
+     * 获取 Redis 锁：
+     * - 正常拿到锁返回非空 token；
+     * - Redis 未配置、已触发熔断、或本次抛异常触发 30 秒短熔断时返回 null（调用方继续走 DB GET_LOCK 单源互斥）；
+     * - Redis 正常但持续被其他线程占用至 deadline 超时时抛出 EodLockBusyException（不再碰 DB 连接）。
+     */
+    private String acquireRedisLockWithBreaker(long tid, String redisKey, Duration ttl, long deadline) {
+        if (redis == null || System.currentTimeMillis() < redisFallbackUntilMs) {
+            return null;
+        }
+        String token = UUID.randomUUID().toString();
+        while (true) {
+            try {
+                Boolean ok = redis.opsForValue().setIfAbsent(redisKey, token, ttl);
+                if (Boolean.TRUE.equals(ok)) {
+                    return token;
+                }
+            } catch (Exception e) {
+                redisFallbackUntilMs = System.currentTimeMillis() + REDIS_CIRCUIT_BREAKER_MS;
+                log.warn("[EOD锁] Redis 异常，30s 短熔断切至 MySQL GET_LOCK 单源互斥 tenantId={} err={}", tid, e.getMessage());
+                return null;
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                throw new EodLockBusyException();
+            }
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new EodLockBusyException();
+            }
+        }
+    }
+
+    private String acquireLocalLock(String key, long deadline) {
+        String token = UUID.randomUUID().toString();
+        while (true) {
+            if (localLocks.putIfAbsent(key, token) == null) {
+                return token;
             }
             if (System.currentTimeMillis() >= deadline) {
                 return null;
@@ -1462,25 +1794,7 @@ public class BarDailyCloseService {
         }
     }
 
-    private EodLock acquireDbEodLock(String lockName, int timeoutSec) {
-        if (dataSource == null) {
-            String token = UUID.randomUUID().toString();
-            long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
-            while (true) {
-                if (localLocks.putIfAbsent(lockName, token) == null) {
-                    return EodLock.local(lockName, token);
-                }
-                if (System.currentTimeMillis() >= deadline) {
-                    return null;
-                }
-                try {
-                    Thread.sleep(25);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    return null;
-                }
-            }
-        }
+    private DbLockHandle acquireDbLockOnCurrentConn(String lockName, int timeoutSec) {
         boolean inTx = TransactionSynchronizationManager.isActualTransactionActive();
         Connection conn = null;
         boolean acquired = false;
@@ -1494,7 +1808,7 @@ public class BarDailyCloseService {
                         int val = rs.getInt(1);
                         if (!rs.wasNull() && val == 1) {
                             acquired = true;
-                            return EodLock.db(lockName, conn, !inTx);
+                            return new DbLockHandle(conn, !inTx);
                         }
                     }
                 }
@@ -1502,7 +1816,7 @@ public class BarDailyCloseService {
             return null;
         } catch (Exception e) {
             // DB 互斥亦不可用时 Fail-Closed，绝不静默无锁放行
-            log.error("[EOD锁] MySQL GET_LOCK 降级互斥失败 lockName={} err={}", lockName, e.getMessage());
+            log.error("[EOD锁] MySQL GET_LOCK 获取失败（Fail-Closed） lockName={} err={}", lockName, e.getMessage());
             return null;
         } finally {
             if (!acquired && conn != null) {
@@ -1512,35 +1826,64 @@ public class BarDailyCloseService {
     }
 
     void releaseEodLock(EodLock lock) {
-        if (lock == null) {
+        if (lock == null || lock.txManaged) {
             return;
         }
-        if (lock.mode == EodLock.Mode.LOCAL) {
-            localLocks.remove(lock.key, lock.token);
+        if (lock.dbLockName != null && lock.dbConn != null) {
+            releaseDbLockAndConn(lock.dbLockName, lock.dbConn, lock.borrowedConn);
+        }
+        releaseRedisLockQuietly(lock.redisKey, lock.redisToken);
+        if (lock.localKey != null && lock.localToken != null) {
+            localLocks.remove(lock.localKey, lock.localToken);
+        }
+    }
+
+    private void releaseRedisLockQuietly(String redisKey, String redisToken) {
+        if (redis == null || redisKey == null || redisToken == null) {
             return;
         }
-        if (lock.mode == EodLock.Mode.DB) {
-            try {
-                if (lock.dbConn != null && !lock.dbConn.isClosed()) {
-                    try (PreparedStatement ps = lock.dbConn.prepareStatement("SELECT RELEASE_LOCK(?)")) {
-                        ps.setString(1, lock.key);
-                        try (ResultSet rs = ps.executeQuery()) {
-                            // 消费结果集确保驱动状态干净
-                            rs.next();
+        try {
+            redis.execute(UNLOCK_LUA, List.of(redisKey), redisToken);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseDbLockAndConn(String lockName, Connection conn, boolean borrowedConn) {
+        if (conn == null) {
+            return;
+        }
+        boolean releasedOk = false;
+        try {
+            if (!conn.isClosed()) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT RELEASE_LOCK(?)")) {
+                    ps.setString(1, lockName);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            int v = rs.getInt(1);
+                            releasedOk = !rs.wasNull() && (v == 1 || v == 0);
                         }
                     }
                 }
-            } catch (Exception e) {
-                log.warn("[EOD锁] MySQL RELEASE_LOCK 失败 lockName={} err={}", lock.key, e.getMessage());
-            } finally {
-                releaseDbConnectionQuietly(lock.dbConn, lock.borrowedConn);
+            } else {
+                releasedOk = true;
             }
-            return;
+        } catch (Exception e) {
+            log.warn("[EOD锁] MySQL RELEASE_LOCK 失败，将废弃底层物理连接防带锁回池 lockName={} err={}", lockName, e.getMessage());
+        } finally {
+            if (!releasedOk) {
+                evictBrokenConnection(conn);
+            }
+            releaseDbConnectionQuietly(conn, borrowedConn);
         }
-        if (redis != null) {
+    }
+
+    private void evictBrokenConnection(Connection conn) {
+        try {
+            conn.abort(Runnable::run);
+        } catch (Throwable ignored) {
             try {
-                redis.execute(UNLOCK_LUA, List.of(lock.key), lock.token);
-            } catch (Exception ignored) {
+                conn.close();
+            } catch (Throwable ignored2) {
             }
         }
     }
@@ -1754,6 +2097,8 @@ public class BarDailyCloseService {
         private Long openShiftId;
         private Integer openShiftFloatFen;
         private String bizDate;
+        /** 1.5.0 L3+ P0-B：手工收银日结实际将关闭的目标营业日（白天未开业且昨日未结时为昨日，其余等于 bizDate） */
+        private String closeBizDate;
         /** 1.5.0 L3+ P0-1：一键补日结待补结区间起点（最早未日结营业日，与 bizDate 解耦） */
         private String catchupFromBizDate;
         /** 1.5.0 #11/#12：当前自然营业日（06:00 切日） */
@@ -1767,6 +2112,8 @@ public class BarDailyCloseService {
         /** 1.5.0 #11：若此刻日结成功将推进至的下一营业日 */
         private String nextBizDateIfClosed;
         private boolean canDailyClose;
+        /** 1.5.0 L3+ P0-B：0 阻断但不可直接普通日结时的原因提示（如白天存在历史空洞引导走一键日结） */
+        private String dailyCloseBlockReason;
         private int totalBlockerCount;
         private LocalDateTime lastClosedAt;
         private List<PendingApprovalItem> pendingApprovals = new ArrayList<>();

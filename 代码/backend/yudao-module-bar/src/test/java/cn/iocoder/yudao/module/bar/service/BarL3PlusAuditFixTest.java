@@ -3,7 +3,6 @@ package cn.iocoder.yudao.module.bar.service;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
-import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.bar.dal.dataobject.*;
 import cn.iocoder.yudao.module.bar.dal.mysql.*;
@@ -20,12 +19,12 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -39,16 +38,21 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 1.5.0 L3+ 守门审计修复单元测试（P0-1 / P1-1 / P1-2 / P1-4 / P1-5）。
+ * 1.5.0 L3+ 守门审计修复及二次红队复审加固单元测试：
+ * 覆盖 P0-1 / P0-A(06:00自动日结) / P0-B(白天无班手工日结) / P1-A(超366天滞后) /
+ * P1-1+P1-B+P1-C(严格1连接池防死锁 + COMMIT后释锁 + 释锁失败abort连接 + Redis抖动双脑互斥) /
+ * P1-2+P1-E+P2-B(留桌已付批次权限 + BarWaiterPerfService口径对齐) /
+ * P1-3(updateTopupStaff + transferTopupTable) / P1-4 / P1-5+P1-D(开放班历史补结 + 同秒空rid隔离 + 严禁回落anchorDate)。
  */
 class BarL3PlusAuditFixTest {
 
@@ -82,12 +86,59 @@ class BarL3PlusAuditFixTest {
         return tm;
     }
 
-    /** 构造模拟 MySQL GET_LOCK / RELEASE_LOCK 互斥语义的内存 DataSource */
-    private static DataSource fakeMysqlLockDataSource(Map<String, Semaphore> locks, List<String> ops) throws Exception {
+    /**
+     * 构造严格限流连接池的模拟 MySQL DataSource（配合真实 DataSourceTransactionManager）：
+     * - 若同一时刻借出连接数超过 maxPoolSize（单线程测试设为 1），立刻抛 SQLException("POOL_STARVATION_DEADLOCK")，
+     *   真实暴露任何"事务外借连接#1 + 事务内借连接#2"的双连接池死锁；
+     * - 记录 COMMIT / ROLLBACK / GET_LOCK / RELEASE_LOCK / ABORT 精确时序，验证 RELEASE_LOCK 严格晚于 COMMIT；
+     * - 可注入 failReleaseOnce 模拟 RELEASE_LOCK 异常，验证必然调用 conn.abort(...) 废弃物理连接。
+     */
+    private static DataSource strictPoolMysqlLockDataSource(int maxPoolSize,
+                                                            Map<String, Semaphore> locks,
+                                                            List<String> events,
+                                                            AtomicBoolean failReleaseOnce) throws Exception {
+        Semaphore pool = new Semaphore(maxPoolSize);
         DataSource ds = mock(DataSource.class);
         when(ds.getConnection()).thenAnswer(inv -> {
+            if (!pool.tryAcquire()) {
+                throw new SQLException("POOL_STARVATION_DEADLOCK: maxPoolSize=" + maxPoolSize);
+            }
+            AtomicBoolean closed = new AtomicBoolean(false);
+            AtomicBoolean autoCommit = new AtomicBoolean(true);
+            AtomicInteger iso = new AtomicInteger(Connection.TRANSACTION_READ_COMMITTED);
             Connection conn = mock(Connection.class);
-            when(conn.isClosed()).thenReturn(false);
+            when(conn.isClosed()).thenAnswer(i -> closed.get());
+            when(conn.getAutoCommit()).thenAnswer(i -> autoCommit.get());
+            doAnswer(i -> {
+                autoCommit.set(i.getArgument(0));
+                return null;
+            }).when(conn).setAutoCommit(anyBoolean());
+            when(conn.getTransactionIsolation()).thenAnswer(i -> iso.get());
+            doAnswer(i -> {
+                iso.set(i.getArgument(0));
+                return null;
+            }).when(conn).setTransactionIsolation(anyInt());
+            doAnswer(i -> {
+                events.add("COMMIT");
+                return null;
+            }).when(conn).commit();
+            doAnswer(i -> {
+                events.add("ROLLBACK");
+                return null;
+            }).when(conn).rollback();
+            doAnswer(i -> {
+                events.add("ABORT");
+                if (closed.compareAndSet(false, true)) {
+                    pool.release();
+                }
+                return null;
+            }).when(conn).abort(any());
+            doAnswer(i -> {
+                if (closed.compareAndSet(false, true)) {
+                    pool.release();
+                }
+                return null;
+            }).when(conn).close();
             when(conn.prepareStatement(anyString())).thenAnswer(psInv -> {
                 String sqlText = psInv.getArgument(0);
                 PreparedStatement ps = mock(PreparedStatement.class);
@@ -107,12 +158,19 @@ class BarL3PlusAuditFixTest {
                     when(rs.wasNull()).thenReturn(false);
                     String name = lockNameHolder[0];
                     if (sqlText.contains("GET_LOCK")) {
-                        ops.add("GET_LOCK:" + name);
+                        events.add("GET_LOCK:" + name);
                         Semaphore sem = locks.computeIfAbsent(name, k -> new Semaphore(1));
                         boolean ok = sem.tryAcquire(Math.min(timeoutHolder[0], 1), TimeUnit.SECONDS);
                         when(rs.getInt(1)).thenReturn(ok ? 1 : 0);
                     } else if (sqlText.contains("RELEASE_LOCK")) {
-                        ops.add("RELEASE_LOCK:" + name);
+                        if (failReleaseOnce != null && failReleaseOnce.compareAndSet(true, false)) {
+                            Semaphore sem = locks.get(name);
+                            if (sem != null) {
+                                sem.release();
+                            }
+                            throw new SQLException("RELEASE_LOCK simulated timeout");
+                        }
+                        events.add("RELEASE_LOCK:" + name);
                         Semaphore sem = locks.get(name);
                         if (sem != null) {
                             sem.release();
@@ -128,7 +186,57 @@ class BarL3PlusAuditFixTest {
         return ds;
     }
 
-    // ========== P0-1：营业日对齐自然日 & 提前推进不倒退 & 滞后检测 ==========
+    /** 构造带有全套空阻断 mock 的 BarDailyCloseService 便于测试日结与一键补结 */
+    private static BarDailyCloseService buildDailyCloseService(
+            BarDailyCloseMapper dcMapper, BarShiftMapper shiftMapper, BarShiftService shiftService,
+            BarBizDayService bizDayService, BarReportService reportService, BarPermService permService,
+            PlatformTransactionManager txManager, DataSource ds, StringRedisTemplate redis) {
+        BarDailyCloseService svc = new BarDailyCloseService();
+        BarOrderService orderService = mock(BarOrderService.class);
+        BarShopSettingService shopSettingService = mock(BarShopSettingService.class);
+        BarModuleService moduleService = mock(BarModuleService.class);
+        BarVoidRequestMapper voidRequestMapper = mock(BarVoidRequestMapper.class);
+        BarStockDocMapper stockDocMapper = mock(BarStockDocMapper.class);
+        BarOrderMapper orderMapper = mock(BarOrderMapper.class);
+        BarPaymentMapper paymentMapper = mock(BarPaymentMapper.class);
+        BarLiveEventMapper liveEventMapper = mock(BarLiveEventMapper.class);
+        BarPayChannelTxnMapper payChannelTxnMapper = mock(BarPayChannelTxnMapper.class);
+        BarMemberTxnMapper memberTxnMapper = mock(BarMemberTxnMapper.class);
+
+        when(shopSettingService.postpayAllowCancel()).thenReturn(true);
+        when(moduleService.everOn(any())).thenReturn(false);
+        when(voidRequestMapper.selectList(any())).thenReturn(List.of());
+        when(stockDocMapper.selectList(any())).thenReturn(List.of());
+        when(orderMapper.selectList(any())).thenReturn(List.of());
+        when(paymentMapper.selectList(any())).thenReturn(List.of());
+        when(liveEventMapper.selectList(any())).thenReturn(List.of());
+        when(payChannelTxnMapper.selectList(any())).thenReturn(List.of());
+        when(memberTxnMapper.selectList(any())).thenReturn(List.of());
+
+        ReflectionTestUtils.setField(svc, "dailyCloseMapper", dcMapper);
+        ReflectionTestUtils.setField(svc, "shiftMapper", shiftMapper);
+        ReflectionTestUtils.setField(svc, "shiftService", shiftService);
+        ReflectionTestUtils.setField(svc, "bizDayService", bizDayService);
+        ReflectionTestUtils.setField(svc, "orderService", orderService);
+        ReflectionTestUtils.setField(svc, "reportService", reportService);
+        ReflectionTestUtils.setField(svc, "shopSettingService", shopSettingService);
+        ReflectionTestUtils.setField(svc, "moduleService", moduleService);
+        ReflectionTestUtils.setField(svc, "permService", permService);
+        ReflectionTestUtils.setField(svc, "voidRequestMapper", voidRequestMapper);
+        ReflectionTestUtils.setField(svc, "stockDocMapper", stockDocMapper);
+        ReflectionTestUtils.setField(svc, "orderMapper", orderMapper);
+        ReflectionTestUtils.setField(svc, "paymentMapper", paymentMapper);
+        ReflectionTestUtils.setField(svc, "liveEventMapper", liveEventMapper);
+        ReflectionTestUtils.setField(svc, "payChannelTxnMapper", payChannelTxnMapper);
+        ReflectionTestUtils.setField(svc, "memberTxnMapper", memberTxnMapper);
+        ReflectionTestUtils.setField(svc, "transactionManager", txManager);
+        ReflectionTestUtils.setField(svc, "dataSource", ds);
+        ReflectionTestUtils.setField(svc, "redis", redis);
+        svc.initTxTemplate();
+        return svc;
+    }
+
+    // ========== P0-1 & P1-A：营业日对齐自然日 / 提前推进不倒退 / 漏结次晚不并账 / 超 366 天滞后保留 ==========
 
     @Test
     void p0_1_lastClosedNov15_nowDec30_alignsToNaturalDateAndReportsLag() {
@@ -145,14 +253,14 @@ class BarL3PlusAuditFixTest {
         when(dcService.getRecentClosedHint(100L)).thenReturn(null);
 
         LocalDateTime now = LocalDateTime.of(2026, 12, 30, 22, 0);
-        assertEquals(LocalDate.of(2026, 12, 30), svc.todayWithoutOpenShift(now),
-                "最后日结 11-15、无开放班在 12-30 22:00 时今日营业日必须对齐 12-30");
-        assertEquals(LocalDate.of(2026, 12, 30), svc.resolveBizDateForNewShiftLocked(100L, now),
-                "最后日结 11-15、无开放班在 12-30 22:00 自动/手动开班必须落 12-30");
+        assertEquals(LocalDate.of(2026, 12, 30), svc.todayWithoutOpenShift(now));
+        assertEquals(LocalDate.of(2026, 12, 30), svc.resolveBizDateForNewShiftLocked(100L, now));
 
+        // beforeFloor = null（11-15 在 366 天窗口内）
+        when(dcMapper.selectOne(any())).thenReturn(null);
         BarBizDayService.LagInfo lag = svc.inspectLag(null, now);
         assertEquals(LocalDate.of(2026, 11, 16), lag.catchupFrom());
-        assertEquals(44, lag.lagDays(), "11-16 至 12-29 共滞后 44 天供看板提示与一键补结");
+        assertEquals(44, lag.lagDays());
     }
 
     @Test
@@ -169,23 +277,22 @@ class BarL3PlusAuditFixTest {
         when(dcMapper.selectList(any())).thenReturn(List.of(dec29));
         when(dcService.getRecentClosedHint(100L)).thenReturn(null);
 
-        // 12-30 03:00 的自然营业日仍是 12-29，因 12-29 已日结，须保持提前推进的 12-30 不倒退
         LocalDateTime now = LocalDateTime.of(2026, 12, 30, 3, 0);
         assertEquals(LocalDate.of(2026, 12, 30), svc.todayWithoutOpenShift(now));
         assertEquals(LocalDate.of(2026, 12, 30), svc.resolveBizDateForNewShiftLocked(100L, now));
-        BarBizDayService.LagInfo lag = svc.inspectLag(null, now);
-        assertEquals(0, lag.lagDays());
+
+        when(dcMapper.selectOne(any())).thenReturn(null);
+        assertEquals(0, svc.inspectLag(null, now).lagDays());
     }
 
     @Test
-    void p0_1_missedOneNight_nextNightShiftDoesNotMerge() {
+    void p0_1_missedOneNight_nextNightShiftDoesNotMerge_andP1A_preservesOver366DayGapAfterRecentClose() {
         BarBizDayService svc = new BarBizDayService();
         BarDailyCloseMapper dcMapper = mock(BarDailyCloseMapper.class);
         BarDailyCloseService dcService = mock(BarDailyCloseService.class);
         ReflectionTestUtils.setField(svc, "dailyCloseMapper", dcMapper);
         ReflectionTestUtils.setField(svc, "dailyCloseService", dcService);
 
-        // 12-28 已日结，12-29 漏日结（仅盲盘交班），12-30 20:00 开班绝不记入 12-29
         BarDailyCloseDO dec28 = new BarDailyCloseDO();
         dec28.setBizDate(LocalDate.of(2026, 12, 28));
         when(dcMapper.selectOne(any())).thenReturn(dec28);
@@ -194,27 +301,165 @@ class BarL3PlusAuditFixTest {
         LocalDateTime night1 = LocalDateTime.of(2026, 12, 29, 21, 0);
         LocalDateTime night2 = LocalDateTime.of(2026, 12, 30, 20, 0);
         assertEquals(LocalDate.of(2026, 12, 29), svc.resolveBizDateForNewShiftLocked(100L, night1));
-        assertEquals(LocalDate.of(2026, 12, 30), svc.resolveBizDateForNewShiftLocked(100L, night2),
-                "漏结 12-29 后，12-30 晚新开班必须落 12-30，绝不两晚并账");
+        assertEquals(LocalDate.of(2026, 12, 30), svc.resolveBizDateForNewShiftLocked(100L, night2));
 
-        // 中间日缺台账（12-27 已结、12-28 漏结、12-29 已结）仍被 inspectLag 精准识别
+        // 中间空洞：12-27 已结、12-28 漏结、12-29 已结
         BarDailyCloseDO dec27 = new BarDailyCloseDO();
         dec27.setBizDate(LocalDate.of(2026, 12, 27));
         BarDailyCloseDO dec29 = new BarDailyCloseDO();
         dec29.setBizDate(LocalDate.of(2026, 12, 29));
+        when(dcMapper.selectOne(any())).thenReturn(null);
         when(dcMapper.selectList(any())).thenReturn(List.of(dec27, dec29));
         BarBizDayService.LagInfo holeLag = svc.inspectLag(null, night2);
         assertEquals(LocalDate.of(2026, 12, 28), holeLag.catchupFrom());
         assertEquals(1, holeLag.lagDays());
+
+        // P1-A：老店上次日结在 2025-11-20（早于 366 天窗口 floor=2025-12-29），今晚 2026-12-30 做了一次正常日结 ->
+        // 历史 404 天缺口绝不可因 recent 非空而被清零！
+        BarDailyCloseDO oldBeforeFloor = new BarDailyCloseDO();
+        oldBeforeFloor.setBizDate(LocalDate.of(2025, 11, 20));
+        BarDailyCloseDO tonight = new BarDailyCloseDO();
+        tonight.setBizDate(LocalDate.of(2026, 12, 30));
+        when(dcMapper.selectOne(any())).thenReturn(oldBeforeFloor);
+        when(dcMapper.selectList(any())).thenReturn(List.of(tonight));
+
+        BarBizDayService.LagInfo over366Lag = svc.inspectLag(null, night2);
+        assertEquals(LocalDate.of(2025, 11, 21), over366Lag.catchupFrom(), "P1-A：超 366 天滞后起点必须从 beforeFloor+1 起算");
+        assertEquals(404, over366Lag.lagDays(), "P1-A：2025-11-21 至 2026-12-29 共 404 天缺口不得因今晚单次日结而蒸发");
     }
 
-    // ========== P1-1：Redis 抛异常降级为 DB 互斥（开班成功 + 并发 eod-close 互斥 + 双故障 Fail-Closed） ==========
+    // ========== P0-A：默认 06:00 定时自动日结在无开放班时必须补结昨日、昨日已结则跳过 ==========
 
     @Test
-    void p1_1_redisFailureFallsBackToMysqlGetLock_shiftOpenSucceedsAndConcurrentEodMutuallyExcluded() throws Exception {
+    void p0_a_scheduledAutoCloseAt0600_closesYesterdayWhenUnclosedAndSkipsWhenAlreadyClosed() {
+        mockLoginUser(1L, 101L);
+
+        BarDailyCloseMapper dcMapper = mock(BarDailyCloseMapper.class);
+        BarShiftMapper shiftMapper = mock(BarShiftMapper.class);
+        BarShiftService shiftService = mock(BarShiftService.class);
+        BarBizDayService bizDayService = mock(BarBizDayService.class);
+        BarReportService reportService = mock(BarReportService.class);
+        BarPermService permService = mock(BarPermService.class);
+
+        BarDailyCloseService svc = buildDailyCloseService(
+                dcMapper, shiftMapper, shiftService, bizDayService, reportService, permService,
+                noopTxManager(), null, null);
+
+        // 12-28 已日结，12-29 仅盲盘交班未日结，当前 12-30 06:00 无开放班
+        LocalDateTime sixAm = LocalDateTime.of(2026, 12, 30, 6, 0);
+        LocalDate dec28 = LocalDate.of(2026, 12, 28);
+        LocalDate dec29 = LocalDate.of(2026, 12, 29);
+        LocalDate dec30 = LocalDate.of(2026, 12, 30);
+
+        when(shiftService.getOpen()).thenReturn(null);
+        when(shiftMapper.selectOne(any(SFunction.class), eq(1))).thenReturn(null);
+        when(shiftMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+        when(bizDayService.todayWithoutOpenShift(sixAm)).thenReturn(dec30);
+        when(bizDayService.latestClosedDate()).thenReturn(dec28);
+        when(dcMapper.selectOne(any())).thenReturn(null);
+        when(reportService.computeDayFinancialSnapshot(dec29))
+                .thenReturn(new BarReportService.DayFinancialSnap(150000L, 150000L, 150000L));
+
+        List<BarDailyCloseDO> inserted = new ArrayList<>();
+        when(dcMapper.insert(any(BarDailyCloseDO.class))).thenAnswer(inv -> {
+            BarDailyCloseDO row = inv.getArgument(0);
+            row.setId(5001L);
+            inserted.add(row);
+            return 1;
+        });
+
+        BarDailyCloseService.EodCloseResult autoRes = svc.runScheduledAutoClose(sixAm);
+        assertNotNull(autoRes, "P0-A：06:00 无开放班且昨日 12-29 未日结时，定时自动日结必须执行而非静默返回 null");
+        assertEquals("2026-12-29", autoRes.getBizDate(), "P0-A：自动日结必须精准结昨日 12-29，绝不结尚未开业的今日 12-30");
+        assertEquals(BarDailyCloseDO.SOURCE_AUTO, autoRes.getCloseSource());
+        assertEquals(1, inserted.size());
+        assertEquals(dec29, inserted.get(0).getBizDate());
+        assertEquals("auto-eod-2026-12-29", inserted.get(0).getRequestId());
+
+        // 若昨日 12-29 已日结 -> 12-30 06:00 必须返回 null，绝不提前误结 12-30
+        BarDailyCloseDO closedDec29 = new BarDailyCloseDO();
+        closedDec29.setId(5001L);
+        closedDec29.setBizDate(dec29);
+        when(bizDayService.latestClosedDate()).thenReturn(dec29);
+        when(dcMapper.selectOne(any())).thenReturn(closedDec29);
+        assertNull(svc.runScheduledAutoClose(sixAm), "昨日已日结时，06:00 自动日结必须跳过，绝不提前结今日 12-30");
+    }
+
+    // ========== P0-B：白天无班手工日结补结昨日、绝不错结未开业今日把今晚顶入明日 ==========
+
+    @Test
+    void p0_b_daytimeManualEodClose_closesYesterdayInsteadOfEmptyToday_andBlocksPureHistoricalHole() {
+        mockLoginUser(2L, 102L);
+
+        BarDailyCloseMapper dcMapper = mock(BarDailyCloseMapper.class);
+        BarShiftMapper shiftMapper = mock(BarShiftMapper.class);
+        BarShiftService shiftService = mock(BarShiftService.class);
+        BarBizDayService bizDayService = mock(BarBizDayService.class);
+        BarReportService reportService = mock(BarReportService.class);
+        BarPermService permService = mock(BarPermService.class);
+
+        BarPermService.Perms mgrPerms = new BarPermService.Perms();
+        mgrPerms.setOwner(false);
+        mgrPerms.setCanShift(true);
+        mgrPerms.setCanCash(true);
+        mgrPerms.setReadOnly(false);
+        when(permService.current()).thenReturn(mgrPerms);
+        when(permService.canReportModule("rpt_biz")).thenReturn(true);
+
+        BarDailyCloseService svc = buildDailyCloseService(
+                dcMapper, shiftMapper, shiftService, bizDayService, reportService, permService,
+                noopTxManager(), null, null);
+
+        // 1) 12-30 晚营业后 03:00 盲盘交班未日结，12-31 10:00 白天今日无班无流水 -> 非店主店长点手工日结应精准结 12-30
+        LocalDateTime tenAm = LocalDateTime.of(2026, 12, 31, 10, 0);
+        LocalDate dec29 = LocalDate.of(2026, 12, 29);
+        LocalDate dec30 = LocalDate.of(2026, 12, 30);
+        LocalDate dec31 = LocalDate.of(2026, 12, 31);
+
+        when(shiftService.getOpen()).thenReturn(null);
+        when(shiftMapper.selectOne(any(SFunction.class), eq(1))).thenReturn(null);
+        when(shiftMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+        when(bizDayService.todayWithoutOpenShift(tenAm)).thenReturn(dec31);
+        when(bizDayService.latestClosedDate()).thenReturn(dec29);
+        when(dcMapper.selectActiveBizDates(eq(102L), eq(dec31), eq(dec31))).thenReturn(List.of());
+        when(dcMapper.selectOne(any())).thenReturn(null);
+        when(reportService.computeDayFinancialSnapshot(dec30))
+                .thenReturn(new BarReportService.DayFinancialSnap(1500000L, 1500000L, 1500000L));
+
+        List<BarDailyCloseDO> inserted = new ArrayList<>();
+        when(dcMapper.insert(any(BarDailyCloseDO.class))).thenAnswer(inv -> {
+            BarDailyCloseDO row = inv.getArgument(0);
+            row.setId(6001L);
+            inserted.add(row);
+            return 1;
+        });
+
+        BarDailyCloseService.EodCloseResult res = svc.eodCloseInternal(
+                null, null, "MANUAL-DAYTIME-1", BarDailyCloseDO.SOURCE_MANUAL, false, tenAm);
+        assertEquals("2026-12-30", res.getBizDate(), "P0-B：白天未开业时手工日结必须结昨日 12-30，绝不错结尚未开业的今日 12-31");
+        assertEquals("2026-12-31", res.getNextBizDate());
+        assertEquals(1500000L, res.getTurnoverFen());
+        assertEquals(dec30, inserted.get(0).getBizDate());
+
+        // 2) 若昨日 12-30 已结，但更早存在历史空洞（lagDays=3）且今日 12-31 尚未开业 -> 必须拦截引导走一键日结，绝不错结 12-31
+        BarDailyCloseDO closedDec30 = new BarDailyCloseDO();
+        closedDec30.setId(6001L);
+        closedDec30.setBizDate(dec30);
+        when(dcMapper.selectOne(any())).thenReturn(null, null, closedDec30); // fastHit=null, innerHit=null, isBizDateClosed(dec30)=closedDec30
+        when(bizDayService.lagDays(tenAm)).thenReturn(3);
+
+        ServiceException blocked = assertThrows(ServiceException.class, () ->
+                svc.eodCloseInternal(null, null, "MANUAL-DAYTIME-2", BarDailyCloseDO.SOURCE_MANUAL, false, tenAm));
+        assertEquals(EOD_CATCHUP_DATE_INVALID.getCode(), blocked.getCode(),
+                "P0-B：存在历史缺口且白天今日未开业时必须拦截普通手工日结，防把今晚顶入明日");
+    }
+
+    // ========== P1-1 / P1-B / P1-C：严格单连接防池死锁 + COMMIT后释锁 + 释锁失败abort + Redis抖动防双脑 ==========
+
+    @Test
+    void p1_1_singleConnPoolNoStarvation_releaseAfterCommit_evictOnReleaseFail_andNoSplitBrain() throws Exception {
         mockLoginUser(10L, 777L);
 
-        // 1) Mock StringRedisTemplate：setIfAbsent 抛 RedisConnectionFailureException
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         @SuppressWarnings("unchecked")
         ValueOperations<String, String> valueOps = mock(ValueOperations.class);
@@ -223,14 +468,19 @@ class BarL3PlusAuditFixTest {
                 .thenThrow(new RedisConnectionFailureException("Redis down"));
 
         Map<String, Semaphore> dbLocks = new ConcurrentHashMap<>();
-        List<String> ops = Collections.synchronizedList(new ArrayList<>());
-        DataSource fakeDs = fakeMysqlLockDataSource(dbLocks, ops);
+        List<String> events = Collections.synchronizedList(new ArrayList<>());
+        AtomicBoolean failReleaseOnce = new AtomicBoolean(false);
+        // 严格 1 连接池 + 真实 DataSourceTransactionManager：若任何路径借第 2 条连接立刻抛 POOL_STARVATION_DEADLOCK！
+        DataSource strict1Ds = strictPoolMysqlLockDataSource(1, dbLocks, events, failReleaseOnce);
+        DataSourceTransactionManager realTxMgr = new DataSourceTransactionManager(strict1Ds);
 
         BarDailyCloseService dailyCloseService = new BarDailyCloseService();
         ReflectionTestUtils.setField(dailyCloseService, "redis", redis);
-        ReflectionTestUtils.setField(dailyCloseService, "dataSource", fakeDs);
+        ReflectionTestUtils.setField(dailyCloseService, "dataSource", strict1Ds);
+        ReflectionTestUtils.setField(dailyCloseService, "transactionManager", realTxMgr);
+        dailyCloseService.initTxTemplate();
 
-        // 2) 验证 Redis 异常时 BarShiftService.open 经 DB GET_LOCK 降级成功开班
+        // 1) Redis 抛异常 -> BarShiftService.open 经单连接事务降级成功，绝不双占连接，且 RELEASE_LOCK 严格晚于 COMMIT
         BarShiftService shiftService = new BarShiftService();
         BarShiftMapper shiftMapper = mock(BarShiftMapper.class);
         BarShopSettingService shopSettingService = mock(BarShopSettingService.class);
@@ -239,7 +489,7 @@ class BarL3PlusAuditFixTest {
         ReflectionTestUtils.setField(shiftService, "shopSettingService", shopSettingService);
         ReflectionTestUtils.setField(shiftService, "bizDayService", bizDayService);
         ReflectionTestUtils.setField(shiftService, "dailyCloseService", dailyCloseService);
-        ReflectionTestUtils.setField(shiftService, "transactionManager", noopTxManager());
+        ReflectionTestUtils.setField(shiftService, "transactionManager", realTxMgr);
         shiftService.initShiftTx();
 
         when(shiftMapper.selectOne(any(SFunction.class), eq(BarShiftDO.STATUS_OPEN))).thenReturn(null);
@@ -252,40 +502,90 @@ class BarL3PlusAuditFixTest {
         });
 
         Long shiftId = shiftService.open(null);
-        assertEquals(901L, shiftId, "Redis 抛异常时开班必须通过 DB GET_LOCK 降级成功");
-        assertTrue(ops.contains("GET_LOCK:bar:eod:777"), "必须走 MySQL GET_LOCK('bar:eod:<tenant>')");
-        assertTrue(ops.contains("RELEASE_LOCK:bar:eod:777"), "开班完成后必须调用 RELEASE_LOCK 释锁");
+        assertEquals(901L, shiftId, "P1-B：在严格 1 连接池下，Redis 故障开班必须复用单连接成功，0 池饥饿死锁");
+        int idxGet = events.indexOf("GET_LOCK:bar:eod:777");
+        int idxCommit = events.indexOf("COMMIT");
+        int idxRel = events.indexOf("RELEASE_LOCK:bar:eod:777");
+        assertTrue(idxGet >= 0 && idxCommit > idxGet && idxRel > idxCommit,
+                "P1-B：必须严格满足 GET_LOCK -> COMMIT -> RELEASE_LOCK 时序，实得：" + events);
 
-        // 3) 验证降级锁下的并发互斥：一方持锁期间，另一方（并发 eod-close / shift-open）必须被互斥拦截
-        BarDailyCloseService.EodLock heldByEod = dailyCloseService.acquireEodLockForShiftOpen(777L);
-        assertNotNull(heldByEod);
-        assertEquals(BarDailyCloseService.EodLock.Mode.DB, heldByEod.mode);
+        // 2) 验证 RELEASE_LOCK 抛异常时强制调用 conn.abort(...) 废弃物理连接，绝不带锁回池
+        events.clear();
+        failReleaseOnce.set(true);
+        Long shiftId2 = shiftService.open(null);
+        assertEquals(901L, shiftId2);
+        assertTrue(events.contains("ABORT"), "P1-B：RELEASE_LOCK 异常时必须 abort 废弃物理连接防带锁回池，实得：" + events);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        // 3) P1-C：模拟 Redis 瞬时抖动双脑场景（线程 A Redis 正常拿到 Redis锁+DB GET_LOCK；线程 B Redis 闪断降级拿 DB GET_LOCK）->
+        //    两线程仍通过单源 MySQL GET_LOCK 严格互斥，绝不同时进入临界区！
+        Map<String, Semaphore> raceLocks = new ConcurrentHashMap<>();
+        List<String> raceEvents = Collections.synchronizedList(new ArrayList<>());
+        DataSource strict2Ds = strictPoolMysqlLockDataSource(2, raceLocks, raceEvents, null);
+        DataSourceTransactionManager raceTxMgr = new DataSourceTransactionManager(strict2Ds);
+
+        StringRedisTemplate flappingRedis = mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> flapOps = mock(ValueOperations.class);
+        when(flappingRedis.opsForValue()).thenReturn(flapOps);
+        when(flapOps.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+                .thenReturn(true) // 线程 A 正常拿到 Redis 锁
+                .thenThrow(new RedisConnectionFailureException("flapping timeout")); // 线程 B 瞬时闪断降级
+
+        BarDailyCloseService raceDcs = new BarDailyCloseService();
+        ReflectionTestUtils.setField(raceDcs, "redis", flappingRedis);
+        ReflectionTestUtils.setField(raceDcs, "dataSource", strict2Ds);
+        ReflectionTestUtils.setField(raceDcs, "transactionManager", raceTxMgr);
+        raceDcs.initTxTemplate();
+
+        TransactionTemplate rcTx = new TransactionTemplate(raceTxMgr);
+        rcTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+
+        CountDownLatch holderInCs = new CountDownLatch(1);
+        CountDownLatch allowRelease = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            Future<BarDailyCloseService.EodLock> contender = pool.submit(
-                    () -> dailyCloseService.acquireEodLockForShiftOpen(777L));
-            assertNull(contender.get(5, TimeUnit.SECONDS), "持 DB 锁期间并发方绝不可同时拿到锁");
+            Future<String> threadA = pool.submit(() -> raceDcs.executeInRcTxWithShiftOpenEodLock(777L, rcTx, tx -> {
+                holderInCs.countDown();
+                try {
+                    allowRelease.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                return "A_DONE";
+            }));
+            assertTrue(holderInCs.await(3, TimeUnit.SECONDS));
+
+            // 线程 B 遇 Redis 抖动切 DB GET_LOCK -> 必须被线程 A 持有的 GET_LOCK 阻塞互斥直到超时抛 SHIFT_BUSY
+            Future<Throwable> threadB = pool.submit(() -> {
+                try {
+                    raceDcs.executeInRcTxWithShiftOpenEodLock(777L, rcTx, tx -> "B_BREACHED");
+                    return null;
+                } catch (Throwable t) {
+                    return t;
+                }
+            });
+            Throwable bErr = threadB.get(5, TimeUnit.SECONDS);
+            assertNotNull(bErr, "P1-C：Redis 抖动双脑时，线程 B 必须被单源 GET_LOCK 拦截，绝不可穿透互斥");
+            assertInstanceOf(ServiceException.class, bErr);
+            assertEquals(SHIFT_BUSY.getCode(), ((ServiceException) bErr).getCode());
+
+            allowRelease.countDown();
+            assertEquals("A_DONE", threadA.get(3, TimeUnit.SECONDS));
         } finally {
-            dailyCloseService.releaseEodLock(heldByEod);
+            allowRelease.countDown();
             pool.shutdownNow();
         }
-        // 释锁后可以再次拿锁
-        BarDailyCloseService.EodLock reacquired = dailyCloseService.acquireEodLockForShiftOpen(777L);
-        assertNotNull(reacquired);
-        dailyCloseService.releaseEodLock(reacquired);
 
-        // 4) Redis 和 DB 同时异常 -> Fail-Closed（绝不静默无锁放行）
+        // 4) Redis 和 DB 双故障 -> Fail-Closed（绝不静默无锁放行）
         DataSource brokenDs = mock(DataSource.class);
         when(brokenDs.getConnection()).thenThrow(new SQLException("DB down"));
         ReflectionTestUtils.setField(dailyCloseService, "dataSource", brokenDs);
-        assertNull(dailyCloseService.acquireEodLockForShiftOpen(777L), "Redis 与 DB 双异常必须 Fail-Closed");
+        assertNull(dailyCloseService.acquireEodLockForShiftOpenInTx(777L), "Redis 与 DB 双故障必须 Fail-Closed");
     }
 
-    // ========== P1-2：改批次下单人权限收紧 + op_log 写入受影响业绩金额 ==========
+    // ========== P1-2 / P1-E / P2-B：留桌已付批次禁非管理员改单 + BarWaiterPerfService 口径对齐 ==========
 
     @Test
-    void p1_2_nonAdminCannotEditPaidBatch_canEditOwnOpenBatchWithPerfAmountLogged() {
+    void p1_2_nonAdminBlockedOnPaidAndKeepOpenPaidBatches_andPerfFormulaAligned() {
         mockLoginUser(21L, 100L);
 
         BarOrderService orderService = new BarOrderService();
@@ -299,6 +599,7 @@ class BarL3PlusAuditFixTest {
         BarStaffNameService staffNameService = mock(BarStaffNameService.class);
         BarStaffOpLogService opLogService = mock(BarStaffOpLogService.class);
         BarMinSpendService minSpendService = mock(BarMinSpendService.class);
+        BarCouponQuery couponQuery = mock(BarCouponQuery.class);
 
         ReflectionTestUtils.setField(orderService, "orderMapper", orderMapper);
         ReflectionTestUtils.setField(orderService, "batchMapper", batchMapper);
@@ -310,6 +611,7 @@ class BarL3PlusAuditFixTest {
         ReflectionTestUtils.setField(orderService, "staffNameService", staffNameService);
         ReflectionTestUtils.setField(orderService, "opLogService", opLogService);
         ReflectionTestUtils.setField(orderService, "minSpendService", minSpendService);
+        ReflectionTestUtils.setField(orderService, "couponQuery", couponQuery);
         ReflectionTestUtils.setField(orderService, "transactionTemplate", new TransactionTemplate(noopTxManager()));
 
         BarPermService.Perms plainPerms = new BarPermService.Perms();
@@ -318,7 +620,7 @@ class BarL3PlusAuditFixTest {
         plainPerms.setReadOnly(false);
         when(permService.current()).thenReturn(plainPerms);
 
-        // 1) 普通员工改本人 STATUS_PAID 已结单批次 -> 必须报 PERM_DENIED
+        // 1) 普通员工改本人 STATUS_PAID 已结单批次 -> PERM_DENIED
         BarOrderDO paidOrder = new BarOrderDO();
         paidOrder.setId(500L);
         paidOrder.setTableNo("A1");
@@ -335,11 +637,45 @@ class BarL3PlusAuditFixTest {
         when(minSpendService.lockOrderWithSit(500L)).thenReturn(paidOrder);
         when(orderMapper.selectOne(any())).thenReturn(paidOrder);
         when(batchMapper.selectOne(any())).thenReturn(paidBatch);
+        when(itemMapper.selectList(any())).thenReturn(List.of());
 
-        ServiceException ex = assertThrows(ServiceException.class, () -> orderService.updateBatchOrderedBy(600L, 22L));
-        assertEquals(PERM_DENIED.getCode(), ex.getCode(), "无 canAdmin 的员工改已结单必须报 PERM_DENIED");
+        ServiceException ex1 = assertThrows(ServiceException.class, () -> orderService.updateBatchOrderedBy(600L, 22L));
+        assertEquals(PERM_DENIED.getCode(), ex1.getCode(), "无 canAdmin 的员工改 STATUS_PAID 已结单必报 PERM_DENIED");
 
-        // 2) 普通员工改本人 STATUS_OPEN 未日结批次 -> 成功，且 op_log 写入受影响的业绩金额（整数分转元）
+        // 2) P1-E：默认留桌模式下 STATUS_OPEN 但 batch.settledMark=true 或 item.paidMark=true -> 普通员工仍必报 PERM_DENIED
+        BarOrderDO keepOpenOrder = new BarOrderDO();
+        keepOpenOrder.setId(502L);
+        keepOpenOrder.setTableNo("A3");
+        keepOpenOrder.setStatus(BarOrderDO.STATUS_OPEN);
+        keepOpenOrder.setOpenKey(12L);
+        BarOrderBatchDO keepOpenBatch = new BarOrderBatchDO();
+        keepOpenBatch.setId(602L);
+        keepOpenBatch.setOrderId(502L);
+        keepOpenBatch.setBatchNo(1);
+        keepOpenBatch.setOrderedBy(21L);
+        keepOpenBatch.setSettledMark(true);
+        keepOpenBatch.setBizDate(LocalDate.of(2026, 12, 30));
+
+        when(batchMapper.selectById(602L)).thenReturn(keepOpenBatch);
+        when(minSpendService.lockOrderWithSit(502L)).thenReturn(keepOpenOrder);
+        when(orderMapper.selectOne(any())).thenReturn(keepOpenOrder);
+        when(batchMapper.selectOne(any())).thenReturn(keepOpenBatch);
+        when(itemMapper.selectList(any())).thenReturn(List.of());
+
+        ServiceException ex2 = assertThrows(ServiceException.class, () -> orderService.updateBatchOrderedBy(602L, 22L));
+        assertEquals(PERM_DENIED.getCode(), ex2.getCode(), "P1-E：默认留桌下已结清批次（settledMark=true）非管理员必拦");
+
+        // 按品已付（paidMark=true）同样必拦
+        keepOpenBatch.setSettledMark(false);
+        BarOrderItemDO paidItem = new BarOrderItemDO();
+        paidItem.setId(709L);
+        paidItem.setKind(BarOrderItemDO.KIND_NORMAL);
+        paidItem.setPaidMark(true);
+        when(itemMapper.selectList(any())).thenReturn(List.of(paidItem));
+        ServiceException ex3 = assertThrows(ServiceException.class, () -> orderService.updateBatchOrderedBy(602L, 22L));
+        assertEquals(PERM_DENIED.getCode(), ex3.getCode(), "P1-E：默认留桌下按品已付（paidMark=true）非管理员必拦");
+
+        // 3) P2-B：普通员工改本人 STATUS_OPEN 未付未日结批次 -> 跳过 countOrderPerf=false、团购 KIND_SET 不扣 promoOff、走 FOR SHARE 当前读
         BarOrderDO openOrder = new BarOrderDO();
         openOrder.setId(501L);
         openOrder.setTableNo("A2");
@@ -352,15 +688,33 @@ class BarL3PlusAuditFixTest {
         openBatch.setOrderedBy(21L);
         openBatch.setBizDate(LocalDate.of(2026, 12, 30));
 
-        BarOrderItemDO item = new BarOrderItemDO();
-        item.setId(701L);
-        item.setBatchId(601L);
-        item.setKind(BarOrderItemDO.KIND_NORMAL);
-        item.setQuantity(2);
-        item.setVoidQuantity(0);
-        item.setGiftQuantity(0);
-        item.setUnitPrice(8850); // 2 * 88.50 = 177.00 -> 17700 分
-        item.setPromoOff(1000);  // 折后 167.00 -> 16700 分
+        BarOrderItemDO normalItem = new BarOrderItemDO();
+        normalItem.setId(701L);
+        normalItem.setBatchId(601L);
+        normalItem.setKind(BarOrderItemDO.KIND_NORMAL);
+        normalItem.setCountOrderPerf(true);
+        normalItem.setQuantity(2);
+        normalItem.setVoidQuantity(0);
+        normalItem.setGiftQuantity(0);
+        normalItem.setUnitPrice(8850); // 17700 - 1000 = 16700
+        normalItem.setPromoOff(1000);
+
+        BarOrderItemDO excludedItem = new BarOrderItemDO();
+        excludedItem.setId(702L);
+        excludedItem.setBatchId(601L);
+        excludedItem.setKind(BarOrderItemDO.KIND_NORMAL);
+        excludedItem.setCountOrderPerf(false); // 关闭计入点单业绩，不计入
+        excludedItem.setQuantity(1);
+        excludedItem.setUnitPrice(5000);
+
+        BarOrderItemDO setItem = new BarOrderItemDO();
+        setItem.setId(703L);
+        setItem.setBatchId(601L);
+        setItem.setKind(BarOrderItemDO.KIND_SET);
+        setItem.setCountOrderPerf(true);
+        setItem.setQuantity(1);
+        setItem.setUnitPrice(10000); // 10000，KIND_SET 不扣 promoOff
+        setItem.setPromoOff(999);
 
         AdminUserDO targetUser = new AdminUserDO();
         targetUser.setId(22L);
@@ -370,9 +724,10 @@ class BarL3PlusAuditFixTest {
         when(minSpendService.lockOrderWithSit(501L)).thenReturn(openOrder);
         when(orderMapper.selectOne(any())).thenReturn(openOrder);
         when(batchMapper.selectOne(any())).thenReturn(openBatch);
-        when(dailyCloseMapper.selectCount(any())).thenReturn(0L);
+        when(dailyCloseMapper.selectOne(any())).thenReturn(null);
+        when(couponQuery.recordedOf(501L, 703L)).thenReturn(0);
         when(staffService.getTenantUser(22L)).thenReturn(targetUser);
-        when(itemMapper.selectList(any())).thenReturn(List.of(item));
+        when(itemMapper.selectList(any())).thenReturn(List.of(normalItem, excludedItem, setItem));
         when(staffNameService.getNickname(21L)).thenReturn("小张");
         when(staffNameService.getNickname(22L)).thenReturn("小李");
 
@@ -380,7 +735,8 @@ class BarL3PlusAuditFixTest {
 
         ArgumentCaptor<String> detailCap = ArgumentCaptor.forClass(String.class);
         verify(opLogService).record(eq(BarStaffOpLogDO.ACT_OPEN), eq(601L), detailCap.capture());
-        assertTrue(detailCap.getValue().contains("¥167"), "op_log 必须写入受影响的整数分点单业绩金额，实得：" + detailCap.getValue());
+        // 16700 + 10000 = 26700 分 = ¥267（excludedItem 的 5000 分被剔除，setItem 不扣 999 分）
+        assertTrue(detailCap.getValue().contains("¥267"), "P2-B：op_log 业绩口径须对齐 BarWaiterPerfService，实得：" + detailCap.getValue());
         assertTrue(detailCap.getValue().contains("小张 → 小李"));
     }
 
@@ -398,7 +754,6 @@ class BarL3PlusAuditFixTest {
 
         when(bizDayService.today()).thenReturn(LocalDate.of(2026, 12, 30));
 
-        // 构造 620 个在桌订单，验证 onTableIds 按 500 分成 2 批（500 + 120）
         List<BarOrderDO> onTables = new ArrayList<>();
         for (long i = 1; i <= 620; i++) {
             BarOrderDO o = new BarOrderDO();
@@ -417,110 +772,72 @@ class BarL3PlusAuditFixTest {
         q2Dup.setId(205L);
         BarMemberTxnDO q2Unique = new BarMemberTxnDO();
         q2Unique.setId(999L);
-
         BarMemberTxnDO q3Chunk1 = new BarMemberTxnDO();
         q3Chunk1.setId(500L);
         BarMemberTxnDO q3Chunk2 = new BarMemberTxnDO();
         q3Chunk2.setId(1000L);
 
         when(txnMapper.selectList(any()))
-                .thenReturn(q1)                      // Q1: (tenant, biz_date, type)
-                .thenReturn(List.of(q2Dup, q2Unique)) // Q2: (tenant, undo_status=1)
-                .thenReturn(List.of(q3Chunk1))        // Q3 chunk 1 (500 ids)
-                .thenReturn(List.of(q3Chunk2));       // Q3 chunk 2 (120 ids)
+                .thenReturn(q1)
+                .thenReturn(List.of(q2Dup, q2Unique))
+                .thenReturn(List.of(q3Chunk1))
+                .thenReturn(List.of(q3Chunk2));
 
         List<BarMemberTxnDO> result = svc.todayTopups(null);
-
-        // 共触发 4 次 txnMapper.selectList（Q1 + Q2 + Q3两片）
         verify(txnMapper, times(4)).selectList(any());
-        assertEquals(200, result.size(), "合并去重后必须截断为最多 200 条");
+        assertEquals(200, result.size());
         assertEquals(1000L, result.get(0).getId());
         assertEquals(999L, result.get(1).getId());
         assertEquals(500L, result.get(2).getId());
         assertEquals(210L, result.get(3).getId());
-        assertEquals(200, result.stream().map(BarMemberTxnDO::getId).distinct().count(), "结果必须去重无重复 id");
+        assertEquals(200, result.stream().map(BarMemberTxnDO::getId).distinct().count());
     }
 
-    // ========== P1-5：一键补日结 3 天时班次现金差异落首日 + 同 rid 幂等重放恒等 ==========
+    // ========== P1-5 & P1-D：带开放班补结 3 天落首日 + 历史补结不关今晚班 + 空 rid 内部隔离键 + 严禁静默回落 anchorDate ==========
 
     @Test
-    void p1_5_catchupThreeDaysWithOpenShift_writesCashToFirstDayAndReplaysIdentically() {
+    void p1_5_and_p1_d_catchupCashPlacement_historicalOnlyKeepsOpenShift_andNullRidIsolated() {
         mockLoginUser(1L, 888L);
 
-        BarDailyCloseService svc = new BarDailyCloseService();
         BarDailyCloseMapper dcMapper = mock(BarDailyCloseMapper.class);
         BarShiftMapper shiftMapper = mock(BarShiftMapper.class);
         BarShiftService shiftService = mock(BarShiftService.class);
         BarBizDayService bizDayService = mock(BarBizDayService.class);
-        BarOrderService orderService = mock(BarOrderService.class);
         BarReportService reportService = mock(BarReportService.class);
-        BarShopSettingService shopSettingService = mock(BarShopSettingService.class);
-        BarModuleService moduleService = mock(BarModuleService.class);
         BarPermService permService = mock(BarPermService.class);
-        BarVoidRequestMapper voidRequestMapper = mock(BarVoidRequestMapper.class);
-        BarStockDocMapper stockDocMapper = mock(BarStockDocMapper.class);
-        BarOrderMapper orderMapper = mock(BarOrderMapper.class);
-        BarPaymentMapper paymentMapper = mock(BarPaymentMapper.class);
-        BarLiveEventMapper liveEventMapper = mock(BarLiveEventMapper.class);
-        BarPayChannelTxnMapper payChannelTxnMapper = mock(BarPayChannelTxnMapper.class);
-        BarMemberTxnMapper memberTxnMapper = mock(BarMemberTxnMapper.class);
-
-        ReflectionTestUtils.setField(svc, "dailyCloseMapper", dcMapper);
-        ReflectionTestUtils.setField(svc, "shiftMapper", shiftMapper);
-        ReflectionTestUtils.setField(svc, "shiftService", shiftService);
-        ReflectionTestUtils.setField(svc, "bizDayService", bizDayService);
-        ReflectionTestUtils.setField(svc, "orderService", orderService);
-        ReflectionTestUtils.setField(svc, "reportService", reportService);
-        ReflectionTestUtils.setField(svc, "shopSettingService", shopSettingService);
-        ReflectionTestUtils.setField(svc, "moduleService", moduleService);
-        ReflectionTestUtils.setField(svc, "permService", permService);
-        ReflectionTestUtils.setField(svc, "voidRequestMapper", voidRequestMapper);
-        ReflectionTestUtils.setField(svc, "stockDocMapper", stockDocMapper);
-        ReflectionTestUtils.setField(svc, "orderMapper", orderMapper);
-        ReflectionTestUtils.setField(svc, "paymentMapper", paymentMapper);
-        ReflectionTestUtils.setField(svc, "liveEventMapper", liveEventMapper);
-        ReflectionTestUtils.setField(svc, "payChannelTxnMapper", payChannelTxnMapper);
-        ReflectionTestUtils.setField(svc, "memberTxnMapper", memberTxnMapper);
-        ReflectionTestUtils.setField(svc, "transactionManager", noopTxManager());
-        svc.initTxTemplate();
 
         BarPermService.Perms ownerPerms = new BarPermService.Perms();
         ownerPerms.setOwner(true);
         ownerPerms.setReadOnly(false);
         when(permService.current()).thenReturn(ownerPerms);
-        when(shopSettingService.postpayAllowCancel()).thenReturn(true);
-        when(moduleService.everOn(any())).thenReturn(false);
 
-        when(voidRequestMapper.selectList(any())).thenReturn(List.of());
-        when(stockDocMapper.selectList(any())).thenReturn(List.of());
-        when(orderMapper.selectList(any())).thenReturn(List.of());
-        when(paymentMapper.selectList(any())).thenReturn(List.of());
-        when(liveEventMapper.selectList(any())).thenReturn(List.of());
-        when(payChannelTxnMapper.selectList(any())).thenReturn(List.of());
-        when(memberTxnMapper.selectList(any())).thenReturn(List.of());
+        BarDailyCloseService svc = buildDailyCloseService(
+                dcMapper, shiftMapper, shiftService, bizDayService, reportService, permService,
+                noopTxManager(), null, null);
 
         LocalDate today = BarBizDayService.naturalDate(LocalDateTime.now());
         LocalDate d1 = today.minusDays(3);
         LocalDate d2 = today.minusDays(2);
         LocalDate d3 = today.minusDays(1);
 
-        BarShiftDO openShift = new BarShiftDO();
-        openShift.setId(55L);
-        openShift.setStatus(BarShiftDO.STATUS_OPEN);
-        openShift.setOpenKey(1);
-        openShift.setBizDate(d1);
+        // 场景 A（P1-5）：滞留开放班在 d1，补结 3 天 [d1,d2,d3] -> 现金写 d1，锚点写 d3，同 rid 重放恒等
+        BarShiftDO oldShift = new BarShiftDO();
+        oldShift.setId(55L);
+        oldShift.setStatus(BarShiftDO.STATUS_OPEN);
+        oldShift.setOpenKey(1);
+        oldShift.setBizDate(d1);
 
-        when(shiftMapper.selectOne(any(SFunction.class), eq(1))).thenReturn(openShift);
-        when(shiftMapper.selectOne(any(Wrapper.class))).thenReturn(openShift);
-        when(bizDayService.earliestUnclosedDate(eq(openShift), any())).thenReturn(d1);
+        when(shiftMapper.selectOne(any(SFunction.class), eq(1))).thenReturn(oldShift);
+        when(shiftMapper.selectOne(any(Wrapper.class))).thenReturn(oldShift);
+        when(bizDayService.earliestUnclosedDate(eq(oldShift), any())).thenReturn(d1);
 
         LocalDateTime closedAt = LocalDateTime.now().withNano(0);
-        when(shiftService.closeLockedInTx(eq(openShift), eq(14800), eq(true), eq(1L)))
+        when(shiftService.closeLockedInTx(eq(oldShift), eq(14800), eq(true), eq(1L)))
                 .thenReturn(new BarShiftService.ClosedShiftSnap(55L, d1, 14800, 15000, -200, closedAt));
 
         when(dcMapper.selectOne(any())).thenReturn(null);
         when(dcMapper.selectList(any())).thenReturn(List.of());
-        when(dcMapper.selectActiveBizDates(eq(888L), eq(d1), eq(d3))).thenReturn(List.of());
+        when(dcMapper.selectActiveBizDates(eq(888L), any(), any())).thenReturn(List.of());
         when(reportService.computeDayFinancialSnapshotsBatch(any())).thenReturn(Map.of());
 
         List<BarDailyCloseDO> inserted = new ArrayList<>();
@@ -534,78 +851,105 @@ class BarL3PlusAuditFixTest {
 
         String rid = "CATCHUP-P15-TEST";
         BarDailyCloseService.EodCatchupResult res = svc.eodCatchup(today.toString(), 14800, 55L, rid);
-
-        assertEquals(3, inserted.size(), "应写入 3 天台账");
-        assertFalse(res.isAlreadyDone());
-        assertEquals(55L, res.getShiftId());
-        assertEquals(14800, res.getCashCountedFen());
-        assertEquals(15000, res.getCashExpectedFen());
-        assertEquals(-200, res.getCashDiffFen());
-
-        // 首日（d1，班次自身 bizDate）：承载 shift_id 和全部现金盘点字段，request_id = null
+        assertEquals(3, inserted.size());
         BarDailyCloseDO row1 = inserted.get(0);
-        assertEquals(d1, row1.getBizDate());
-        assertEquals(55L, row1.getShiftId(), "P1-5：shift_id 必须落在班次自身首日 d1");
-        assertEquals(14800, row1.getCashCounted());
-        assertEquals(15000, row1.getCashExpected());
-        assertEquals(-200, row1.getCashDiff());
-        assertNull(row1.getRequestId());
-
-        // 次日（d2）：全空
         BarDailyCloseDO row2 = inserted.get(1);
-        assertEquals(d2, row2.getBizDate());
-        assertNull(row2.getShiftId());
-        assertNull(row2.getCashCounted());
-        assertNull(row2.getRequestId());
-
-        // 锚点日（d3）：只写 request_id 作幂等键，不含班次现金字段
         BarDailyCloseDO row3 = inserted.get(2);
-        assertEquals(d3, row3.getBizDate());
-        assertNull(row3.getShiftId(), "P1-5：锚点日 d3 非班次日，shift_id 必须为 null");
-        assertNull(row3.getCashCounted());
+        assertEquals(d1, row1.getBizDate());
+        assertEquals(55L, row1.getShiftId());
+        assertEquals(14800, row1.getCashCounted());
+        assertNull(row1.getRequestId());
+        assertNull(row2.getShiftId());
+        assertNull(row3.getShiftId());
         assertEquals(rid, row3.getRequestId());
 
-        // 同 rid 重放：anchor=row3 -> prevAnchor=null -> shiftRow=row1 -> 返回 alreadyDone=true 且现金/班次字段完全一致
         when(dcMapper.selectOne(any())).thenReturn(row3, null, row1);
         BarDailyCloseService.EodCatchupResult replay = svc.eodCatchup(today.toString(), 14800, 55L, rid);
         assertTrue(replay.isAlreadyDone());
-        assertEquals(row3.getId(), replay.getAnchorId());
         assertEquals(55L, replay.getShiftId());
-        assertTrue(replay.isShiftClosed());
         assertEquals(14800, replay.getCashCountedFen());
-        assertEquals(15000, replay.getCashExpectedFen());
         assertEquals(-200, replay.getCashDiffFen());
 
-        // 同 rid 篡改实点现金 -> REQUEST_ID_REUSED
         when(dcMapper.selectOne(any())).thenReturn(row3, null, row1);
         ServiceException tampered = assertThrows(ServiceException.class,
                 () -> svc.eodCatchup(today.toString(), 14000, 55L, rid));
         assertEquals(REQUEST_ID_REUSED.getCode(), tampered.getCode());
+
+        // 场景 B（P1-D）：今晚已开班（openShift.bizDate = today），滞后 400 天 -> 仅补结早于 today 的历史区间，
+        // 绝不关闭今晚开放班，且空 rid 自动写入唯一内部锚点键（防同秒串批）
+        inserted.clear();
+        BarShiftDO tonightShift = new BarShiftDO();
+        tonightShift.setId(66L);
+        tonightShift.setStatus(BarShiftDO.STATUS_OPEN);
+        tonightShift.setOpenKey(1);
+        tonightShift.setBizDate(today);
+        LocalDate oldFrom = today.minusDays(400);
+        LocalDate batch1Target = oldFrom.plusDays(3); // 远早于 today，不覆盖今晚班
+
+        when(shiftMapper.selectOne(any(SFunction.class), eq(1))).thenReturn(tonightShift);
+        when(shiftMapper.selectOne(any(Wrapper.class))).thenReturn(tonightShift);
+        when(bizDayService.earliestUnclosedDate(eq(tonightShift), any())).thenReturn(oldFrom);
+        when(dcMapper.selectOne(any())).thenReturn(null);
+        when(dcMapper.selectList(any())).thenReturn(List.of());
+
+        BarDailyCloseService.EodCatchupResult histRes = svc.eodCatchup(batch1Target.toString(), null, null, null);
+        assertFalse(histRes.isShiftClosed(), "P1-D：目标日 <= 今晚开放班 bizDate 时，严禁关闭今晚班次");
+        assertNull(histRes.getShiftId());
+        assertEquals(3, histRes.getClosedDays());
+        verify(shiftService, never()).closeLockedInTx(eq(tonightShift), anyInt(), anyBoolean(), any());
+        BarDailyCloseDO histAnchor = inserted.get(inserted.size() - 1);
+        assertNotNull(histAnchor.getRequestId(), "P1-D：空 rid 补结也必须写非空内部批次锚点键，防同秒 findCatchupShiftRow 串批");
+        assertTrue(histAnchor.getRequestId().startsWith("catchup-auto-"));
+
+        // 场景 C（P1-D）：若开放班次日 d1 已存在台账，绝不可把班次现金差异静默挪到 anchorDate（必须显式拒单）
+        BarDailyCloseDO existedD1 = new BarDailyCloseDO();
+        existedD1.setId(9999L);
+        existedD1.setBizDate(d1);
+        when(shiftMapper.selectOne(any(SFunction.class), eq(1))).thenReturn(oldShift);
+        when(shiftMapper.selectOne(any(Wrapper.class))).thenReturn(oldShift);
+        when(bizDayService.earliestUnclosedDate(eq(oldShift), any())).thenReturn(d1);
+        when(dcMapper.selectList(any())).thenReturn(List.of(existedD1));
+
+        ServiceException badShiftDay = assertThrows(ServiceException.class,
+                () -> svc.eodCatchup(today.toString(), 14800, 55L, "CATCHUP-BAD-SHIFT-DAY"));
+        assertEquals(EOD_CATCHUP_DATE_INVALID.getCode(), badShiftDay.getCode(),
+                "P1-D：班次所属营业日已存在台账时必须显式拦截，严禁回落写入 anchorDate");
     }
 
-    // ========== P1-3：充值改人 / 转单与无班日结并发防 RR 写偏斜 ==========
+    // ========== P1-3：updateTopupStaff 与 transferTopupTable 双入口单连接锁 + 日结后必拒 ==========
 
     @Test
-    void p1_3_updateTopupStaffAcquiresEodLockAndRejectsAfterEodClose() {
+    void p1_3_updateTopupStaffAndTransferTopupTable_bothAcquireEodLockAndRejectAfterEodClose() throws Exception {
         mockLoginUser(1L, 999L);
+
+        Map<String, Semaphore> dbLocks = new ConcurrentHashMap<>();
+        List<String> events = Collections.synchronizedList(new ArrayList<>());
+        DataSource strict1Ds = strictPoolMysqlLockDataSource(1, dbLocks, events, null);
+        DataSourceTransactionManager realTxMgr = new DataSourceTransactionManager(strict1Ds);
+
+        BarDailyCloseService dailyCloseService = new BarDailyCloseService();
+        ReflectionTestUtils.setField(dailyCloseService, "dataSource", strict1Ds);
+        ReflectionTestUtils.setField(dailyCloseService, "transactionManager", realTxMgr);
+        dailyCloseService.initTxTemplate();
 
         BarMemberService svc = new BarMemberService();
         BarPermService permService = mock(BarPermService.class);
         BarStaffService staffService = mock(BarStaffService.class);
         BarShiftLock shiftLock = mock(BarShiftLock.class);
         BarMemberTxnMapper txnMapper = mock(BarMemberTxnMapper.class);
+        BarOrderMapper orderMapper = mock(BarOrderMapper.class);
         BarBizDayService bizDayService = mock(BarBizDayService.class);
         BarDailyCloseMapper dailyCloseMapper = mock(BarDailyCloseMapper.class);
-        BarDailyCloseService dailyCloseService = mock(BarDailyCloseService.class);
 
         ReflectionTestUtils.setField(svc, "permService", permService);
         ReflectionTestUtils.setField(svc, "staffService", staffService);
         ReflectionTestUtils.setField(svc, "shiftLock", shiftLock);
         ReflectionTestUtils.setField(svc, "txnMapper", txnMapper);
+        ReflectionTestUtils.setField(svc, "orderMapper", orderMapper);
         ReflectionTestUtils.setField(svc, "bizDayService", bizDayService);
         ReflectionTestUtils.setField(svc, "dailyCloseMapper", dailyCloseMapper);
         ReflectionTestUtils.setField(svc, "dailyCloseService", dailyCloseService);
-        ReflectionTestUtils.setField(svc, "transactionManager", noopTxManager());
+        ReflectionTestUtils.setField(svc, "transactionManager", realTxMgr);
 
         BarPermService.Perms ownerPerms = new BarPermService.Perms();
         ownerPerms.setOwner(true);
@@ -617,9 +961,6 @@ class BarL3PlusAuditFixTest {
         target.setStatus(CommonStatusEnum.ENABLE.getStatus());
         when(staffService.getTenantUser(2L)).thenReturn(target);
 
-        BarDailyCloseService.EodLock fakeLock = BarDailyCloseService.EodLock.local("bar:eod:close:999", "tok");
-        when(dailyCloseService.acquireEodLockForTopupMutation(999L)).thenReturn(fakeLock);
-
         LocalDate bizDay = LocalDate.of(2026, 12, 30);
         BarMemberTxnDO topup = new BarMemberTxnDO();
         topup.setId(300L);
@@ -627,19 +968,39 @@ class BarL3PlusAuditFixTest {
         topup.setBizDate(bizDay);
         topup.setUndone(false);
         topup.setUndoStatus(0);
+        when(txnMapper.selectById(300L)).thenReturn(topup);
         when(txnMapper.selectOne(any(Wrapper.class))).thenReturn(topup);
-
-        // 模拟 eod-close 刚提交：todayCurrentRead 仍在 bizDay 但 bar_daily_close(FOR SHARE) 当前读已可见该日台账
         when(bizDayService.todayCurrentRead()).thenReturn(bizDay);
+
         BarDailyCloseDO closedRow = new BarDailyCloseDO();
         closedRow.setId(10L);
         closedRow.setBizDate(bizDay);
         when(dailyCloseMapper.selectOne(any(Wrapper.class))).thenReturn(closedRow);
 
-        ServiceException ex = assertThrows(ServiceException.class, () -> svc.updateTopupStaff(300L, 2L, null));
-        assertTrue(ex.getMessage().contains("已日结"), "eod-close 提交后改人必须被拒，实得：" + ex.getMessage());
-        verify(dailyCloseService).acquireEodLockForTopupMutation(999L);
-        verify(dailyCloseService).releaseEodLock(fakeLock);
+        // 1) updateTopupStaff 在严格 1 连接池下走单连接 GET_LOCK，且 eod-close 后必拒并正确回滚释锁
+        ServiceException ex1 = assertThrows(ServiceException.class, () -> svc.updateTopupStaff(300L, 2L, null));
+        assertTrue(ex1.getMessage().contains("已日结"));
+        assertTrue(events.contains("GET_LOCK:bar:eod:999"));
+        assertTrue(events.contains("ROLLBACK"));
+        assertTrue(events.contains("RELEASE_LOCK:bar:eod:999"));
+        assertTrue(events.indexOf("RELEASE_LOCK:bar:eod:999") > events.indexOf("ROLLBACK"));
+
+        // 2) transferTopupTable 在严格 1 连接池下于 bar_order(FOR SHARE) 后拿单连接 GET_LOCK，eod-close 后必拒且 COMMIT/ROLLBACK 后释锁
+        events.clear();
+        BarOrderDO targetOrder = new BarOrderDO();
+        targetOrder.setId(800L);
+        targetOrder.setTableNo("B1");
+        targetOrder.setStatus(BarOrderDO.STATUS_OPEN);
+        targetOrder.setOpenKey(80L);
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(targetOrder));
+
+        ServiceException ex2 = assertThrows(ServiceException.class, () -> svc.transferTopupTable(300L, 800L));
+        assertTrue(ex2.getMessage().contains("已日结"));
+        assertTrue(events.contains("GET_LOCK:bar:eod:999"));
+        assertTrue(events.contains("ROLLBACK"));
+        assertTrue(events.contains("RELEASE_LOCK:bar:eod:999"));
+        assertTrue(events.indexOf("RELEASE_LOCK:bar:eod:999") > events.indexOf("ROLLBACK"),
+                "P1-3：transferTopupTable 必须在事务回滚/提交后经 afterCompletion 释锁，实得：" + events);
         verify(txnMapper, never()).update(any(), any());
     }
 

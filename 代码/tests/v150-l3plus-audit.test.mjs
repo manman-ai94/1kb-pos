@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import {
   call, createShops, addStaff, setModules, sql, rid, bizToday, addDays,
 } from './lib.mjs'
+import { ridKeeper, buildMemberPayRidSig } from '../app/src/utils/rid.ts'
 
 const WX = 1
 const CASH = 3
@@ -133,6 +134,34 @@ test('1. P0-1：滞后 45 天老店新开班对齐自然日 + 中间日缺台账
   const holeReplay = ok(await post(A, '/bar/shift/eod-catchup', { targetDate: naturalDay, requestId: holeRid }), '中间缺口同rid重放')
   assert.equal(holeReplay.alreadyDone, true)
   assert.equal(holeReplay.anchorId, holeRes.anchorId)
+
+  // P1-A：滞后 > 366 天老店（400 天前有台账）在今晚做 1 次正常日结后，历史 399 天缺口绝不可被清零！
+  const dayM400 = addDays(naturalDay, -400)
+  const dayM399 = addDays(naturalDay, -399)
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${A.tenantId}`)
+  sql(`INSERT INTO bar_daily_close
+    (tenant_id, biz_date, shift_id, operator_id, turnover_fen, actual_rev_fen, total_received_fen, closed_at, request_id, close_source, create_time, update_time, deleted)
+    VALUES
+    (${A.tenantId}, '${dayM400}', NULL, ${A.userId}, 0, 0, 0, DATE_SUB(NOW(), INTERVAL 400 DAY), 'P1A_OLD_${Date.now()}', 1, NOW(), NOW(), b'0'),
+    (${A.tenantId}, '${naturalDay}', NULL, ${A.userId}, 0, 0, 0, NOW(), 'P1A_NOW_${Date.now()}', 1, NOW(), NOW(), b'0')`)
+  const chk400 = ok(await get(A, '/bar/shift/eod-check'), 'P1-A超366天历史缺口复检')
+  assert.equal(chk400.catchupFromBizDate, dayM399, 'P1-A：超 366 天老店今晚做 1 次日结后，catchupFrom 仍须锁定 D-399')
+  assert.equal(chk400.bizLagDays, 399, 'P1-A：历史 399 天缺口绝不可蒸发')
+
+  // P1-D：昨晚漏结 + 今晚已开班（openShift.bizDate = naturalDay）-> 仅补结至 naturalDay 不关闭今晚开放班次！
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${A.tenantId}`)
+  sql(`INSERT INTO bar_daily_close
+    (tenant_id, biz_date, shift_id, operator_id, turnover_fen, actual_rev_fen, total_received_fen, closed_at, request_id, close_source, create_time, update_time, deleted)
+    VALUES (${A.tenantId}, '${dayM2}', NULL, ${A.userId}, 0, 0, 0, DATE_SUB(NOW(), INTERVAL 2 DAY), 'P1D_INIT_${Date.now()}', 1, NOW(), NOW(), b'0')`)
+  const tonightShift = ok(await post(A, '/bar/shift/open', { floatAmount: 5000 }), 'P1-D今夜开班')
+  const histOnly = ok(await post(A, '/bar/shift/eod-catchup', {
+    targetDate: naturalDay, requestId: rid('p1dhist'),
+  }), 'P1-D营业中仅补结昨日不关今晚班')
+  assert.equal(histOnly.closedDays, 1)
+  assert.equal(histOnly.shiftClosed, false, 'P1-D：targetDate <= openShift.bizDate 绝不关闭今晚开放班')
+  const stillOpen = ok(await get(A, '/bar/shift/current'), '查今晚班仍在营业')
+  assert.equal(stillOpen && stillOpen.id, tonightShift, '今晚班次必须保持开放')
+  ok(await post(A, '/bar/shift/blind-close', { shiftId: tonightShift, cashCounted: 5000 }), '关P1-D测试班')
 })
 
 test('2. P1-2：改批次下单人权限收紧（普通员工禁改已结单 PERM_DENIED，本人改 OPEN 单成功且 op_log 记业绩额）', async () => {
@@ -169,6 +198,35 @@ test('2. P1-2：改批次下单人权限收紧（普通员工禁改已结单 PER
   }), '管理员改已结单批次成功')
 
   ok(await post(A, '/bar/order/clear', { orderId: o1 }), '清台L1')
+
+  // P1-E：默认不自动清台留桌下，按品已付（paid_mark=true）的 STATUS_OPEN 批次同样必须拦截普通员工！
+  const fullA = ok(await get(A, '/bar/shop-setting/full'), '读A参数')
+  ok(await post(A, '/bar/shop-setting/params', { ...fullA.params, autoClearAfterPay: false }), 'A关闭自动清台')
+  const o2 = ok(await post(waiterA1, '/bar/order/open', { tableId: tableA2.id, guests: 2, staffId: waiterA1.id }), '甲开L2')
+  ok(await post(waiterA1, '/bar/order/place', {
+    orderId: o2, items: [{ productId: drinkA, quantity: 1 }], requestId: rid('p1e'),
+  }), '甲点L2一杯')
+  const d2 = ok(await get(A, '/bar/order/get', { id: o2 }), '读L2详情')
+  const b2Id = d2.batches[0].id
+  const item2Id = d2.batches[0].items[0].id
+  const cardA = ok(await post(A, '/bar/member/create', {
+    phone: '136' + Date.now().toString().slice(-5) + '301', name: '留桌卡客',
+  }), 'A建卡')
+  ok(await post(A, '/bar/member/topup', {
+    cardId: cardA, principal: 10000, gift: 0, payMethod: WX, requestId: rid('p1etp'),
+  }), 'A卡充100')
+  ok(await post(adminA, '/bar/member/pay', {
+    orderId: o2, cardId: cardA, amount: 8800, clearTable: false, itemIds: [item2Id], requestId: rid('p1emp'),
+  }), '按品会员卡付清L2留桌(STATUS_OPEN)')
+  const d2After = ok(await get(A, '/bar/order/get', { id: o2 }), '复读L2状态')
+  assert.equal(d2After.status, 0, '按品付清留桌后订单仍为 STATUS_OPEN')
+  fail(await post(waiterA1, '/bar/order/batch/update-ordered-by', {
+    batchId: b2Id, orderedBy: waiterA2.id,
+  }), 'P1-E：默认留桌已付批次（STATUS_OPEN + paid_mark=true）普通员工必拦', PERM_DENIED)
+  ok(await post(adminA, '/bar/order/batch/update-ordered-by', {
+    batchId: b2Id, orderedBy: waiterA2.id,
+  }), '管理员可改留桌已付批次下单人')
+  ok(await post(A, '/bar/order/clear', { orderId: o2 }), '清台L2')
 })
 
 test('3. P1-3 + P1-4 + UX-1：充值转单/改人防无班日结写偏斜 + 今日充值三路索引合并 + TableTopupVO 可操作态', async () => {
@@ -232,12 +290,19 @@ test('3. P1-3 + P1-4 + UX-1：充值转单/改人防无班日结写偏斜 + 今�
   }
   const staffB2 = await addStaff(B, 'B店收银乙', { canCash: true, canAdmin: true })
 
-  // P1-3 并发验证：无班状态下并发触发 eod-close 与 update-staff
+  // P1-3 并发验证 1：无班状态下并发触发 eod-close 与 update-staff -> 双向结果与 DB 状态严守不变量（零 500/死锁）
   const [rEod, rUpd] = await Promise.all([
     post(B, '/bar/shift/eod-close', { requestId: rid('p13eod') }),
     post(B, '/bar/member/topup/update-staff', { txnId: txnToday, operatorId: staffB2.id }),
   ])
   assert.equal(rEod.code, 0, `无班日结应成功，实得：${rEod.code} ${rEod.msg}`)
+  const dbOpAfter = Number(sql(`SELECT operator_id FROM bar_member_txn WHERE tenant_id = ${B.tenantId} AND id = ${txnToday}`)[0])
+  if (rUpd.code === 0) {
+    assert.equal(dbOpAfter, staffB2.id, '若并发改人先于日结拿到 EOD 锁成功，DB 应为新下单人')
+  } else {
+    assert.notEqual(rUpd.code, 500, '并发改人被日结拦截不得报 500')
+    assert.notEqual(dbOpAfter, staffB2.id, '并发改人被拒时 DB 绝不可被篡改')
+  }
 
   // eod-close 提交后，再执行改人或转单（即使开了新桌）都必须被拒！
   fail(await post(B, '/bar/member/topup/update-staff', {
@@ -249,11 +314,26 @@ test('3. P1-3 + P1-4 + UX-1：充值转单/改人防无班日结写偏斜 + 今�
     txnId: txnToday, targetOrderId: oNew,
   }), 'P1-3：eod-close 提交后对已日结充值单转单必拒')
 
-  // 确认 UX-1 对已日结充值单（重新关联观察或查表）返回 mutable=false
+  // P1-3 并发验证 2：新开班退回未日结态，并发触发 eod-close 与 transfer-table -> 零死锁、零 500、状态一致
   ok(await post(B, '/bar/order/cancel', { id: oNew }), '撤新桌M2')
   const postShiftB = ok(await get(B, '/bar/shift/current'), '查新班')
   if (postShiftB) {
     ok(await post(B, '/bar/shift/blind-close', { shiftId: postShiftB.id, cashCounted: 0 }), '关新班')
+  }
+  sql(`DELETE FROM bar_daily_close WHERE tenant_id = ${B.tenantId} AND biz_date = '${naturalDay}'`)
+  const oRace = ok(await post(B, '/bar/order/open', { tableId: tableB2.id, guests: 2, staffId: B.userId }), 'B并发转单开桌M2')
+  const raceShift = ok(await get(B, '/bar/shift/current'), '查并发班')
+  if (raceShift) {
+    // 先清台撤桌再测无班日结 vs 转单：这里直接把 oRace 留桌看 eod-close 与 transfer-table 并发零死锁
+    const [rEod2, rTrf2] = await Promise.all([
+      post(B, '/bar/shift/eod-close', { cashCountedFen: 0, expectedShiftId: raceShift.id, requestId: rid('p13eod2') }),
+      post(B, '/bar/member/topup/transfer-table', { txnId: txnToday, targetOrderId: oRace }),
+    ])
+    assert.notEqual(rEod2.code, 500, `并发 eod-close 不得 500/死锁，实得 ${rEod2.code} ${rEod2.msg}`)
+    assert.notEqual(rTrf2.code, 500, `并发 transfer-table 不得 500/死锁，实得 ${rTrf2.code} ${rTrf2.msg}`)
+    ok(await post(B, '/bar/order/cancel', { id: oRace }), '撤并发桌M2')
+    const sRem = ok(await get(B, '/bar/shift/current'), '查残余班')
+    if (sRem) ok(await post(B, '/bar/shift/blind-close', { shiftId: sRem.id, cashCounted: 0 }), '关残余班')
   }
 })
 
@@ -400,39 +480,34 @@ test('5. UX-2：代金券抵清留桌（STATUS_OPEN）open-list 返回 clearRead
   }), '结清N1')
 })
 
-test('6. UX-4：memberRid 手填拆分指纹防重放错号（同参数复用、改拆分轮换）', async () => {
-  // 复刻 utils/rid.ts 的 ridKeeper 契约与 member.ts 的 `${cardId}:${amountFen}:${p}:${g}` 签名规则
-  const ridText = (await import('node:fs')).readFileSync(
-    new URL('../app/src/utils/rid.ts', import.meta.url), 'utf8',
-  )
-  assert.ok(ridText.includes('nextSig !== currentSig'), 'ridKeeper 必须支持 sig 变更自动换号')
+test('6. UX-4（实导真实 TS 函数）：memberRid 指纹覆盖 orderId/cardId/amountFen/本赠拆分/keepOpenItems 防撞号', async () => {
+  // 直接导入并运行真实 utils/rid.ts 的 ridKeeper 与 buildMemberPayRidSig（杜绝静态字符串假通过）
+  const keeper = ridKeeper()
 
-  const memberTs = (await import('node:fs')).readFileSync(
-    new URL('../app/src/v62/live/member.ts', import.meta.url), 'utf8',
-  )
-  assert.ok(memberTs.includes('`${cardId}:${amountFen}:${p}:${g}`'), 'member.ts 必须按 cardId:amountFen:p:g 生成 memberRid 指纹')
-  assert.ok(memberTs.includes('上一笔可能已扣款，请核对已付明细'), 'REQUEST_ID_REUSED 必须先 loadPay() 并提示核对已付明细')
+  const sig1 = buildMemberPayRidSig(1001, 8, 10000, 6000, 4000, false, [501, 502])
+  const r1 = keeper.get(sig1)
+  assert.ok(r1.length > 10)
+  // 1) 同订单、同拆分、同按品勾选（顺序打乱也归一化）超时重试 -> 必须沿用同一 rid
+  const sig1Same = buildMemberPayRidSig(1001, 8, 10000, 6000, 4000, false, [502, 501])
+  assert.equal(keeper.get(sig1Same), r1, '同参数超时重试必须沿用同一 rid')
 
-  // 行为验证
-  let cur = ''
-  let curSig = ''
-  const seq = ['R1', 'R2', 'R3']
-  const keeper = {
-    get(sig = '') {
-      const nextSig = String(sig)
-      if (!cur || (nextSig && curSig && nextSig !== curSig)) {
-        cur = seq.shift()
-        curSig = nextSig
-      } else if (nextSig && !curSig) {
-        curSig = nextSig
-      }
-      return cur
-    },
-    done() { cur = ''; curSig = '' },
-  }
-  assert.equal(keeper.get('8:10000:6000:4000'), 'R1')
-  assert.equal(keeper.get('8:10000:6000:4000'), 'R1', '同拆分超时重试必须沿用同一 rid')
-  assert.equal(keeper.get('8:10000:7000:3000'), 'R2', '改手填本赠拆分后必须换新 rid')
+  // 2) 改手填本金/赠金拆分 -> 必须轮换新 rid
+  const sig2 = buildMemberPayRidSig(1001, 8, 10000, 7000, 3000, false, [501, 502])
+  const r2 = keeper.get(sig2)
+  assert.notEqual(r2, r1, '改手填本赠拆分后必须轮换新 rid')
+
+  // 3) P2-A：切到另一张桌（orderId 变化）用同卡同金额同拆分 -> 必须轮换新 rid，绝不跨桌撞 REQUEST_ID_REUSED
+  const sig3 = buildMemberPayRidSig(1002, 8, 10000, 7000, 3000, false, [501, 502])
+  const r3 = keeper.get(sig3)
+  assert.notEqual(r3, r2, 'P2-A：切桌(orderId变更)必须轮换新 rid')
+
+  // 4) P2-A：按品分账换勾选明细（keepOpenItems 变化）同卡同额 -> 必须轮换新 rid
+  const sig4 = buildMemberPayRidSig(1002, 8, 10000, 7000, 3000, false, [503])
+  const r4 = keeper.get(sig4)
+  assert.notEqual(r4, r3, 'P2-A：按品分账换明细(keepOpenItems变更)必须轮换新 rid')
+
+  // 5) done() 后重算新号
   keeper.done()
-  assert.equal(keeper.get('8:10000:7000:3000'), 'R3', 'done() 后重新生成新 rid')
+  const r5 = keeper.get(sig4)
+  assert.notEqual(r5, r4, 'done() 后必须生成新 rid')
 })

@@ -194,17 +194,19 @@ public class BarMemberService implements BarMemberHook {
             }
         }
 
-        // 2) 全店在途退款中充值单（undo_status=1）：走 idx_bar_member_txn_undo_status (tenant_id, undo_status)
+        // 2) 全店在途退款中充值单（undo_status=1）：走 idx_bar_member_txn_undo_status (tenant_id, undo_status) + SQL 级 LIMIT 200 纵深防御
         for (BarMemberTxnDO r : txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
                 .eq(BarMemberTxnDO::getUndoStatus, 1)
                 .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
-                .eqIfPresent(BarMemberTxnDO::getTableNo, tno))) {
+                .eqIfPresent(BarMemberTxnDO::getTableNo, tno)
+                .orderByDesc(BarMemberTxnDO::getId)
+                .last("LIMIT 200"))) {
             if (r != null && r.getId() != null) {
                 merged.putIfAbsent(r.getId(), r);
             }
         }
 
-        // 3) 当前在桌订单关联充值单：onTableIds 按 500 分片走 idx_bmt_tenant_table_order (tenant_id, table_order_id)
+        // 3) 当前在桌订单关联充值单：onTableIds 按 500 分片走 idx_bmt_tenant_table_order (tenant_id, table_order_id) + SQL 级 LIMIT 200 纵深防御
         List<Long> onTableIds = orderMapper.selectList(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO>()
                         .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId)
                         .isNotNull(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getOpenKey)
@@ -218,7 +220,9 @@ public class BarMemberService implements BarMemberHook {
             for (BarMemberTxnDO r : txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
                     .in(BarMemberTxnDO::getTableOrderId, chunk)
                     .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
-                    .eqIfPresent(BarMemberTxnDO::getTableNo, tno))) {
+                    .eqIfPresent(BarMemberTxnDO::getTableNo, tno)
+                    .orderByDesc(BarMemberTxnDO::getId)
+                    .last("LIMIT 200"))) {
                 if (r != null && r.getId() != null) {
                     merged.putIfAbsent(r.getId(), r);
                 }
@@ -1077,8 +1081,9 @@ public class BarMemberService implements BarMemberHook {
             if (targetOrder == null || !isOnTableOrder(targetOrder)) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("目标桌台未开台或已清台，无法转入充值单");
             }
-            // P1-3：在 bar_order(FOR SHARE) 之后拿 EOD 锁（严格对齐 BarShiftLock 的 bar_order -> EOD Lock -> bar_shift 锁序，绝不反向）
-            BarDailyCloseService.EodLock eodLock = dailyCloseService.acquireEodLockForTopupMutation(tenantId);
+            // P1-3 / P1-B / P1-C：在 bar_order(FOR SHARE) 之后复用当前事务单连接拿 EOD 锁（RedisLock -> GET_LOCK），
+            // 并将释放绑定至 TransactionSynchronization.afterCompletion（严格在 COMMIT/ROLLBACK 之后释锁，0 双连接、0 提早释锁）
+            BarDailyCloseService.EodLock eodLock = dailyCloseService.acquireEodLockForTopupMutationInTx(tenantId);
             if (eodLock == null) {
                 throw exception(SHIFT_BUSY);
             }
@@ -1147,53 +1152,46 @@ public class BarMemberService implements BarMemberHook {
             requireActiveTenantUser(staffId);
         }
         Long tenantId = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
-        BarDailyCloseService.EodLock eodLock = dailyCloseService.acquireEodLockForTopupMutation(tenantId);
-        if (eodLock == null) {
-            throw exception(SHIFT_BUSY);
-        }
-        try {
-            rcTx().executeWithoutResult(st -> {
-                shiftLock.holdIfOpen();
-                BarMemberTxnDO topup = txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
-                        .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
-                if (topup == null || !Integer.valueOf(BarMemberTxnDO.TYPE_TOPUP).equals(topup.getType())) {
-                    throw exception(MEMBER_TOPUP_NOT_EXISTS);
+        dailyCloseService.executeInRcTxWithShiftOpenEodLock(tenantId, rcTx(), st -> {
+            shiftLock.holdIfOpen();
+            BarMemberTxnDO topup = txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                    .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
+            if (topup == null || !Integer.valueOf(BarMemberTxnDO.TYPE_TOPUP).equals(topup.getType())) {
+                throw exception(MEMBER_TOPUP_NOT_EXISTS);
+            }
+            if (Boolean.TRUE.equals(topup.getUndone()) || Integer.valueOf(1).equals(topup.getUndoStatus())
+                    || Integer.valueOf(2).equals(topup.getUndoStatus())) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("已撤销或退款中的充值单不可修改人员");
+            }
+            requireTopupMutableBizDay(topup, "修改人员");
+            LambdaUpdateWrapper<BarMemberTxnDO> uw = new LambdaUpdateWrapper<BarMemberTxnDO>()
+                    .eq(BarMemberTxnDO::getId, txnId);
+            List<String> changes = new ArrayList<>();
+            if (operatorId != null && !Objects.equals(topup.getOperatorId(), operatorId)) {
+                String oldOp = topup.getOperatorId() == null ? "未指定" : staffNameService.getNickname(topup.getOperatorId());
+                String newOp = staffNameService.getNickname(operatorId);
+                uw.set(BarMemberTxnDO::getOperatorId, operatorId);
+                // 1.5.0 Helium P1-1 + Carbon P2-1：若原充值单 staff_id 为 NULL 且本次仅改下单人，同步将原 operatorId 锚定写入 staff_id，彻底杜绝借改下单人越权抢占业绩归属
+                if (staffId == null && topup.getStaffId() == null && topup.getOperatorId() != null) {
+                    uw.set(BarMemberTxnDO::getStaffId, topup.getOperatorId());
                 }
-                if (Boolean.TRUE.equals(topup.getUndone()) || Integer.valueOf(1).equals(topup.getUndoStatus())
-                        || Integer.valueOf(2).equals(topup.getUndoStatus())) {
-                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("已撤销或退款中的充值单不可修改人员");
-                }
-                requireTopupMutableBizDay(topup, "修改人员");
-                LambdaUpdateWrapper<BarMemberTxnDO> uw = new LambdaUpdateWrapper<BarMemberTxnDO>()
-                        .eq(BarMemberTxnDO::getId, txnId);
-                List<String> changes = new ArrayList<>();
-                if (operatorId != null && !Objects.equals(topup.getOperatorId(), operatorId)) {
-                    String oldOp = topup.getOperatorId() == null ? "未指定" : staffNameService.getNickname(topup.getOperatorId());
-                    String newOp = staffNameService.getNickname(operatorId);
-                    uw.set(BarMemberTxnDO::getOperatorId, operatorId);
-                    // 1.5.0 Helium P1-1 + Carbon P2-1：若原充值单 staff_id 为 NULL 且本次仅改下单人，同步将原 operatorId 锚定写入 staff_id，彻底杜绝借改下单人越权抢占业绩归属
-                    if (staffId == null && topup.getStaffId() == null && topup.getOperatorId() != null) {
-                        uw.set(BarMemberTxnDO::getStaffId, topup.getOperatorId());
-                    }
-                    changes.add("下单人 " + oldOp + " → " + newOp);
-                }
-                if (staffId != null && !Objects.equals(topup.getStaffId(), staffId)) {
-                    String oldSt = topup.getStaffId() == null ? "未指定" : staffNameService.getNickname(topup.getStaffId());
-                    String newSt = staffNameService.getNickname(staffId);
-                    uw.set(BarMemberTxnDO::getStaffId, staffId);
-                    changes.add("业绩归属 " + oldSt + " → " + newSt);
-                }
-                if (changes.isEmpty()) {
-                    return;
-                }
-                txnMapper.update(null, uw);
-                opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_OPEN, txnId,
-                        "改充值单#" + String.format("%05d", txnId % 100000) + "（" + (topup.getTableNo() == null ? "散充" : topup.getTableNo())
-                                + "）：" + String.join("，", changes));
-            });
-        } finally {
-            dailyCloseService.releaseEodLock(eodLock);
-        }
+                changes.add("下单人 " + oldOp + " → " + newOp);
+            }
+            if (staffId != null && !Objects.equals(topup.getStaffId(), staffId)) {
+                String oldSt = topup.getStaffId() == null ? "未指定" : staffNameService.getNickname(topup.getStaffId());
+                String newSt = staffNameService.getNickname(staffId);
+                uw.set(BarMemberTxnDO::getStaffId, staffId);
+                changes.add("业绩归属 " + oldSt + " → " + newSt);
+            }
+            if (changes.isEmpty()) {
+                return null;
+            }
+            txnMapper.update(null, uw);
+            opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_OPEN, txnId,
+                    "改充值单#" + String.format("%05d", txnId % 100000) + "（" + (topup.getTableNo() == null ? "散充" : topup.getTableNo())
+                            + "）：" + String.join("，", changes));
+            return null;
+        });
     }
 
     private void requireTopupMutableBizDay(BarMemberTxnDO topup, String actionLabel) {
