@@ -64,7 +64,7 @@ onMounted(async () => {
       <view class="ctm-head">
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" hover-class="k63-press" :hover-stay-time="70" data-qa="ctm-back" @click="closeOverlay()">‹</view>
         <view class="min-w-0 flex-1">
-          <view class="ctm-title">签单未回款账本</view>
+          <view class="ctm-title">挂账状况</view>
           <view class="ctm-sub font-mono-num">待回款 {{ unsettledCount }} 笔 · 共 {{ tabsList.length }} 笔</view>
         </view>
       </view>
@@ -98,7 +98,10 @@ onMounted(async () => {
               <view class="ctm-card-title">{{ c.signer }} · {{ c.table }}</view>
               <view class="ctm-card-meta font-mono-num">{{ c.time }}{{ c.note ? ' · ' + c.note : '' }}</view>
             </view>
-            <text v-if="c.settled" class="ctm-settled-tag">已回款</text>
+            <view v-if="c.settled" class="text-right shrink-0">
+              <view class="ctm-settled-tag">{{ c.auditStatus === 1 ? '已审核' : '待审核' }}</view>
+              <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ c.repaidMethodName || '已回款' }} {{ hideOrderAmt ? '--' : fmt(c.repaidAmt || c.amt) }}</view>
+            </view>
             <view
               v-else
               class="as-btn ctm-repay-btn font-mono-num"

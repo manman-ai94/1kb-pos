@@ -348,9 +348,9 @@ test('5) #17 修改历史已结订单的营销归属与下单人：业绩与提�
   const perfBefore = ok(await get(A, '/bar/perf/month', { month: histMonth }), '查改前营销业绩提成表')
   const mkt1Before = (perfBefore.list || []).find((r) => r.userId === mkt1.userId)
   const mkt2Before = (perfBefore.list || []).find((r) => r.userId === mkt2.userId)
-  // D-1 全部归 mkt1 的计提单：o1(¥200) + o3(¥100) = ¥300（o2 签单未回款不计业绩）
-  assert.equal(mkt1Before.amount, 30000, '改前 mkt1 业绩应为 30000 分（o1 20000 + o3 10000）')
-  assert.equal(mkt1Before.commission, 3000, '改前 mkt1 提成应为 3000 分（10%）')
+  // v1.6.0 #18 老板A2：签单下单当天即算业绩，故 D-1 全部归 mkt1 的计提单：o1(¥200) + o2签单(¥100) + o3(¥100) = ¥400
+  assert.equal(mkt1Before.amount, 40000, '改前 mkt1 业绩应为 40000 分（o1 20000 + o2签单 10000 + o3 10000）')
+  assert.equal(mkt1Before.commission, 4000, '改前 mkt1 提成应为 4000 分（10%）')
   assert.equal(mkt2Before ? mkt2Before.amount : 0, 0, '改前 mkt2 业绩应为 0')
 
   const waiterBefore = ok(await get(A, '/bar/report/waiter-perf', { fromDate: histDay1, toDate: histDay1 }), '查改前服务员点单业绩')
@@ -398,12 +398,12 @@ test('5) #17 修改历史已结订单的营销归属与下单人：业绩与提�
   assert.equal(o1After.openedBy, waiter2.userId)
   assert.equal(o1After.openedByName, '服务员乙')
 
-  // 5) 核对营销业绩与提成表精确划转（mkt1: 30000→10000，mkt2: 0→20000，总额严格守恒 30000）
+  // 5) 核对营销业绩与提成表精确划转（mkt1: 40000→20000，mkt2: 0→20000，总额严格守恒 40000）
   const perfAfter = ok(await get(A, '/bar/perf/month', { month: histMonth }), '复查营销业绩提成表')
   const mkt1After = (perfAfter.list || []).find((r) => r.userId === mkt1.userId)
   const mkt2After = (perfAfter.list || []).find((r) => r.userId === mkt2.userId)
-  assert.equal(mkt1After.amount, 10000, '改后 mkt1 业绩精确减 20000 剩余 10000 分（o3）')
-  assert.equal(mkt1After.commission, 1000, '改后 mkt1 提成精确减至 1000 分')
+  assert.equal(mkt1After.amount, 20000, '改后 mkt1 业绩精确减 20000 剩余 20000 分（o2+o3）')
+  assert.equal(mkt1After.commission, 2000, '改后 mkt1 提成精确减至 2000 分')
   assert.equal(mkt2After.amount, 20000, '改后 mkt2 业绩精确增至 20000 分（o1）')
   assert.equal(mkt2After.commission, 2000, '改后 mkt2 提成精确增至 2000 分')
 
@@ -551,19 +551,23 @@ test('7) L3 双红队终审回归：大小写前缀/EOD:HS反审拦截 + 历史�
   })
   assert.equal(singleRefBlocked.code, 1100059079, '历史营业日已结单单笔 /pay/refund 必拦 ORDER_HISTORY_REFUND_FORBIDDEN(1100059079)')
 
-  // 7.3 Carbon P0-1：历史签单（D-1 histOrderCredit）在今日回款后，严禁洗白为今日单放行反结账与整单/单笔退款！
+  // 7.3 Carbon P0-1 + v1.6.0 #18：历史签单（D-1 histOrderCredit）在今日回款后，不补插今日 settle 行，原历史行仍保持 isCurrentBizDay=false 且严禁反结账/退款！
   const creditTabs = ok(await get(A, '/bar/pay/credit-list', { status: 0 }), '查未回款签单列表')
   const histTab = (Array.isArray(creditTabs) ? creditTabs : (creditTabs.list || [])).find((x) => x.orderId === histOrderCredit)
   assert.ok(histTab, '应查到 D-1 历史未回款签单')
   ok(await post(A, '/bar/pay/credit-repay', { id: histTab.id, method: CASH, requestId: rid('rep_h') }), '今日回款D-1历史签单')
-  const todayListAfterRepay = ok(await get(A, '/bar/order/closed-list'), '查今日订单列表中的历史回款行')
-  const repayRow = todayListAfterRepay.find((r) => r.id === histOrderCredit && r.kind === 'settle' && !r.reopened)
-  assert.ok(repayRow, '今日订单列表应展示该笔今日回款记录')
-  assert.equal(repayRow.isCurrentBizDay, false, 'Carbon P0-1：历史签单今日回款行必须保持 isCurrentBizDay=false')
+  const histListAfterRepay = ok(await get(A, '/bar/order/closed-list', { date: histDay1 }), '查D-1历史订单列表中的该签单行')
+  const repayRow = histListAfterRepay.find((r) => r.id === histOrderCredit && r.kind === 'settle' && !r.reopened)
+  assert.ok(repayRow && repayRow.creditRepaid === true, 'D-1历史订单列表应标示该签单已回款')
+  assert.equal(repayRow.isCurrentBizDay, false, 'Carbon P0-1：历史签单回款后必须保持 isCurrentBizDay=false')
   assert.equal(repayRow.canReopenTable, false, 'Carbon P0-1：历史签单今日回款后严禁开放复台/反结账')
   assert.equal(repayRow.canRefundAll, false, 'Carbon P0-1：历史签单今日回款后严禁开放整单退款')
-  assert.equal((await post(A, '/bar/order/reopen', { orderId: histOrderCredit })).code, 1100059078, '历史签单今日回款后 /reopen 仍必拦 1100059078')
-  assert.equal((await post(A, '/bar/pay/refund-all', { orderId: histOrderCredit, reason: '洗白退', requestId: rid('rfhc') })).code, 1100059079, '历史签单今日回款后 /refund-all 仍必拦 1100059079')
+  assert.equal((await post(A, '/bar/order/reopen', { orderId: histOrderCredit })).code, 1100059086, '已回款历史签单 /reopen 必拦')
+  assert.equal((await post(A, '/bar/pay/refund-all', { orderId: histOrderCredit, reason: '洗白退', requestId: rid('rfhc') })).code, 1100059079, '已回款历史签单 /refund-all 必拦历史锁 1100059079')
+  // 即使撤销回款恢复未回款，历史签单仍受历史营业日硬锁
+  ok(await post(A, '/bar/pay/credit-repay-revoke', { id: histTab.id, reason: '测试撤销复核历史锁', requestId: rid('revh') }), '撤销历史签单回款')
+  assert.equal((await post(A, '/bar/order/reopen', { orderId: histOrderCredit })).code, 1100059078, '历史签单撤销回款后 /reopen 仍必拦 1100059078')
+  assert.equal((await post(A, '/bar/pay/refund-all', { orderId: histOrderCredit, reason: '洗白退2', requestId: rid('rfhc2') })).code, 1100059079, '历史签单撤销回款后 /refund-all 仍必拦 1100059079')
 
   // 7.4 Helium P1-5 + Carbon P1-2：部门主管 view_dept_ids 跨部门拦截 + 禁提成部门员工禁作营销但可作下单人
   const deptA = ok(await post(A, '/bar/dept/create', { name: '营销一部', commissionEnabled: true }), '建营销一部')

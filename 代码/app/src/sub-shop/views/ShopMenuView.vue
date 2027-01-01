@@ -11,7 +11,7 @@ import { openEditDrinkModal, openShopScreen } from '../../v62/logic/shop63'
 import { img } from '@/utils/format'
 
 function openAiImport() {
-  uni.navigateTo({ url: '/sub-extra/onboarding/index' })
+  uni.navigateTo({ url: '/sub-shop/menu-import/index' })
 }
 
 const state = coreState as any

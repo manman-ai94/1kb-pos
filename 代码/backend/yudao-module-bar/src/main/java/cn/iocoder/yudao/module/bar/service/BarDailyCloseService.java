@@ -1124,9 +1124,12 @@ public class BarDailyCloseService {
                 .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
                 .orderByAsc(BarLiveEventDO::getId));
 
-        // 7) 通道在途支付/未退孤儿/在途或待记账通道退款（覆盖 BIZ_ORDER=1 与 BIZ_MEMBER_TOPUP=2，排除平台 SaaS 订阅）
+        // 7) 通道在途支付/未退孤儿/在途或待记账通道退款（覆盖 BIZ_ORDER=1、BIZ_MEMBER_TOPUP=2 与 BIZ_CREDIT_REPAY=4，排除平台 SaaS 订阅）
         List<BarPayChannelTxnDO> pendingChannelTxns = payChannelTxnMapper.selectList(new LambdaQueryWrapperX<BarPayChannelTxnDO>()
-                .in(BarPayChannelTxnDO::getBizScene, BarPayChannelTxnDO.BIZ_ORDER, BarPayChannelTxnDO.BIZ_MEMBER_TOPUP)
+                .in(BarPayChannelTxnDO::getBizScene,
+                        BarPayChannelTxnDO.BIZ_ORDER,
+                        BarPayChannelTxnDO.BIZ_MEMBER_TOPUP,
+                        BarPayChannelTxnDO.BIZ_CREDIT_REPAY)
                 .in(BarPayChannelTxnDO::getStatus,
                         BarPayChannelTxnDO.PAY_PENDING,
                         BarPayChannelTxnDO.PAY_ORPHAN,
@@ -1384,7 +1387,7 @@ public class BarDailyCloseService {
             unsettled.add(u);
         }
 
-        // -- 4. 通道流水阻断分流：BIZ_ORDER 归 unsettledTables，BIZ_MEMBER_TOPUP 归 pendingTopups --
+        // -- 4. 通道流水阻断分流：BIZ_ORDER 归 unsettledTables，BIZ_MEMBER_TOPUP / BIZ_CREDIT_REPAY 归 pendingTopups --
         List<PendingTopupItem> topupItems = new ArrayList<>();
         for (BarPayChannelTxnDO txn : pendingChannelTxns) {
             int kind = txn.getKind() == null ? 0 : txn.getKind();
@@ -1396,15 +1399,17 @@ public class BarDailyCloseService {
                 if (Integer.valueOf(BarPayChannelTxnDO.ORPHAN_REFUND_DONE).equals(txn.getOrphanRefundStatus())) {
                     continue;
                 }
-                if (scene == BarPayChannelTxnDO.BIZ_MEMBER_TOPUP) {
+                if (scene == BarPayChannelTxnDO.BIZ_MEMBER_TOPUP || scene == BarPayChannelTxnDO.BIZ_CREDIT_REPAY) {
+                    boolean isCr = scene == BarPayChannelTxnDO.BIZ_CREDIT_REPAY;
+                    boolean maskAmt = isCr ? hideOrderAmount : hideTopupAmount;
                     PendingTopupItem item = new PendingTopupItem();
                     item.setSource("channel_orphan");
                     item.setId(txn.getId());
                     item.setTxnNo(StrUtil.nullToEmpty(txn.getTxnNo()));
-                    item.setAmountFen(hideTopupAmount ? 0 : nz(txn.getAmount()));
-                    item.setAmountMasked(hideTopupAmount);
+                    item.setAmountFen(maskAmt ? 0 : nz(txn.getAmount()));
+                    item.setAmountMasked(maskAmt);
                     item.setCanClose(false);
-                    item.setStatusText("扫码储值孤儿单待原路退回");
+                    item.setStatusText(isCr ? "挂账线上回款孤儿单待原路退回" : "扫码储值孤儿单待原路退回");
                     item.setCreatedAt(txn.getCreateTime());
                     topupItems.add(item);
                 } else {
@@ -1426,15 +1431,17 @@ public class BarDailyCloseService {
             }
 
             if (kind == BarPayChannelTxnDO.KIND_PAY && st == BarPayChannelTxnDO.PAY_PENDING) {
-                if (scene == BarPayChannelTxnDO.BIZ_MEMBER_TOPUP) {
+                if (scene == BarPayChannelTxnDO.BIZ_MEMBER_TOPUP || scene == BarPayChannelTxnDO.BIZ_CREDIT_REPAY) {
+                    boolean isCr = scene == BarPayChannelTxnDO.BIZ_CREDIT_REPAY;
+                    boolean maskAmt = isCr ? hideOrderAmount : hideTopupAmount;
                     PendingTopupItem item = new PendingTopupItem();
                     item.setSource("channel_topup");
                     item.setId(txn.getId());
                     item.setTxnNo(StrUtil.nullToEmpty(txn.getTxnNo()));
-                    item.setAmountFen(hideTopupAmount ? 0 : nz(txn.getAmount()));
-                    item.setAmountMasked(hideTopupAmount);
+                    item.setAmountFen(maskAmt ? 0 : nz(txn.getAmount()));
+                    item.setAmountMasked(maskAmt);
                     item.setCanClose(true);
-                    item.setStatusText("扫码储值支付中");
+                    item.setStatusText(isCr ? "挂账线上回款支付中" : "扫码储值支付中");
                     item.setCreatedAt(txn.getCreateTime());
                     topupItems.add(item);
                 } else if (txn.getPaymentId() == null || txn.getPaymentId() == 0L) {
@@ -1462,15 +1469,17 @@ public class BarDailyCloseService {
             if ((kind == BarPayChannelTxnDO.KIND_REFUND || kind == BarPayChannelTxnDO.KIND_ORPHAN_REFUND)
                     && (st == BarPayChannelTxnDO.REFUND_PENDING || st == BarPayChannelTxnDO.REFUND_CHANNEL_DONE)) {
                 String label = st == BarPayChannelTxnDO.REFUND_CHANNEL_DONE ? "通道已退待本地记账" : "通道退款处理中";
-                if (scene == BarPayChannelTxnDO.BIZ_MEMBER_TOPUP) {
+                if (scene == BarPayChannelTxnDO.BIZ_MEMBER_TOPUP || scene == BarPayChannelTxnDO.BIZ_CREDIT_REPAY) {
+                    boolean isCr = scene == BarPayChannelTxnDO.BIZ_CREDIT_REPAY;
+                    boolean maskAmt = isCr ? hideOrderAmount : hideTopupAmount;
                     PendingTopupItem item = new PendingTopupItem();
                     item.setSource("channel_refund");
                     item.setId(txn.getId());
                     item.setTxnNo(StrUtil.nullToEmpty(txn.getTxnNo()));
-                    item.setAmountFen(hideTopupAmount ? 0 : nz(txn.getAmount()));
-                    item.setAmountMasked(hideTopupAmount);
+                    item.setAmountFen(maskAmt ? 0 : nz(txn.getAmount()));
+                    item.setAmountMasked(maskAmt);
                     item.setCanClose(false);
-                    item.setStatusText("储值" + label);
+                    item.setStatusText((isCr ? "挂账回款" : "储值") + label);
                     item.setCreatedAt(txn.getCreateTime());
                     topupItems.add(item);
                 } else {
@@ -1574,7 +1583,10 @@ public class BarDailyCloseService {
         }
         if (payChannelTxnMapper.selectOne(new LambdaQueryWrapperX<BarPayChannelTxnDO>()
                 .select(BarPayChannelTxnDO::getId)
-                .in(BarPayChannelTxnDO::getBizScene, BarPayChannelTxnDO.BIZ_ORDER, BarPayChannelTxnDO.BIZ_MEMBER_TOPUP)
+                .in(BarPayChannelTxnDO::getBizScene,
+                        BarPayChannelTxnDO.BIZ_ORDER,
+                        BarPayChannelTxnDO.BIZ_MEMBER_TOPUP,
+                        BarPayChannelTxnDO.BIZ_CREDIT_REPAY)
                 .in(BarPayChannelTxnDO::getStatus,
                         BarPayChannelTxnDO.PAY_PENDING,
                         BarPayChannelTxnDO.PAY_ORPHAN,

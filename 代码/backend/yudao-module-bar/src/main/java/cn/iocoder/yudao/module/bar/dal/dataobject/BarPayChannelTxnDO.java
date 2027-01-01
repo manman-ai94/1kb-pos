@@ -30,6 +30,8 @@ public class BarPayChannelTxnDO extends BaseDO {
     public static final int BIZ_MEMBER_TOPUP = 2;
     /** 业务场景：平台 SaaS 订阅收款（走平台主商户号，严禁计入门店流水与代理分润） */
     public static final int BIZ_SAAS_SUB = 3;
+    /** 1.6.0 #18 业务场景：挂账状况线上微信/支付宝回款（独立于 bar_payment，绝不计入当日营业实收与盲盘现金） */
+    public static final int BIZ_CREDIT_REPAY = 4;
 
     /** 孤儿单原路退状态：未退 / 退款中 / 已退 */
     public static final int ORPHAN_REFUND_NONE = 0;

@@ -700,4 +700,15 @@ public interface ErrorCodeConstants {
     ErrorCode ORDER_HISTORY_REOPEN_FORBIDDEN = new ErrorCode(1_100_059_078, "历史营业日订单不可反结账，仅当前营业日订单支持反结账");
     ErrorCode ORDER_HISTORY_REFUND_FORBIDDEN = new ErrorCode(1_100_059_079, "历史营业日订单不可整单退款，仅当前营业日订单支持整单退款");
 
+    // ========== 1.6.0 Slice 4 挂账状况全状态机 & 商品标准库导入 1_100_059_080+ ==========
+    ErrorCode CREDIT_NOT_REPAID = new ErrorCode(1_100_059_080, "该笔挂账尚未回款，无法执行此操作");
+    ErrorCode CREDIT_ALREADY_AUDITED = new ErrorCode(1_100_059_081, "该笔回款已审核，不可重复审核");
+    ErrorCode CREDIT_NOT_AUDITED = new ErrorCode(1_100_059_082, "该笔回款尚未审核，无需反审");
+    ErrorCode CREDIT_REVOKE_REQUIRES_UNAUDIT = new ErrorCode(1_100_059_083, "该笔回款已审核，请先点击「反审」后再撤销原路退回");
+    ErrorCode CREDIT_REPAY_LEGACY_LOCKED = new ErrorCode(1_100_059_084, "历史旧版已并入实收的挂账回款不支持新流程反审或撤销");
+    ErrorCode CREDIT_REPAY_REVOKE_BUSY = new ErrorCode(1_100_059_085, "该笔回款正在执行通道原路退回，请勿重复点击");
+    ErrorCode CREDIT_REPAID_ORDER_LOCKED = new ErrorCode(1_100_059_086, "该订单挂账已回款，请先在「挂账状况」反审并撤销回款后再执行反结账或退款");
+    ErrorCode STANDARD_CATALOG_EMPTY = new ErrorCode(1_100_059_087, "请至少勾选一款标准商品库商品进行导入");
+    ErrorCode STANDARD_CATALOG_ITEM_INVALID = new ErrorCode(1_100_059_088, "商品库导入项无效或售价超出允许范围（¥0.01 – ¥100,000）");
+
 }

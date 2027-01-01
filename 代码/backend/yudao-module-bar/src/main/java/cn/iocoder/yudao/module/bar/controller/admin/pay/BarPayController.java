@@ -85,6 +85,8 @@ public class BarPayController {
     private BarMemberCouponService memberCouponService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarShopSettingService shopSettingService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarCreditStatusService creditStatusService;
 
     @GetMapping("/info")
     @Operation(summary = "一张单的账：合计、优惠、团购优惠、应收、已收、还差（套餐待收、单点还差），单上的团购套餐，每一笔收款、退款，退单赠送和反结账的记录")
@@ -608,7 +610,7 @@ public class BarPayController {
     }
 
     @PostMapping("/credit-repay")
-    @Operation(summary = "6.2 → 1.3.0 签单回款：按回款的方式（支持内置或自定义 payMethodId）补一笔真的收款，并入今天的实收。要交班权限")
+    @Operation(summary = "1.6.0 #18 挂账回款登记（线下/自定义/模拟通道）：进入待审核，绝不计入当天营业实收与交班盲盘现金")
     public CommonResult<Boolean> creditRepay(@Valid @RequestBody CreditRepayReqVO reqVO) {
         permService.requireShift();
         permService.requireCash("签单回款");
@@ -616,10 +618,70 @@ public class BarPayController {
         return success(true);
     }
 
+    @PostMapping("/credit-repay-channel")
+    @BarNoDeadlockRetry
+    @Operation(summary = "1.6.0 #18 挂账线上微信/支付宝通道回款出码（到账后自动转待审核，反审撤销时原路退回通道）")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarPayChannelService.OrderResult> creditRepayChannel(
+            @Valid @RequestBody CreditRepayReqVO reqVO) {
+        return success(creditStatusService.createChannelRepayOrder(
+                reqVO.getId(), reqVO.getMethod(), reqVO.getPayMethodId(), BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    @PostMapping("/credit-audit")
+    @Operation(summary = "1.6.0 #18 挂账回款审核通过（待审核 → 已审核）")
+    public CommonResult<Boolean> creditAudit(@Valid @RequestBody CreditAuditReqVO reqVO) {
+        creditStatusService.auditRepay(reqVO.getId(), BarOrderController.requestId(reqVO.getRequestId()));
+        return success(true);
+    }
+
+    @PostMapping("/credit-unaudit")
+    @Operation(summary = "1.6.0 #18 挂账回款反审（已审核 → 待审核）")
+    public CommonResult<Boolean> creditUnaudit(@Valid @RequestBody CreditUnauditReqVO reqVO) {
+        creditStatusService.unauditRepay(reqVO.getId(), reqVO.getReason(), BarOrderController.requestId(reqVO.getRequestId()));
+        return success(true);
+    }
+
+    @PostMapping("/credit-repay-revoke")
+    @BarNoDeadlockRetry
+    @Operation(summary = "1.6.0 #18 挂账回款反审后撤销原路退回（待审核 → 未回款，线上通道原路退款，撤销后可重选方式回款）")
+    public CommonResult<Boolean> creditRepayRevoke(@Valid @RequestBody CreditUnauditReqVO reqVO) {
+        creditStatusService.revokeRepay(reqVO.getId(), reqVO.getReason(), BarOrderController.requestId(reqVO.getRequestId()));
+        return success(true);
+    }
+
+    @GetMapping("/credit-status")
+    @Operation(summary = "1.6.0 #18 挂账状况：顶部统计 + 4维筛选（时间/签单人/桌台/回款方式）+ 状态分布列表")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarCreditStatusService.CreditStatusResp> creditStatus(
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate,
+            @RequestParam(value = "signer", required = false) String signer,
+            @RequestParam(value = "creditStaffId", required = false) Long creditStaffId,
+            @RequestParam(value = "tableNo", required = false) String tableNo,
+            @RequestParam(value = "payMethodKey", required = false) String payMethodKey,
+            @RequestParam(value = "statusFilter", required = false) String statusFilter) {
+        cn.iocoder.yudao.module.bar.service.BarCreditStatusService.CreditStatusQuery q =
+                new cn.iocoder.yudao.module.bar.service.BarCreditStatusService.CreditStatusQuery();
+        q.setFromDate(fromDate);
+        q.setToDate(toDate);
+        q.setSigner(signer);
+        q.setCreditStaffId(creditStaffId);
+        q.setTableNo(tableNo);
+        q.setPayMethodKey(payMethodKey);
+        q.setStatusFilter(statusFilter);
+        return success(creditStatusService.creditStatus(q));
+    }
+
+    @GetMapping("/credit-detail")
+    @Operation(summary = "1.6.0 #18 挂账卡片详情：订单消费明细 + 回款/审核/反审/撤销完整流水")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarCreditStatusService.CreditDetailResp> creditDetail(
+            @RequestParam("id") Long id) {
+        return success(creditStatusService.creditDetail(id));
+    }
+
     @GetMapping("/credit-list")
-    @Operation(summary = "6.2 签单账本：没回款的在前。要能看营业数、有交班权限或白名单含 credit_tabs")
+    @Operation(summary = "6.2 → 1.6.0 挂账列表兼容接口：没回款的在前。要能看营业数、有交班权限或白名单含 credit_tabs")
     public CommonResult<List<CreditTabVO>> creditList() {
-        permService.requireShiftOrReportModule("签单账本", "credit_tabs", "shift_close");
+        permService.requireShiftOrReportModule("挂账状况", "credit_tabs", "shift_close");
         // 1.4.0 #20（Helium P1-4）：白名单放宽入口同步执行 hideOrderAmount 金额脱敏遮罩
         BarPermService.Perms curP = permService.current();
         boolean maskAmt = !curP.isOwner() && curP.getExtPerms() != null
@@ -635,13 +697,20 @@ public class BarPayController {
             vo.setCreditStaffName(t.getCreditStaffId() == null ? t.getSigner() : names.computeIfAbsent(t.getCreditStaffId(), staffNameService::getNickname));
             vo.setAmount(maskAmt ? 0 : t.getAmount());
             vo.setNote(t.getNote());
-            vo.setSettled(t.getStatus() == cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID);
+            boolean repaid = Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(t.getStatus());
+            vo.setSettled(repaid);
+            vo.setAuditStatus(repaid ? (t.getAuditStatus() == null ? 0 : t.getAuditStatus()) : 0);
             vo.setSignedByName(names.computeIfAbsent(t.getSignedBy(), staffNameService::getNickname));
             vo.setSignedAt(t.getSignedAt());
+            vo.setRepaidAmount(maskAmt ? 0 : (repaid ? (t.getRepaidAmount() != null ? t.getRepaidAmount() : t.getAmount()) : 0));
             vo.setRepaidMethod(t.getRepaidMethod());
             vo.setRepaidPayMethodId(t.getRepaidPayMethodId());
             vo.setRepaidPayMethodName(t.getRepaidPayMethodName());
             vo.setRepaidAt(t.getRepaidAt());
+            vo.setRepaidBizDate(t.getRepaidBizDate() == null ? null : t.getRepaidBizDate().toString());
+            vo.setAuditedByName(t.getAuditedBy() == null ? null : (t.getAuditedBy() == 0L ? "历史自动审核" : names.computeIfAbsent(t.getAuditedBy(), staffNameService::getNickname)));
+            vo.setAuditedAt(t.getAuditedAt());
+            vo.setChannelRepay(t.getRepaidChannelTxnNo() != null && !t.getRepaidChannelTxnNo().isBlank());
             return vo;
         }).toList());
     }
@@ -694,6 +763,22 @@ public class BarPayController {
     }
 
     @Data
+    public static class CreditAuditReqVO {
+        @NotNull(message = "请选哪一笔挂账")
+        private Long id;
+        private String requestId;
+    }
+
+    @Data
+    public static class CreditUnauditReqVO {
+        @NotNull(message = "请选哪一笔挂账")
+        private Long id;
+        @Size(max = 120, message = "原因最多 120 字")
+        private String reason;
+        private String requestId;
+    }
+
+    @Data
     public static class CreditTabVO {
         private Long id;
         private Long orderId;
@@ -706,12 +791,19 @@ public class BarPayController {
         private String note;
         /** 回款了 */
         private Boolean settled;
+        /** 1.6.0 #18 审核状态：0 待审核 1 已审核 */
+        private Integer auditStatus;
         private String signedByName;
         private LocalDateTime signedAt;
+        private Integer repaidAmount;
         private Integer repaidMethod;
         private Long repaidPayMethodId;
         private String repaidPayMethodName;
         private LocalDateTime repaidAt;
+        private String repaidBizDate;
+        private String auditedByName;
+        private LocalDateTime auditedAt;
+        private Boolean channelRepay;
     }
 
     @PostMapping("/refund-all")

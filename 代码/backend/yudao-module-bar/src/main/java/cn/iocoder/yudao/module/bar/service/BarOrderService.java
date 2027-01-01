@@ -5275,8 +5275,9 @@ public class BarOrderService {
                         new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
                                 .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId,
                                         paid.stream().map(BarOrderDO::getId).toList())
-                                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus,
-                                        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID))
+                                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus,
+                                        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID,
+                                        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID))
                 .stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId).collect(Collectors.toSet());
         for (BarOrderDO o : paid) {
             // 1.4.0 #20（K3）：未回款签单允许进入复台候选（复台将原子撤销签单并恢复额度）；仅拦 STATUS_VOID（原位全退作废），绝不拦 STATUS_REVOKED
@@ -5405,7 +5406,7 @@ public class BarOrderService {
                     throw exception(CREDIT_NOT_UNPAID);
                 }
                 BarOrderSettleDO settle = settleService.latestSettle(orderId);
-                if (settle == null || !Boolean.TRUE.equals(settle.getCreditPending())) {
+                if (settle == null) {
                     throw exception(CREDIT_NOT_UNPAID);
                 }
                 BarShiftLock.Held held = shiftLock.holdIfOpen();
@@ -5437,7 +5438,7 @@ public class BarOrderService {
                 throw exception(CREDIT_NOT_UNPAID);
             }
             creditSettle = settleService.latestSettle(orderId);
-            if (creditSettle == null || !Boolean.TRUE.equals(creditSettle.getCreditPending())) {
+            if (creditSettle == null) {
                 throw exception(CREDIT_NOT_UNPAID);
             }
         }
@@ -5593,6 +5594,12 @@ public class BarOrderService {
                         cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID)) > 0) {
             throw exception(REOPEN_HAS_REFUND);
         }
+        if (creditMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId, id)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus,
+                        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID)) > 0) {
+            throw exception(CREDIT_REPAID_ORDER_LOCKED);
+        }
         // 1.4.0 #20（K3 + Helium P0-2 & P0-3 硬锁）：含未回款签单时，在 shiftLock.hold 之前先锁 bar_credit_tab(FOR UPDATE)，
         // 同事务原子串接撤销签单、释放挂账人额度、清 credit_amount、冲红 S_credit 及回补库存 XS，彻底杜绝 STATUS_OPEN && credit_amount > 0 脏态
         boolean hasUnpaidCredit = order.getCreditAmount() != null && order.getCreditAmount() > 0;
@@ -5615,8 +5622,8 @@ public class BarOrderService {
                 && (order.getVoucherDiscountAmount() == null || order.getVoucherDiscountAmount() <= 0)) {
             throw exception(REOPEN_HAS_REFUND);
         }
-        // 1.4.0 #20（Helium P2-7 + 并发对称锁）：order.creditAmount>0 与最新结清 creditPending=true 必须严格一致
-        if (hasUnpaidCredit != Boolean.TRUE.equals(settle.getCreditPending())) {
+        // 1.6.0 #18：签单结清即算当日业绩（credit_pending=false），以已锁 bar_credit_tab + order.creditAmount 为唯一事实来源
+        if (hasUnpaidCredit && settle == null) {
             throw exception(CREDIT_NOT_UNPAID);
         }
         // 4. 按住班次（没班自动开一班，差额要落在某一班里；历史单抛错时同事务整笔回滚含新班）
@@ -5697,9 +5704,11 @@ public class BarOrderService {
         Set<Long> refunded = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
                         .in(BarRefundDO::getOrderId, paidIds).eq(BarRefundDO::getAfterSettle, true))
                 .stream().map(BarRefundDO::getOrderId).collect(Collectors.toSet());
-        Set<Long> voidedCredit = creditMapper.selectList(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
+        Set<Long> blockedCredit = creditMapper.selectList(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
                         .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId, paidIds)
-                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID))
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID))
                 .stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId).collect(Collectors.toSet());
         Map<Long, BarOrderDO> orderById = orders.stream()
                 .filter(o -> o != null && o.getId() != null)
@@ -5710,7 +5719,7 @@ public class BarOrderService {
         Set<Long> result = new HashSet<>();
         for (Long id : paidIds) {
             BarOrderSettleDO settle = latest.get(id);
-            if (settle == null || refunded.contains(id) || voidedCredit.contains(id)) {
+            if (settle == null || refunded.contains(id) || blockedCredit.contains(id)) {
                 continue;
             }
             LocalDate orderBiz = consumptionDates.getOrDefault(id, orderBizDateOf(orderById.get(id), settle));

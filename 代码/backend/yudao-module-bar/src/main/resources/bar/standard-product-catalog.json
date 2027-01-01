@@ -1,0 +1,109 @@
+{
+  "version": "1.6.0-default",
+  "note": "1Kb 酒吧收银系统预置标准商品库（可替换位置：直接覆盖本文件，或通过配置 bar.standard-catalog.file / 环境变量 BARPOS_STANDARD_CATALOG_FILE 指定自定义 JSON 路径即可一键替换，无需改代码）。priceFen/costPriceFen 单位为分；storagePolicy: 0=不可存 1=仅整支 2=全部可存；stationId: 1=吧台 2=厨房 3=前厅。",
+  "categories": [
+    {
+      "code": "beer",
+      "name": "啤酒",
+      "sort": 10,
+      "items": [
+        { "code": "beer_bud_alu", "name": "百威铝瓶", "unitName": "支", "priceFen": 4800, "costPriceFen": 1600, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "热销" },
+        { "code": "beer_bud_ice", "name": "百威冰啤", "unitName": "支", "priceFen": 3800, "costPriceFen": 1100, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "经典" },
+        { "code": "beer_corona", "name": "科罗娜", "unitName": "支", "priceFen": 4200, "costPriceFen": 1300, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "热销" },
+        { "code": "beer_heineken", "name": "喜力星银", "unitName": "支", "priceFen": 4000, "costPriceFen": 1200, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "畅饮" },
+        { "code": "beer_1664_blanc", "name": "1664白啤", "unitName": "支", "priceFen": 4500, "costPriceFen": 1500, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "果香" },
+        { "code": "beer_hoegaarden", "name": "福佳白啤", "unitName": "支", "priceFen": 4500, "costPriceFen": 1400, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "精酿" },
+        { "code": "beer_tsingtao", "name": "青岛纯生", "unitName": "支", "priceFen": 3200, "costPriceFen": 900, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "畅饮" },
+        { "code": "beer_asahi", "name": "朝日超爽", "unitName": "支", "priceFen": 3800, "costPriceFen": 1200, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "清爽" },
+        { "code": "beer_craft_ipa", "name": "美式精酿IPA", "unitName": "杯", "priceFen": 5800, "costPriceFen": 1800, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "鲜打" }
+      ]
+    },
+    {
+      "code": "whisky",
+      "name": "威士忌",
+      "sort": 20,
+      "items": [
+        { "code": "whisky_macallan12", "name": "麦卡伦12年双桶", "unitName": "瓶", "priceFen": 138000, "costPriceFen": 62000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "单一麦芽" },
+        { "code": "whisky_jw_black", "name": "尊尼获加黑牌", "unitName": "瓶", "priceFen": 58000, "costPriceFen": 21000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "经典" },
+        { "code": "whisky_chivas12", "name": "芝华士12年", "unitName": "瓶", "priceFen": 58000, "costPriceFen": 22000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "调和" },
+        { "code": "whisky_jack", "name": "杰克丹尼黑标", "unitName": "瓶", "priceFen": 52000, "costPriceFen": 18000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "热销" },
+        { "code": "whisky_ballantine12", "name": "百龄坛12年", "unitName": "瓶", "priceFen": 56000, "costPriceFen": 20000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "经典" },
+        { "code": "whisky_glenfiddich12", "name": "格兰菲迪12年", "unitName": "瓶", "priceFen": 88000, "costPriceFen": 35000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "单一麦芽" },
+        { "code": "whisky_yamazaki12", "name": "山崎12年", "unitName": "瓶", "priceFen": 268000, "costPriceFen": 145000, "storagePolicy": 2, "storageDays": 365, "stationId": 1, "tags": "日威" },
+        { "code": "whisky_jager", "name": "野格力娇酒", "unitName": "瓶", "priceFen": 48000, "costPriceFen": 14000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "派对" }
+      ]
+    },
+    {
+      "code": "spirits",
+      "name": "白兰地 / 洋酒",
+      "sort": 30,
+      "items": [
+        { "code": "spirit_hennessy_vsop", "name": "轩尼诗VSOP", "unitName": "瓶", "priceFen": 118000, "costPriceFen": 48000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "干邑" },
+        { "code": "spirit_hennessy_xo", "name": "轩尼诗XO", "unitName": "瓶", "priceFen": 328000, "costPriceFen": 168000, "storagePolicy": 2, "storageDays": 365, "stationId": 1, "tags": "高端" },
+        { "code": "spirit_martell_noblige", "name": "马爹利名士", "unitName": "瓶", "priceFen": 118000, "costPriceFen": 49000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "干邑" },
+        { "code": "spirit_martell_cordon", "name": "马爹利蓝带", "unitName": "瓶", "priceFen": 298000, "costPriceFen": 152000, "storagePolicy": 2, "storageDays": 365, "stationId": 1, "tags": "高端" },
+        { "code": "spirit_remy_vsop", "name": "人头马VSOP", "unitName": "瓶", "priceFen": 108000, "costPriceFen": 44000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "干邑" },
+        { "code": "spirit_greygoose", "name": "灰雁伏特加", "unitName": "瓶", "priceFen": 78000, "costPriceFen": 28000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "烈酒" },
+        { "code": "spirit_tanqueray", "name": "添加利金酒", "unitName": "瓶", "priceFen": 52000, "costPriceFen": 16000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "金酒" },
+        { "code": "spirit_patron_silver", "name": "培恩银龙舌兰", "unitName": "瓶", "priceFen": 98000, "costPriceFen": 38000, "storagePolicy": 2, "storageDays": 180, "stationId": 1, "tags": "龙舌兰" }
+      ]
+    },
+    {
+      "code": "wine",
+      "name": "香槟 / 葡萄酒",
+      "sort": 40,
+      "items": [
+        { "code": "wine_moet", "name": "酩悦香槟", "unitName": "瓶", "priceFen": 128000, "costPriceFen": 48000, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "氛围" },
+        { "code": "wine_ace_gold", "name": "黑桃A黄金香槟", "unitName": "瓶", "priceFen": 688000, "costPriceFen": 280000, "storagePolicy": 1, "storageDays": 180, "stationId": 1, "tags": "神龙" },
+        { "code": "wine_perrier", "name": "巴黎之花香槟", "unitName": "瓶", "priceFen": 138000, "costPriceFen": 52000, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "香槟" },
+        { "code": "wine_penfolds389", "name": "奔富Bin389", "unitName": "瓶", "priceFen": 128000, "costPriceFen": 56000, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "干红" },
+        { "code": "wine_penfolds_rawson", "name": "奔富洛神山庄", "unitName": "瓶", "priceFen": 32800, "costPriceFen": 9800, "storagePolicy": 1, "storageDays": 90, "stationId": 1, "tags": "干红" },
+        { "code": "wine_moscato", "name": "意大利莫斯卡托甜白", "unitName": "瓶", "priceFen": 36800, "costPriceFen": 11000, "storagePolicy": 1, "storageDays": 60, "stationId": 1, "tags": "微醺" }
+      ]
+    },
+    {
+      "code": "cocktail",
+      "name": "鸡尾酒 / 特调",
+      "sort": 50,
+      "items": [
+        { "code": "cock_gt", "name": "金汤力", "unitName": "杯", "priceFen": 6800, "costPriceFen": 1500, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "经典" },
+        { "code": "cock_mojito", "name": "莫吉托", "unitName": "杯", "priceFen": 7200, "costPriceFen": 1600, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "清爽" },
+        { "code": "cock_longisland", "name": "长岛冰茶", "unitName": "杯", "priceFen": 8800, "costPriceFen": 2200, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "高酒精度" },
+        { "code": "cock_negroni", "name": "尼格罗尼", "unitName": "杯", "priceFen": 7800, "costPriceFen": 2000, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "苦甜" },
+        { "code": "cock_whiskysour", "name": "威士忌酸", "unitName": "杯", "priceFen": 7800, "costPriceFen": 1900, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "经典" },
+        { "code": "cock_cosmo", "name": "大都会", "unitName": "杯", "priceFen": 7200, "costPriceFen": 1700, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "酸甜" },
+        { "code": "cock_cubalibre", "name": "自由古巴", "unitName": "杯", "priceFen": 6800, "costPriceFen": 1500, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "畅饮" },
+        { "code": "cock_sunrise", "name": "日出龙舌兰", "unitName": "杯", "priceFen": 7200, "costPriceFen": 1700, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "果香" }
+      ]
+    },
+    {
+      "code": "soft",
+      "name": "软饮 / 辅料",
+      "sort": 60,
+      "items": [
+        { "code": "soft_tonic", "name": "怡泉汤力水", "unitName": "瓶", "priceFen": 2000, "costPriceFen": 400, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "调酒辅料" },
+        { "code": "soft_soda", "name": "屈臣氏苏打水", "unitName": "听", "priceFen": 2000, "costPriceFen": 400, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "调酒辅料" },
+        { "code": "soft_coke", "name": "可口可乐", "unitName": "瓶", "priceFen": 1800, "costPriceFen": 300, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "软饮" },
+        { "code": "soft_sprite", "name": "雪碧", "unitName": "瓶", "priceFen": 1800, "costPriceFen": 300, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "软饮" },
+        { "code": "soft_redbull", "name": "红牛", "unitName": "罐", "priceFen": 2800, "costPriceFen": 600, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "配野格" },
+        { "code": "soft_evian", "name": "依云矿泉水", "unitName": "瓶", "priceFen": 2800, "costPriceFen": 700, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "矿泉水" },
+        { "code": "soft_oj", "name": "鲜榨橙汁", "unitName": "扎", "priceFen": 6800, "costPriceFen": 1800, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "无酒精" },
+        { "code": "soft_greentea", "name": "绿茶", "unitName": "瓶", "priceFen": 2000, "costPriceFen": 400, "storagePolicy": 0, "storageDays": null, "stationId": 1, "tags": "配洋酒" }
+      ]
+    },
+    {
+      "code": "snack",
+      "name": "果盘 / 小食",
+      "sort": 70,
+      "items": [
+        { "code": "snack_fruit_lg", "name": "豪华时令果盘", "unitName": "份", "priceFen": 16800, "costPriceFen": 4500, "storagePolicy": 0, "storageDays": null, "stationId": 2, "tags": "卡座必点" },
+        { "code": "snack_nuts", "name": "精选干果拼盘", "unitName": "份", "priceFen": 6800, "costPriceFen": 2000, "storagePolicy": 0, "storageDays": null, "stationId": 2, "tags": "下酒" },
+        { "code": "snack_edamame", "name": "椒盐毛豆", "unitName": "份", "priceFen": 3800, "costPriceFen": 900, "storagePolicy": 0, "storageDays": null, "stationId": 2, "tags": "经典" },
+        { "code": "snack_fries", "name": "黑松露美式薯条", "unitName": "份", "priceFen": 4800, "costPriceFen": 1200, "storagePolicy": 0, "storageDays": null, "stationId": 2, "tags": "热销" },
+        { "code": "snack_popcorn", "name": "香辣鸡米花", "unitName": "份", "priceFen": 4800, "costPriceFen": 1300, "storagePolicy": 0, "storageDays": null, "stationId": 2, "tags": "炸物" },
+        { "code": "snack_sausage", "name": "德式烤肠拼盘", "unitName": "份", "priceFen": 6800, "costPriceFen": 2200, "storagePolicy": 0, "storageDays": null, "stationId": 2, "tags": "硬菜" },
+        { "code": "snack_peanut", "name": "话梅花生", "unitName": "份", "priceFen": 3200, "costPriceFen": 800, "storagePolicy": 0, "storageDays": null, "stationId": 2, "tags": "佐酒" }
+      ]
+    }
+  ]
+}

@@ -509,17 +509,18 @@ test('7) 坑(b) + Slice 2 挂账耦合回归：三路组合支付 + 并发幂等
   }), CREDIT_SIGN_CAP_EXCEEDED, '在途6000+6000 > 10000 应超额拦截')
   assert.equal(ok(await get(creditStaff, '/bar/shop/me'), '拦截后在途不变').perms.creditInFlight, 6000)
 
-  // (3) 用 Slice 3 自定义方式「组合刷卡」回款 -> 原子释放挂账额度回 0 + 并入脉冲 otherRev + 记录方式名
+  // (3) 用 Slice 3 自定义方式「组合刷卡」回款 -> 原子释放挂账额度回 0 + 严守 v1.6.0 #18 挂账回款不计当日营业实收 + 挂账状况记录方式名与金额
   const pulseBeforeRepay = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '回款前 pulse')
   ok(await post(A, '/bar/pay/credit-repay', {
     id: tabId1, method: 90, payMethodId: mixPmId, requestId: rid(),
   }), '自定义方式回款 ¥60')
   assert.equal(ok(await get(creditStaff, '/bar/shop/me'), '回款后在途应归 0').perms.creditInFlight, 0)
   const pulseAfterRepay = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '回款后 pulse')
-  assert.equal(pulseAfterRepay.otherRev - pulseBeforeRepay.otherRev, 6000, '自定义方式回款应并入今日 otherRev +6000')
-  const tabs = ok(await get(A, '/bar/pay/credit-list'), '查签单账本')
+  assert.equal(pulseAfterRepay.otherRev - pulseBeforeRepay.otherRev, 0, 'v1.6.0 #18 挂账回款不进入当日营业实收 otherRev')
+  const tabs = ok(await get(A, '/bar/pay/credit-list'), '查挂账列表')
   const repaidRow = tabs.find((x) => x.id === tabId1)
   assert.equal(repaidRow.settled, true)
+  assert.equal(repaidRow.repaidAmount, 6000)
   assert.equal(repaidRow.repaidPayMethodId, mixPmId)
   assert.equal(repaidRow.repaidPayMethodName, '组合刷卡', '回款记录应展示真实自定义方式名')
 
@@ -557,7 +558,9 @@ test('7) 坑(b) + Slice 2 挂账耦合回归：三路组合支付 + 并发幂等
   assert.equal(repayFail.length, 5, `其余5路应为 CREDIT_NOT_UNPAID`)
   assert.equal(ok(await get(creditStaff, '/bar/shop/me'), '并发回款后在途严格为0').perms.creditInFlight, 0)
   const pulseAfterRaceRepay = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '并发回款后 pulse')
-  assert.equal(pulseAfterRaceRepay.otherRev - pulseBeforeRaceRepay.otherRev, 6000, '6路并发回款 otherRev 仅增量 6000 分，零重复入账')
+  assert.equal(pulseAfterRaceRepay.otherRev - pulseBeforeRaceRepay.otherRev, 0, 'v1.6.0 #18 6路并发回款不进入当日营业实收 otherRev，且仅1路入挂账状况')
+  const raceDet = ok(await get(A, '/bar/pay/credit-detail', { id: raceTabId }), '查并发回款流水')
+  assert.equal(raceDet.logs.filter((l) => l.action === 1).length, 1, '6路并发回款只允许生成 1 条回款登记流水')
 })
 
 test('8) L3 双红队 P0/P1 专项回归（单笔转单拆支付快照/已开台扫码前检/预收冻结核算/不计实收禁充卡/团购不计实收对账）', async () => {

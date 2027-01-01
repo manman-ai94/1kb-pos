@@ -60,7 +60,11 @@ public class BarOnboardingController {
     @PostMapping("/menu-preview")
     @Operation(summary = "AI 拍纸质酒单/粘贴文本解析预览（Java BigDecimal 精确转分并标红异常价）")
     public CommonResult<BarAiOnboardingVisionService.MenuPreviewResult> menuPreview(@RequestBody MenuPreviewReq req) {
-        permService.requireAdmin();
+        BarPermService.Perms p = permService.current();
+        if (p == null || p.isReadOnly() || !permService.canModule("goods")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .exception(cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "商品AI导入");
+        }
         return success(onboardingService.previewMenu(
                 TenantContextHolder.getRequiredTenantId(),
                 req == null ? null : req.getRawText(),
@@ -70,7 +74,11 @@ public class BarOnboardingController {
     @PostMapping("/menu-confirm")
     @Operation(summary = "老板核对确认后单事务一键导入酒单（同名商品跳过不覆盖，拦截异常价）")
     public CommonResult<BarOnboardingService.MenuImportResult> menuConfirm(@Valid @RequestBody MenuConfirmReq req) {
-        permService.requireAdmin();
+        BarPermService.Perms p = permService.current();
+        if (p == null || p.isReadOnly() || !permService.canModule("goods")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .exception(cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "商品AI导入");
+        }
         return success(onboardingService.confirmMenuImport(TenantContextHolder.getRequiredTenantId(), req.getItems()));
     }
 

@@ -84,13 +84,13 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
                                                        @Param("to") LocalDate to,
                                                        @Param("tenantId") Long tenantId);
 
-    /** 1.0.0 Batch 1（1A 防跳码）：按租户 + 营业日汇总通过支付通道入账的实收净额（收款减退款，调用方须包在 TenantUtils.executeIgnore 内） */
+    /** 1.0.0 Batch 1（1A 防跳码）+ 1.6.0 L3 P1-1：按租户 + 营业日汇总通过支付通道入账的实收净额（订单/扫码储值/挂账线上回款，排除 SaaS 订阅） */
     @Select("<script>"
             + "SELECT t.tenant_id, DATE(DATE_SUB(t.done_at, INTERVAL 6 HOUR)) AS biz_date, "
             + "SUM(CASE WHEN t.kind = 1 AND t.status = 1 THEN t.amount "
             + "         WHEN t.kind = 2 AND t.status IN (11, 12) THEN -t.amount ELSE 0 END) AS channel_net_fen "
             + "FROM bar_pay_channel_txn t "
-            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.status IN (1, 11, 12) "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2, 4) AND t.status IN (1, 11, 12) "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
             + "AND t.done_at &gt;= #{fromAt} AND t.done_at &lt; #{toAt} "
             + "<if test='tenantId != null'> AND t.tenant_id = #{tenantId} </if> "
@@ -101,7 +101,7 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
                                                           @Param("tenantId") Long tenantId,
                                                           @Param("includeMock") boolean includeMock);
 
-    /** 1.0.0 Batch 2 & 3 共用：按租户统计指定时间窗内真实通道净实收（订单+扫码储值，扣退款，剔除 SaaS 订阅与 mock，调用方须包在 TenantUtils.executeIgnore 内） */
+    /** 1.0.0 Batch 2 & 3 共用 + 1.6.0 L3 P1-1：按租户统计指定时间窗内真实通道净实收（订单+扫码储值+挂账线上回款，扣退款，剔除 SaaS 订阅与 mock） */
     @Select("<script>"
             + "SELECT t.tenant_id, t.channel, "
             + "SUM(CASE WHEN t.kind = 1 AND t.status = 1 THEN t.amount ELSE 0 END) AS gross_fen, "
@@ -109,7 +109,7 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
             + "SUM(CASE WHEN t.biz_scene = 2 AND t.kind = 1 AND t.status = 1 THEN t.amount "
             + "         WHEN t.biz_scene = 2 AND t.kind = 2 AND t.status IN (11, 12) THEN -t.amount ELSE 0 END) AS member_topup_net_fen "
             + "FROM bar_pay_channel_txn t "
-            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.status IN (1, 11, 12) "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2, 4) AND t.status IN (1, 11, 12) "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
             + "AND t.done_at &gt;= #{fromAt} AND t.done_at &lt; #{toAt} "
             + "<if test='tenantId != null'> AND t.tenant_id = #{tenantId} </if> "
@@ -127,7 +127,7 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
             + "SUM(CASE WHEN t.kind = 2 AND t.status IN (11, 12) THEN t.amount ELSE 0 END) AS refund_fen "
             + "FROM bar_pay_channel_txn t "
             + "INNER JOIN bar_agent_bind b ON b.tenant_id = t.tenant_id AND b.deleted = 0 "
-            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.status IN (1, 11, 12) "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2, 4) AND t.status IN (1, 11, 12) "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
             + "AND t.done_at &gt;= GREATEST(#{fromAt}, b.bound_at) "
             + "AND t.done_at &lt; #{toAt} "
@@ -144,7 +144,7 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
             + "SELECT t.tenant_id, MAX(t.done_at) AS last_paid_at "
             + "FROM bar_pay_channel_txn t "
             + "INNER JOIN bar_agent_bind b ON b.tenant_id = t.tenant_id AND b.deleted = 0 "
-            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.kind = 1 AND t.status = 1 "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2, 4) AND t.kind = 1 AND t.status = 1 "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
             + "AND t.done_at &gt;= GREATEST(#{sinceAt}, b.bound_at) "
             + "AND t.tenant_id IN <foreach collection='tenantIds' item='tid' open='(' separator=',' close=')'>#{tid}</foreach> "

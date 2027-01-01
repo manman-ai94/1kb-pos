@@ -24,6 +24,8 @@ public class BarStaffOpLogDO extends BaseDO {
     public static final String ACT_REFUND = "REFUND";
     public static final String ACT_STAFF_PERM = "STAFF_PERM";
     public static final String ACT_STOCK = "STOCK";
+    public static final String ACT_CREDIT_REPAY = "CREDIT_REPAY";
+    public static final String ACT_MENU = "MENU";
 
     @TableId
     private Long id;

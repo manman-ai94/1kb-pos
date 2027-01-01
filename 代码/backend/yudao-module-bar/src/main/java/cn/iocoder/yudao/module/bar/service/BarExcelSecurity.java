@@ -1,15 +1,17 @@
 package cn.iocoder.yudao.module.bar.service;
 
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipFile;
+import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Enumeration;
 import java.util.Locale;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.EXCEL_FILE_INVALID;
@@ -58,14 +60,15 @@ public final class BarExcelSecurity {
         if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B || bytes[2] != 0x03 || bytes[3] != 0x04) {
             throw exception(EXCEL_FILE_INVALID, "文件内容不是合法的 .xlsx 压缩包");
         }
-        // ZIP 炸弹与路径穿越检查
+        // ZIP 炸弹与路径穿越检查（使用 Commons Compress ZipFile 读中央目录，兼容 Apache Fesod/POI/Excel/WPS/Numbers 带 data-descriptor 的标准 .xlsx）
         int entries = 0;
         long totalUncompressed = 0L;
         boolean hasWorkbookXml = false;
         byte[] buf = new byte[8192];
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bytes))) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
+        try (ZipFile zf = ZipFile.builder().setSeekableByteChannel(new SeekableInMemoryByteChannel(bytes)).get()) {
+            Enumeration<ZipArchiveEntry> en = zf.getEntries();
+            while (en.hasMoreElements()) {
+                ZipArchiveEntry entry = en.nextElement();
                 entries++;
                 if (entries > MAX_ZIP_ENTRIES) {
                     throw exception(EXCEL_FILE_INVALID, "压缩包条目过多，疑似异常文件");
@@ -74,29 +77,33 @@ public final class BarExcelSecurity {
                 if (ename != null && (ename.contains("..") || ename.startsWith("/") || ename.contains("\\"))) {
                     throw exception(EXCEL_FILE_INVALID, "压缩包路径非法");
                 }
+                if (entry.isDirectory()) {
+                    continue;
+                }
                 String lowerName = ename == null ? "" : ename.toLowerCase(Locale.ROOT);
                 boolean isXml = lowerName.endsWith(".xml") || lowerName.endsWith(".rels");
                 if (lowerName.endsWith("workbook.xml")) {
                     hasWorkbookXml = true;
                 }
                 java.io.ByteArrayOutputStream xmlBuf = isXml ? new java.io.ByteArrayOutputStream() : null;
-                int n;
-                while ((n = zis.read(buf)) > 0) {
-                    totalUncompressed += n;
-                    if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
-                        throw exception(EXCEL_FILE_INVALID, "表格解压体积过大（上限 30 MB）");
-                    }
-                    if (xmlBuf != null) {
-                        xmlBuf.write(buf, 0, n);
+                try (InputStream eis = zf.getInputStream(entry)) {
+                    int n;
+                    while ((n = eis.read(buf)) != -1) {
+                        if (n == 0) {
+                            continue;
+                        }
+                        totalUncompressed += n;
+                        if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
+                            throw exception(EXCEL_FILE_INVALID, "表格解压体积过大（上限 30 MB）");
+                        }
+                        if (xmlBuf != null) {
+                            xmlBuf.write(buf, 0, n);
+                        }
                     }
                 }
-                if (xmlBuf != null) {
-                    String upper = xmlBuf.toString(StandardCharsets.UTF_8).toUpperCase(Locale.ROOT);
-                    if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
-                        throw exception(EXCEL_FILE_INVALID, "表格包含禁用 XML 实体声明");
-                    }
+                if (xmlBuf != null && containsForbiddenXmlDecl(xmlBuf.toByteArray())) {
+                    throw exception(EXCEL_FILE_INVALID, "表格包含禁用 XML 实体声明");
                 }
-                zis.closeEntry();
             }
         } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
             throw se;
@@ -107,6 +114,27 @@ public final class BarExcelSecurity {
             throw exception(EXCEL_FILE_INVALID, "缺少标准 Excel 工作簿结构");
         }
         return bytes;
+    }
+
+    /** 1.6.0 L3 P1-5：兼容 UTF-8 / UTF-16LE / UTF-16BE / UTF-32 的禁用 DOCTYPE / ENTITY 声明检测 */
+    private static boolean containsForbiddenXmlDecl(byte[] raw) {
+        if (raw == null || raw.length == 0) {
+            return false;
+        }
+        String utf8Upper = new String(raw, StandardCharsets.UTF_8).toUpperCase(Locale.ROOT);
+        if (utf8Upper.contains("<!DOCTYPE") || utf8Upper.contains("<!ENTITY")) {
+            return true;
+        }
+        // 剔除所有 0x00 字节（UTF-16LE/BE 与 UTF-32LE/BE 中的 ASCII 字符间补零）再按 ISO-8859-1 检测
+        byte[] stripped = new byte[raw.length];
+        int len = 0;
+        for (byte b : raw) {
+            if (b != 0) {
+                stripped[len++] = b;
+            }
+        }
+        String asciiUpper = new String(stripped, 0, len, StandardCharsets.ISO_8859_1).toUpperCase(Locale.ROOT);
+        return asciiUpper.contains("<!DOCTYPE") || asciiUpper.contains("<!ENTITY");
     }
 
     /** 清洗控制字符，并对公式注入危险前缀（= + - @ \t \r）做单引号安全转义 */

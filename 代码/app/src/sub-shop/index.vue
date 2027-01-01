@@ -313,9 +313,13 @@ onShow(() => {
     leaveBack()
     return
   }
+  const wasMounted = mounted.value
   mounted.value = true
   shopNav.pageMounted = true
   shopNav.pageActive = true
+  if (wasMounted && myScreen.value === 'shop_menu') {
+    loadShopMenu()
+  }
 })
 
 onHide(() => {

@@ -70,7 +70,7 @@ public class BarCatalogService {
     private BarStaffOpLogService opLogService;
 
     /** 1.1.0 L3 P1-5 & 1.4.0 #18 (Helium P2-NEW-1)：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径（遵守显式白名单） */
-    private boolean canSeeCostPrice() {
+    boolean canSeeCostPrice() {
         if (cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
             return false;
         }
@@ -86,7 +86,7 @@ public class BarCatalogService {
     }
 
     /** 1.1.2 Helium P1-1 & 1.4.0 #18 (Helium P2-NEW-1)：成本进价写权限与只读看账严格拆离（排除 canSeeBooks 与平台只读，遵守显式白名单） */
-    private boolean canEditCostPrice() {
+    boolean canEditCostPrice() {
         if (cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
             return false;
         }

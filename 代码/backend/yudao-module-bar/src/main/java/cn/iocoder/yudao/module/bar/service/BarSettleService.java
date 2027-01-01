@@ -127,8 +127,8 @@ public class BarSettleService {
         s.setPerfThresholdFen(Math.max(0, nz(order.getPerfThresholdFen())));
         s.setPerfThresholdMkt(!Boolean.FALSE.equals(order.getPerfThresholdMkt()));
         s.setPerfThresholdWaiter(!Boolean.FALSE.equals(order.getPerfThresholdWaiter()));
-        // 6.2：这张单上有签了没回款的钱，这一条先不算数（单数、业绩、提成），回款那天另记一条
-        s.setCreditPending(order.getCreditAmount() != null && order.getCreditAmount() > 0);
+        // 1.6.0 #18（老板拍板 A2）：签单下单当天即算业绩与提成，不随挂账回款/审核/反审/撤销变动，不再置 creditPending=true 也不再在回款日补插第二条 settle
+        s.setCreditPending(false);
         s.setDiscountRate(rate);
         s.setReduceAmount(reduce);
         s.setWipeZero(wipe);
@@ -208,6 +208,17 @@ public class BarSettleService {
         settleMapper.insert(s);
         // 1.6.0 #16：结账不再实时生成 XS 库存单，保留 stockSnapshotJson 快照，由当日日结按门店参数统一汇总生成
         return s;
+    }
+
+    /** 1.6.0 #18：原位全退作废未回款签单时，标记对应结清快照为 credit_pending=true，原子归零作废签单的业绩/单数/优惠且不双扣同单现金退款 */
+    public void markCreditVoidedInTx(Long settleId) {
+        if (settleId == null) {
+            return;
+        }
+        settleMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getId, settleId)
+                .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                .set(BarOrderSettleDO::getCreditPending, true));
     }
 
     /**

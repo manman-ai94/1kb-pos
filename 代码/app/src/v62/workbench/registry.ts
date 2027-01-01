@@ -104,7 +104,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'rpt_order', group: 'report', name: '订单报表', desc: '按营业日回溯全部结清与退款单', icon: 'rpt_order', live: true, staff: false },
   { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因、月度限额与金额', icon: 'rpt_gift', live: true, staff: false },
   { id: 'ai_copilot', group: 'report', name: 'AI副驾驶', desc: '智能叫回熟客、查账异动与建议', icon: 'ai_copilot', live: false, staff: false, accent: true },
-  { id: 'credit_tabs', group: 'report', name: '签单未回', desc: '查看待回款签单台账并登记回款入账', icon: 'member_txn', live: true, staff: false, liveOnly: true },
+  { id: 'credit_tabs', group: 'report', name: '挂账状况', desc: '查看挂账统计与订单明细，支持回款、审核、反审与原路撤销', icon: 'member_txn', live: true, staff: false, liveOnly: true },
   // 员工 (5；v1.4.0 #17 新增员工审批直达入口)
   { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '工号、部门归属、月度赠额与操作日志', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'staff_apply', group: 'staff', name: '员工审批', desc: '审核员工自助注册申请并支持批量通过/拒绝', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true, liveOnly: true },

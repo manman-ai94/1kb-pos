@@ -420,7 +420,19 @@ export async function refreshCredit() {
   const gen = sessionGen()
   const list = await Api.getCreditList()
   if (seq !== creditSeq || gen !== sessionGen()) return
-  state.creditTabs = list.map((c) => ({ id: 'c' + c.id, _id: c.id, signer: c.signer, table: c.tableNo, amt: yuan(c.amount), time: md(c.signedAt), note: c.note || '台面签单', settled: c.settled }))
+  state.creditTabs = list.map((c) => ({
+    id: 'c' + c.id,
+    _id: c.id,
+    signer: c.signer,
+    table: c.tableNo,
+    amt: yuan(c.amount),
+    repaidAmt: yuan(c.repaidAmount != null ? c.repaidAmount : (c.settled ? c.amount : 0)),
+    repaidMethodName: c.repaidPayMethodName || '',
+    auditStatus: c.auditStatus || 0,
+    time: md(c.signedAt),
+    note: c.note || '台面签单',
+    settled: c.settled,
+  }))
 }
 export let boardSeqAll = 0
 let booksSeq = 0

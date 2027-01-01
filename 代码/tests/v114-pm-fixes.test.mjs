@@ -318,9 +318,13 @@ test('4) Helium L3 红队回归：P0-1 并发结账零死锁 + P0-2 签单回款
     requestId: rid(),
   }), '全额签单结清')
   assert.ok(tabId > 0, '签单应返回签单编号')
-  ok(await post(A, '/bar/pay/credit-repay', { id: tabId, method: 3, requestId: rid() }), '签单现金回款')
-  ok(await post(A, '/bar/order/reopen', { orderId: cOrd }), '已回款签单反结账')
-  ok(await post(A, '/bar/pay/settle', { orderId: cOrd }), '反结后重结')
+  ok(await post(A, '/bar/pay/credit-repay', { id: tabId, method: 3, requestId: rid() }), '签单现金回款（进入待审核，不计盲盘现金）')
+  ok(await post(A, '/bar/pay/credit-audit', { id: tabId, requestId: rid() }), '审核通过')
+  fail(await post(A, '/bar/order/reopen', { orderId: cOrd }), '已回款挂账单严禁直接反结账（须先反审并撤销回款）')
+  ok(await post(A, '/bar/pay/credit-unaudit', { id: tabId, reason: '反审后撤销重结', requestId: rid() }), '反审')
+  ok(await post(A, '/bar/pay/credit-repay-revoke', { id: tabId, reason: '撤销回款以便反结账', requestId: rid() }), '撤销回款恢复未回款')
+  ok(await post(A, '/bar/order/reopen', { orderId: cOrd }), '撤销回款后反结账（自动撤签）')
+  ok(await post(A, '/bar/pay/pay', { orderId: cOrd, method: 3, amount: cInfo.remaining, clearTable: true, requestId: rid() }), '反结后现金重结')
 
   const concCash = concOrders.reduce((s, c) => s + c.amt, 0) + cInfo.remaining
   ok(await post(A, '/bar/shift/close', { shiftId: shift4, cashCounted: concCash }), '关班S4')

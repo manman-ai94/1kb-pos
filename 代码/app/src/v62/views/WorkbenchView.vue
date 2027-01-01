@@ -672,7 +672,7 @@ async function pickUnpaidCancel(mins: number) {
                 data-qa="wb-credit"
                 @click="openCreditTabsModal()"
               >
-                <text class="wb-books-lbl">签单未回 ›</text>
+                <text class="wb-books-lbl">挂账状况 ›</text>
                 <text class="font-mono-num wb-books-val" :class="unpaidCredit > 0 ? 'wb-val-red' : 'wb-val-plat'">{{ fmtMacro(unpaidCredit) }}</text>
               </view>
             </view>

@@ -1565,7 +1565,11 @@ public class BarExcelService {
             moduleService.require(BarModules.WINE);
         }
         BarPermService.Perms p = permService.current();
-        if (p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks()) {
+        if (p == null) {
+            throw exception(PERM_DENIED, "导表与数据导出(" + bizLabel(biz) + ")");
+        }
+        if (p.isOwner() || p.isCanSeeBooks()
+                || (BIZ_MENU.equals(biz) ? permService.canModule("goods") : p.isCanAdmin())) {
             return;
         }
         throw exception(PERM_DENIED, "导表与数据导出(" + bizLabel(biz) + ")");
@@ -1581,7 +1585,11 @@ public class BarExcelService {
         if (BIZ_WINE.equals(biz)) {
             moduleService.require(BarModules.WINE);
         }
-        if (!permService.canAdmin()) {
+        BarPermService.Perms p = permService.current();
+        boolean allowed = BIZ_MENU.equals(biz)
+                ? (p != null && !p.isReadOnly() && permService.canModule("goods"))
+                : permService.canAdmin();
+        if (!allowed) {
             throw exception(PERM_DENIED, "批量迁店导入(" + bizLabel(biz) + ")");
         }
     }

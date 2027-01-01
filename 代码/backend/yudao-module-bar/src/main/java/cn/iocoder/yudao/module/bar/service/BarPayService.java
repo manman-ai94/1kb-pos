@@ -291,6 +291,9 @@ public class BarPayService {
     @org.springframework.context.annotation.Lazy
     private BarOrderService orderService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarCreditStatusService creditStatusService;
+    @Resource
     private Environment environment;
     /** 退款之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
     @Resource
@@ -1970,6 +1973,10 @@ public class BarPayService {
             if (settled && orderService.isHistoricalOrder(order, null)) {
                 throw exception(ORDER_HISTORY_REFUND_FORBIDDEN);
             }
+            // 1.6.0 L3 P0-1 / P1-2：含已回款挂账的订单严禁在未反审撤销挂账回款前执行单笔或整单退款
+            if (settled && hasRepaidCredit(orderId)) {
+                throw exception(CREDIT_REPAID_ORDER_LOCKED);
+            }
             payMethodService.requireRefundAllowed(payment);
             if (isScan(payment.getMethod()) && !shopSettingService.allowChannelRefund()) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭微信/支付宝原路退款");
@@ -3251,6 +3258,10 @@ public class BarPayService {
         }
         // 1.6.0 #17：当前营业日之前日期的历史订单严禁整单退款（调通道退款前前置硬拦截）
         checkNotHistoricalOrderForRefund(peek);
+        // 1.6.0 L3 P0-1：含已回款挂账的订单严禁在未反审撤销回款前调外部通道退款（防止通道真钱先退、本地回滚劈叉）
+        if (hasRepaidCredit(orderId)) {
+            throw exception(CREDIT_REPAID_ORDER_LOCKED);
+        }
         if (why.length() > REASON_MAX) {
             throw exception(PAY_CHANNEL_REFUND_REASON);
         }
@@ -3290,6 +3301,9 @@ public class BarPayService {
                 throw exception(INPLACE_NOT_SETTLED);
             }
             checkNotHistoricalOrderForRefund(order);
+            if (hasRepaidCredit(orderId)) {
+                throw exception(CREDIT_REPAID_ORDER_LOCKED);
+            }
             checkWholeOrderRefundHooks(order);
             for (BarPaymentDO p : channelPays) {
                 int left = p.getAmount() - nz(p.getRefundedAmount());
@@ -3338,6 +3352,14 @@ public class BarPayService {
             }
             if (order.getStatus() != BarOrderDO.STATUS_PAID) {
                 throw exception(INPLACE_NOT_SETTLED);
+            }
+            // 1.6.0 #18 + L3 P0-1：若订单含有已回款挂账，必须先在「挂账状况」反审并撤销原路退回后再原位全退；
+            // 若外部支付通道已真实退回（channelAlreadyRefunded=true，极小并发窗口内出现回款），严禁回滚本地其余退款导致账实劈叉
+            if (hasRepaidCredit(orderId)) {
+                if (!channelAlreadyRefunded) {
+                    throw exception(CREDIT_REPAID_ORDER_LOCKED);
+                }
+                log.error("[refundAll][并发挂账回款告警] 订单 {} 支付通道已真退但窗口期内出现挂账回款，跳过回滚保障本地其余退款入账，请人工核查挂账状况", orderId);
             }
             // 1.3.0 Slice 2：在调用 refund() 拿 bar_shift 之前先锁定未回款签单，严守 bar_order -> bar_credit_tab -> bar_shift -> bar_staff 锁序防死锁
             List<BarCreditTabDO> lockedUnpaidCredits = nz(order.getCreditAmount()) > 0
@@ -3399,7 +3421,8 @@ public class BarPayService {
             if (nz(order.getVoucherDiscountAmount()) > 0) {
                 memberCouponService.releaseVouchersOfOrder(orderId);
             }
-            // 这张单上签了还没回款的，一起作废（单子都冲回了，不用再回款），并原子释放经手员工在途挂账额度
+            // 这张单上签了还没回款的，一起作废（单子都冲回了，不用再回款），并原子释放经手员工在途挂账额度；
+            // 1.6.0 #18：同步将本单当前结清记录标为 credit_pending=true，彻底扣清作废签单业绩且不双扣同单现金退款（见 BarStatsService.refundTargets）
             if (nz(order.getCreditAmount()) > 0) {
                 TreeMap<Long, Integer> releaseByUser = new TreeMap<>();
                 for (BarCreditTabDO tab : lockedUnpaidCredits) {
@@ -3411,6 +3434,10 @@ public class BarPayService {
                     if (affected == 1 && holderId != null && nz(tab.getAmount()) > 0) {
                         releaseByUser.merge(holderId, nz(tab.getAmount()), Math::addExact);
                     }
+                }
+                BarOrderSettleDO creditSettle = settleService.latestSettle(orderId);
+                if (creditSettle != null && !Boolean.TRUE.equals(creditSettle.getCreditPending())) {
+                    settleService.markCreditVoidedInTx(creditSettle.getId());
                 }
                 orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                         .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, 0));
@@ -3502,7 +3529,7 @@ public class BarPayService {
             if (nz(order.getRefundAmount()) > 0) {
                 throw exception(INPLACE_METHOD_REFUNDED);
             }
-            if (nz(order.getCreditAmount()) > 0) {
+            if (nz(order.getCreditAmount()) > 0 || hasActiveCredit(orderId)) {
                 throw exception(INPLACE_METHOD_INVALID);
             }
             BarPaymentDO payment = requirePayment(paymentId);
@@ -4836,8 +4863,13 @@ public class BarPayService {
                 .eq(BarRefundDO::getAfterSettle, true)) > 0) {
             throw exception(REOPEN_HAS_REFUND);
         }
+        if (creditMapper.selectCount(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getOrderId, targetOrderId)
+                .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_REPAID)) > 0) {
+            throw exception(CREDIT_REPAID_ORDER_LOCKED);
+        }
         BarOrderSettleDO settle = settleService.latestSettle(targetOrderId);
-        if (settle == null || !Boolean.TRUE.equals(settle.getCreditPending())) {
+        if (settle == null) {
             throw exception(CREDIT_NOT_UNPAID);
         }
         // 1.6.0 L3 Helium P0-4 / Carbon P0-2 & Helium P1-A：严格先拿 shiftLock.hold 再比对 held.bizDate()（杜绝无班 Gap S ↔ EOD Lock 死锁）
@@ -4918,105 +4950,14 @@ public class BarPayService {
         return out;
     }
 
-    /**
-     * 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）在那张单上补一笔真的收款，今天的实收、这一班的账就多了这笔钱。
-     * 要交班权限（管钱的人）。扫码的现在是直接记到账（没有通道）；接上真支付通道以后，微信、支付宝的回款要走通道的收款码。
-     */
-    @Transactional(rollbackFor = Exception.class)
+    /** 1.6.0 #18：签单回款统一委派 BarCreditStatusService（进入待审核、不计当日营业实收、不计盲盘现金、不改签单当日业绩） */
     public void repayCredit(Long tabId, Integer method, String requestId) {
-        repayCredit(tabId, method, null, requestId);
+        creditStatusService.repayCreditOffline(tabId, method, null, requestId);
     }
 
-    /** 1.3.0 Slice 3：签单回款支持自定义支付方式（保留 Slice 2 锁序与 credit_in_flight 原子释放） */
-    @Transactional(rollbackFor = Exception.class)
+    /** 1.6.0 #18：签单回款支持自定义支付方式，统一委派 BarCreditStatusService */
     public void repayCredit(Long tabId, Integer method, Long payMethodId, String requestId) {
-        BarCreditTabDO seen = tabId == null ? null : creditMapper.selectById(tabId);
-        if (seen == null) {
-            throw exception(CREDIT_NOT_EXISTS);
-        }
-        BarOrderDO order = lockOrder(seen.getOrderId());
-        // 0.6.10 必须用 FOR UPDATE 当前读锁住签单行：上面 selectById 建了 MVCC 快照，普通读看不到并发刚提交的回款/作废，会双倍入账或复活作废单
-        BarCreditTabDO tab = creditMapper.selectOne(new LambdaQueryWrapperX<BarCreditTabDO>()
-                .eq(BarCreditTabDO::getId, tabId).last("FOR UPDATE"));
-        if (tab == null) {
-            throw exception(CREDIT_NOT_EXISTS);
-        }
-        if (requestId != null) {
-            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
-            if (done != null) {
-                if (done.getId().equals(tab.getRepaidPaymentId())) {
-                    return;
-                }
-                throw exception(REQUEST_ID_REUSED);
-            }
-        }
-        if (tab.getStatus() != BarCreditTabDO.STATUS_UNPAID) {
-            throw exception(CREDIT_NOT_UNPAID);
-        }
-        cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodDO pm = payMethodService.resolveForCreditRepay(method, payMethodId);
-        int resolvedMethod = pm.getLegacyMethod() == null ? BarPaymentDO.METHOD_CUSTOM : pm.getLegacyMethod();
-        // 1.0.8 必改 16：正式真支付通道下（!fakePay）严禁微信/支付宝零资金直记实收核销签单，仅放行现金/自定义线下方式直核
-        if (!fakePay && isScan(resolvedMethod)) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException(
-                    "正式支付通道下签单回款仅支持现金或线下方式直核，微信/支付宝回款请走通道收款");
-        }
-        BarShiftLock.Held held = shiftLock.hold("签单回款");
-        LocalDateTime now = LocalDateTime.now();
-        BarPaymentDO payment = new BarPaymentDO();
-        payment.setOrderId(order.getId());
-        payment.setMethod(resolvedMethod);
-        payment.setPayMethodId(pm.getId());
-        payment.setPayMethodName(pm.getName());
-        payment.setCountInRev(!Boolean.FALSE.equals(pm.getCountInRev()));
-        payment.setPerfRatio(pm.getPerfRatio() == null ? 100 : pm.getPerfRatio());
-        payment.setAmount(tab.getAmount());
-        payment.setStatus(BarPaymentDO.STATUS_RECEIVED);
-        payment.setRemark("签单回款 · " + tab.getSigner());
-        payment.setClearTable(false);
-        payment.setReceivedBy(SecurityFrameworkUtils.getLoginUserId());
-        payment.setPaidAt(now);
-        payment.setShiftId(held.id());
-        payment.setBizDate(held.bizDate());
-        payment.setRequestId(requestId);
-        try {
-            paymentMapper.insert(payment);
-        } catch (DuplicateKeyException e) {
-            throw exception(REQUEST_ID_REUSED);
-        }
-        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                .eq(BarOrderDO::getId, order.getId())
-                .set(BarOrderDO::getPaidAmount, nz(order.getPaidAmount()) + tab.getAmount())
-                .set(BarOrderDO::getCreditAmount, Math.max(0, nz(order.getCreditAmount()) - tab.getAmount())));
-        order.setPaidAmount(nz(order.getPaidAmount()) + tab.getAmount());
-        order.setCreditAmount(Math.max(0, nz(order.getCreditAmount()) - tab.getAmount()));
-        // 6.2（2026-12-10，Gemini 验收第 3 项）：签的钱都回来了，这张单从今天起才算数：
-        // 另记一条结清记录（营业日、班次是回款这一刻的），单数、业绩、提成都算在今天。签单那天记的那一条带着"没回款"的标记，一直不算
-        if (order.getCreditAmount() == 0 && Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus())) {
-            // 1.1.0 Batch 3：签单回款补记结算行不重复快照/扣减库存（签单消费当日已扣）
-            settleService.record(order, held, now, false);
-        }
-        // 1.3.0 Slice 2：以 WHERE id=? AND status=0 原子更新签单状态（影响行数=1 才释放额度，杜绝重复扣减）
-        int affected = creditMapper.update(null, new LambdaUpdateWrapper<BarCreditTabDO>()
-                .eq(BarCreditTabDO::getId, tabId)
-                .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
-                .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_REPAID)
-                .set(BarCreditTabDO::getRepaidPaymentId, payment.getId())
-                .set(BarCreditTabDO::getRepaidMethod, resolvedMethod)
-                .set(BarCreditTabDO::getRepaidPayMethodId, pm.getId())
-                .set(BarCreditTabDO::getRepaidPayMethodName, pm.getName())
-                .set(BarCreditTabDO::getRepaidBy, SecurityFrameworkUtils.getLoginUserId())
-                .set(BarCreditTabDO::getRepaidAt, now));
-        if (affected != 1) {
-            throw exception(CREDIT_NOT_UNPAID);
-        }
-        Long holderId = tab.getCreditStaffId() != null ? tab.getCreditStaffId() : tab.getSignedBy();
-        if (holderId != null && nz(tab.getAmount()) > 0) {
-            releaseCreditInFlight(Map.of(holderId, nz(tab.getAmount())));
-        }
-        if (order.getReservePhone() != null && order.getReservePhone().trim().matches("1\\d{10}")) {
-            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_CREDIT_REPAY, order.getReservePhone().trim(),
-                    "您 " + order.getTableNo() + " 桌签单已回款结清 ¥" + String.format("%.2f", tab.getAmount() / 100.0) + "，感谢惠顾。", tabId);
-        }
+        creditStatusService.repayCreditOffline(tabId, method, payMethodId, requestId);
     }
 
     /**
@@ -5108,6 +5049,37 @@ public class BarPayService {
             creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
                             .in(BarCreditTabDO::getOrderId, chunk).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID))
                     .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        }
+        return out;
+    }
+
+    /** 1.6.0 L3 P0-1 / P1-2：订单是否存在已回款挂账（须先反审并撤销回款后再执行退款或反结账） */
+    private boolean hasRepaidCredit(Long orderId) {
+        return orderId != null && creditMapper.selectCount(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getOrderId, orderId)
+                .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_REPAID)) > 0;
+    }
+
+    /** 1.6.0 L3 P1-5：订单是否存在有效挂账（未回款或已回款），原位修改支付方式禁止触碰含签单的混合单 */
+    private boolean hasActiveCredit(Long orderId) {
+        return orderId != null && creditMapper.selectCount(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getOrderId, orderId)
+                .in(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID, BarCreditTabDO.STATUS_REPAID)) > 0;
+    }
+
+    /** 1.6.0 L3 P0-1：批量查询订单是否含有已回款挂账（STATUS_REPAID），供订单列表精准置灰整单退款与复台按钮 */
+    public Map<Long, Integer> repaidCreditOf(Collection<Long> orderIds) {
+        Map<Long, Integer> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        List<Long> clean = orderIds.stream().filter(id -> id != null && id > 0).distinct().toList();
+        for (int i = 0; i < clean.size(); i += 500) {
+            List<Long> chunk = clean.subList(i, Math.min(clean.size(), i + 500));
+            creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                            .in(BarCreditTabDO::getOrderId, chunk)
+                            .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_REPAID))
+                    .forEach(t -> out.merge(t.getOrderId(), nz(t.getAmount()), Integer::sum));
         }
         return out;
     }

@@ -46,7 +46,7 @@ before(async () => {
 })
 after(async () => { await ctx.cleanup() })
 
-test('签单：这张单结清，实收、渠道、现金、单数、业绩都不变；回款那一刻才算进实收、单数和业绩', async () => {
+test('签单：结清当日即算单数与业绩，不入实收与盲盘；回款独立记入挂账状况，不进当日营业实收与交班现金', async () => {
   const id = await openWith(jie, 2)                      // ¥136
   ok(await post(jie, '/bar/pay/pay', { orderId: id, method: CASH, amount: 3600, requestId: rid() }), '先收 36 现金')
   const [rev0, rep0, n0, perf0] = [await received(), await shiftRep(), await counted(), await perf()]
@@ -57,24 +57,26 @@ test('签单：这张单结清，实收、渠道、现金、单数、业绩都�
   const i = await info(jie, id)
   assert.deepEqual([i.status, i.payable, i.paid, i.credit, i.remaining], [1, 13600, 3600, 10000, 0], '结清了：收到 36，签了 100')
   assert.equal(await received(), rev0, '签单不算实收')
-  assert.deepEqual([await counted(), await perf()], [n0, perf0], '签单没回款：不算单数、不算业绩')
+  assert.deepEqual([await counted(), await perf()], [n0 + 1, perf0 + 13600], 'v1.6.0 #18 签单下单当天即算单数与整单业绩')
   assert.deepEqual([(await shiftRep()).cash, (await shiftRep()).received], [rep0.cash, rep0.received], '交班单的现金、实收不变')
   const t = (await tabs()).find((x) => x.id === tabId)
   assert.deepEqual([t.signer, t.amount, t.note, t.settled, t.signedByName, t.creditStaffId], ['王总', 10000, '接待朋友', false, '阿杰', wang.userId])
   const row = ok(await get(A, '/bar/order/closed-list'), '今日订单').find((r) => r.id === id)
   assert.deepEqual([row.payAmount, row.credit, row.methods], [13600, 10000, [CASH]])
   assert.deepEqual(ok(await get(jie, '/bar/pay/credit-signers'), '签过单的人'), ['王总'])
-  // 回款：店员不行，店主行
+  // 回款：店员不行，店主行（v1.6.0 #18：挂账回款不入当日营业实收、不入交班单、不改业绩）
   assert.notEqual((await post(jie, '/bar/pay/credit-repay', { id: tabId, method: WX, requestId: rid() })).code, 0, '阿杰没有交班权限')
   ok(await post(A, '/bar/pay/credit-repay', { id: tabId, method: WX, requestId: rid() }), '微信回款')
-  assert.equal(await received(), rev0 + 10000, '回款并入今天的实收')
-  assert.deepEqual([await counted(), await perf()], [n0 + 1, perf0 + 13600], '回款这一刻：单数加一，整张单的业绩算进来')
+  assert.equal(await received(), rev0, 'v1.6.0 #18 挂账回款绝不并入今天营业实收')
+  assert.deepEqual([await counted(), await perf()], [n0 + 1, perf0 + 13600], 'v1.6.0 #18 回款不重算单数与业绩')
   const rows = ok(await get(A, '/bar/order/closed-list'), '今日订单').filter((r) => r.id === id && r.kind === 'settle')
-  assert.deepEqual(rows.map((r) => [r.credit, r.creditRepaid]), [[0, false]], '同一天签了又回了款：今日订单里只留回款那一行，不重复')
-  assert.equal((await shiftRep()).wechat, rep0.wechat + 10000, '交班单微信多了 100')
+  assert.deepEqual(rows.map((r) => [r.credit, r.creditRepaid]), [[10000, true]], '今日订单单行展示原签单额与已回款标记，不重复')
+  assert.equal((await shiftRep()).wechat, rep0.wechat, 'v1.6.0 #18 挂账回款不进交班单微信')
   const j = await info(A, id)
   assert.deepEqual([j.status, j.paid, j.credit], [1, 13600, 0])
-  assert.equal((await tabs()).find((x) => x.id === tabId).settled, true)
+  const tabAfter = (await tabs()).find((x) => x.id === tabId)
+  assert.equal(tabAfter.settled, true)
+  assert.equal(tabAfter.repaidAmount, 10000)
   assert.equal((await post(A, '/bar/pay/credit-repay', { id: tabId, method: WX, requestId: rid() })).code, 1100033005, '回过款的不能再回')
 })
 
@@ -121,7 +123,10 @@ test('回款能选现金、支付宝：钱记在选的那种方式上；签了�
   ok(await post(A, '/bar/pay/credit-repay', { id: ta, method: CASH, requestId: rid() }), '现金回款')
   ok(await post(A, '/bar/pay/credit-repay', { id: tb, method: ALI, requestId: rid() }), '支付宝回款')
   const rep1 = await shiftRep()
-  assert.deepEqual([rep1.cash - rep0.cash, rep1.alipay - rep0.alipay, rep1.wechat - rep0.wechat], [6800, 6800, 0])
+  assert.deepEqual([rep1.cash - rep0.cash, rep1.alipay - rep0.alipay, rep1.wechat - rep0.wechat], [0, 0, 0], 'v1.6.0 #18 挂账回款绝不计入交班现金与实收')
+  const curTabs = await tabs()
+  assert.equal(curTabs.find((x) => x.id === ta).repaidMethod, CASH)
+  assert.equal(curTabs.find((x) => x.id === tb).repaidMethod, ALI)
   assert.equal((await post(A, '/bar/pay/credit-repay', { id: ta, method: 4, requestId: rid() })).code !== 0, true, '团购券不是回款方式')
 })
 

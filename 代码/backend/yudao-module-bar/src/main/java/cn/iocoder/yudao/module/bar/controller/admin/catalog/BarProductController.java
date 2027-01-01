@@ -39,6 +39,8 @@ public class BarProductController {
     private cn.iocoder.yudao.module.bar.service.BarPermService permService;
     @Resource
     private BarPhotoService photoService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarStandardCatalogService standardCatalogService;
 
     @PostMapping("/create")
     @Operation(summary = "新增商品")
@@ -123,6 +125,21 @@ public class BarProductController {
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         catalogService.deleteProduct(id);
         return success(true);
+    }
+
+    @GetMapping("/standard-catalog")
+    @Operation(summary = "1.6.0 #12 获取系统预置标准酒吧商品库（自动标注本店已存在同名商品）")
+    @PreAuthorize("@barPermService.canModule('goods')")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarStandardCatalogService.CatalogResp> standardCatalog() {
+        return success(standardCatalogService.getCatalogForCurrentShop());
+    }
+
+    @PostMapping("/standard-catalog/import")
+    @Operation(summary = "1.6.0 #12 从标准商品库勾选一键导入商品（自动建分类、跳过同名不覆盖）")
+    @PreAuthorize("@barPermService.canModule('goods')")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarStandardCatalogService.ImportResp> importStandardCatalog(
+            @Valid @RequestBody cn.iocoder.yudao.module.bar.service.BarStandardCatalogService.ImportReq reqVO) {
+        return success(standardCatalogService.importSelected(reqVO));
     }
 
     @GetMapping("/get")

@@ -123,6 +123,9 @@ public class BarPayChannelService implements BarPayChannelHook {
     @Lazy
     private BarMemberService memberService;
     @Resource
+    @Lazy
+    private BarCreditStatusService creditStatusService;
+    @Resource
     private BarLiveService liveService;
     @Resource
     private TenantService tenantService;
@@ -394,6 +397,127 @@ public class BarPayChannelService implements BarPayChannelHook {
         out.setCodeContent(result.codeContent());
         out.setParams(result.params() == null ? Map.of() : result.params());
         return out;
+    }
+
+    /**
+     * 1.6.0 #18：挂账状况线上微信/支付宝通道回款下单（biz_scene=4, payment_id=0）。
+     * 到账后由 fulfillCreditRepayIntent 原子记入 bar_credit_tab(待审核) 与 bar_credit_repay_log，
+     * 绝不写 bar_payment，确保绝不计入当日营业实收与盲盘现金；撤销时走 refundChannelIntentByTxnNo 原路退回。
+     */
+    public OrderResult createCreditRepayOrder(Long tabId, Long orderId, int amountFen, Integer method, String metaJson, String requestId) {
+        requireNoTx();
+        Long tenantId = TenantContextHolder.getTenantId();
+        BarPayChannel.RouteContext route = routeService.resolveForShop(tenantId, BarPayMerchantRouteDO.SCENE_POS_QR);
+        BarPayChannel ch = find(route.channelCode());
+        if (ch == null) {
+            throw exception(PAY_CHANNEL_UNKNOWN);
+        }
+        String rawRid = (requestId == null || requestId.isBlank()) ? null : ("cr-" + requestId.trim());
+        String rid = rawRid == null ? null : (rawRid.length() <= 64 ? rawRid : ("crh-" + BarExcelSecurity.sha256Hex(rawRid).substring(0, 60)));
+        BarPayChannelTxnDO txn = null;
+        boolean newlyInserted = false;
+        if (rid != null) {
+            txn = txnMapper.selectOne(new LambdaQueryWrapperX<BarPayChannelTxnDO>()
+                    .eq(BarPayChannelTxnDO::getKind, BarPayChannelTxnDO.KIND_PAY)
+                    .eq(BarPayChannelTxnDO::getIntentReqOnce, rid)
+                    .last("LIMIT 1"));
+        }
+        if (txn == null) {
+            ch.requireReady(route);
+            txn = new BarPayChannelTxnDO();
+            txn.setKind(BarPayChannelTxnDO.KIND_PAY);
+            txn.setTxnNo(newNo("P"));
+            txn.setChannel(ch.code());
+            txn.setConfigKey(route.safeConfigKey());
+            txn.setSubMchId(route.subMchId());
+            txn.setChannelAppId(route.channelAppId());
+            txn.setBizScene(BarPayChannelTxnDO.BIZ_CREDIT_REPAY);
+            txn.setOrderId(orderId == null ? 0L : orderId);
+            txn.setPaymentId(0L);
+            txn.setPayOnce(null);
+            txn.setAmount(amountFen);
+            txn.setStatus(BarPayChannelTxnDO.PAY_PENDING);
+            txn.setRequestId(rid);
+            txn.setIntentReqOnce(rid);
+            txn.setNextQueryAt(LocalDateTime.now().plusSeconds(QUERY_BACKOFF_SECONDS[0]));
+            txn.setQueryCount(0);
+            txn.setGuestMeta(metaJson);
+            txn.setOrphanRefundStatus(BarPayChannelTxnDO.ORPHAN_REFUND_NONE);
+            try {
+                txnMapper.insert(txn);
+                newlyInserted = true;
+            } catch (DuplicateKeyException e) {
+                if (rid == null) throw e;
+                txn = txnMapper.selectOne(new LambdaQueryWrapperX<BarPayChannelTxnDO>()
+                        .eq(BarPayChannelTxnDO::getKind, BarPayChannelTxnDO.KIND_PAY)
+                        .eq(BarPayChannelTxnDO::getIntentReqOnce, rid)
+                        .last("LIMIT 1"));
+                if (txn == null) throw e;
+            }
+        }
+        if (!newlyInserted) {
+            if (!Objects.equals(txn.getAmount(), amountFen)
+                    || !Integer.valueOf(BarPayChannelTxnDO.BIZ_CREDIT_REPAY).equals(txn.getBizScene())
+                    || !Objects.equals(txn.getGuestMeta(), metaJson)) {
+                throw exception(REQUEST_ID_REUSED);
+            }
+            if (txn.getStatus() != BarPayChannelTxnDO.PAY_PENDING) {
+                throw exception(PAYMENT_NOT_PENDING);
+            }
+        }
+        BarPayChannel.CreateResult result = null;
+        boolean expired = txn.getPayloadExpireAt() != null && txn.getPayloadExpireAt().isBefore(LocalDateTime.now());
+        if (!expired) {
+            result = readPayload(txn.getPayload());
+        } else if (txn.getPayload() != null) {
+            throw exception(PAY_PAYLOAD_MISMATCH);
+        }
+        if (result == null) {
+            BarPayChannel chSnap = find(txn.getChannel());
+            if (chSnap == null) throw exception(PAY_CHANNEL_UNKNOWN);
+            int payMethod = (method != null && isScan(method)) ? method : BarPaymentDO.METHOD_WECHAT;
+            result = chSnap.createOrder(new BarPayChannel.CreateReq(
+                    txn.getTxnNo(), txn.getAmount(), orderId == null ? 0L : orderId, "挂账回款", payMethod, null, routeOf(txn)));
+            String payload = writePayload(result);
+            if (payload != null) {
+                txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                        .eq(BarPayChannelTxnDO::getId, txn.getId())
+                        .isNull(BarPayChannelTxnDO::getPayload)
+                        .set(BarPayChannelTxnDO::getPayload, payload)
+                        .set(BarPayChannelTxnDO::getPayloadExpireAt, LocalDateTime.now().plusMinutes(PAYLOAD_TTL_MINUTES)));
+            }
+        }
+        OrderResult out = new OrderResult();
+        out.setChannel(txn.getChannel());
+        out.setSubMchId(txn.getSubMchId());
+        out.setPayNo(txn.getTxnNo());
+        out.setAmount(txn.getAmount());
+        out.setKind(result.kind());
+        out.setCodeContent(result.codeContent());
+        out.setParams(result.params() == null ? Map.of() : result.params());
+        return out;
+    }
+
+    /** 根据通道流水主键查商户侧流水号（供挂账回款撤销记录退款流水号） */
+    public String txnNoOf(Long txnId) {
+        if (txnId == null) return null;
+        BarPayChannelTxnDO row = txnMapper.selectById(txnId);
+        return row == null ? null : row.getTxnNo();
+    }
+
+    /** 1.6.0 L3 P0-2：幂等重放（ticket.txnId()==null）时二次确认存在已记账退款流水并回传其流水号（fail-closed） */
+    public String recordedRefundTxnNoOf(String payTxnNo, String requestId) {
+        if (payTxnNo == null || payTxnNo.isBlank() || requestId == null || requestId.isBlank()) {
+            return null;
+        }
+        String rid = cut(requestId.trim(), 64);
+        BarPayChannelTxnDO row = txnMapper.selectOne(new LambdaQueryWrapperX<BarPayChannelTxnDO>()
+                .eq(BarPayChannelTxnDO::getPayTxnNo, payTxnNo)
+                .eq(BarPayChannelTxnDO::getKind, BarPayChannelTxnDO.KIND_REFUND)
+                .eq(BarPayChannelTxnDO::getRequestId, rid)
+                .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_RECORDED)
+                .last("LIMIT 1"));
+        return row == null ? null : row.getTxnNo();
     }
 
     /**
@@ -826,6 +950,12 @@ public class BarPayChannelService implements BarPayChannelHook {
             fulfillMemberTopupIntent(ch, txn, guestMeta, tradeNo, method, tenantId, impersonate);
             return;
         }
+        // 1.6.0 #18：门店线上通道挂账回款到账回调（biz_scene=4）
+        if (Integer.valueOf(BarPayChannelTxnDO.BIZ_CREDIT_REPAY).equals(txn.getBizScene())
+                && (txn.getPaymentId() == null || txn.getPaymentId() == 0L)) {
+            fulfillCreditRepayIntent(ch, txn, guestMeta, tradeNo, method, tenantId, impersonate);
+            return;
+        }
         // 1.0.0 Batch 1（Helium P0-#3）：跨桌赠酒独立意图到账回调 —— 直到钱真到账才原子写入受赠桌，未付绝不锁死受赠桌
         if (guestMeta != null && "gift_intent".equals(textOf(guestMeta, "kind"))
                 && (txn.getPaymentId() == null || txn.getPaymentId() == 0L)) {
@@ -1021,6 +1151,87 @@ public class BarPayChannelService implements BarPayChannelHook {
                     .set(BarPayChannelTxnDO::getChannelTradeNo, tradeNo)
                     .set(BarPayChannelTxnDO::getNextQueryAt, null)
                     .set(BarPayChannelTxnDO::getNote, cut("扫码储值到账但入卡失败：" + e.getMessage() + "。待原路退回", 200)));
+        }
+    }
+
+    /** 1.6.0 #18：线上通道挂账回款到账单事务原子履约（入待审核、不写 bar_payment） */
+    private void fulfillCreditRepayIntent(BarPayChannel ch, BarPayChannelTxnDO txn, JsonNode meta, String tradeNo,
+                                          Integer method, Long tenantId, HttpServletRequest impersonate) {
+        Long txnId = txn.getId();
+        if (meta == null) {
+            return;
+        }
+        Long tabId = meta.has("tabId") && !meta.get("tabId").isNull() ? meta.get("tabId").asLong() : null;
+        int payMethod = (method != null && isScan(method)) ? method
+                : (meta.has("method") ? meta.get("method").asInt(BarPaymentDO.METHOD_WECHAT) : BarPaymentDO.METHOD_WECHAT);
+        Long payMethodId = meta.has("payMethodId") && !meta.get("payMethodId").isNull() ? meta.get("payMethodId").asLong() : null;
+        String payMethodName = textOf(meta, "payMethodName");
+        Long operatorId = meta.has("operatorId") && !meta.get("operatorId").isNull() ? meta.get("operatorId").asLong() : null;
+        Runnable work = () -> cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            txTemplate.executeWithoutResult(tx -> {
+                BarPayChannelTxnDO cur = txnMapper.selectById(txnId);
+                if (cur == null || cur.getStatus() == BarPayChannelTxnDO.PAY_PAID || cur.getStatus() == BarPayChannelTxnDO.PAY_ORPHAN) {
+                    return;
+                }
+                Runnable markPaid = () -> {
+                    int rows = txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                            .eq(BarPayChannelTxnDO::getId, txnId)
+                            .in(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PENDING, BarPayChannelTxnDO.PAY_CLOSED)
+                            .set(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PAID)
+                            .set(BarPayChannelTxnDO::getChannelTradeNo, tradeNo)
+                            .set(BarPayChannelTxnDO::getDoneAt, LocalDateTime.now())
+                            .set(BarPayChannelTxnDO::getNextQueryAt, null)
+                            .set(BarPayChannelTxnDO::getNote, null));
+                    if (rows != 1) {
+                        throw new IllegalStateException("挂账回款流水 " + txnId + " 状态变化");
+                    }
+                };
+                creditStatusService.confirmChannelRepay(tabId, cur.getTxnNo(), cur.getAmount(), cur.getOrderId(),
+                        payMethod, payMethodId, payMethodName, operatorId, markPaid);
+            });
+            return null;
+        });
+        try {
+            if (operatorId != null) {
+                asUser(operatorId, tenantId, impersonate, work);
+            } else {
+                work.run();
+            }
+        } catch (ServiceException e) {
+            BarPayChannelTxnDO now = txnMapper.selectById(txnId);
+            if (now != null && now.getStatus() == BarPayChannelTxnDO.PAY_PAID) return;
+            boolean terminal = TERMINAL_ORPHAN_CODES.contains(e.getCode())
+                    || CREDIT_NOT_EXISTS.getCode().equals(e.getCode())
+                    || CREDIT_NOT_UNPAID.getCode().equals(e.getCode())
+                    || PAY_CHANNEL_AMOUNT_MISMATCH.getCode().equals(e.getCode());
+            if (!terminal) throw e;
+            int rows = txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                    .eq(BarPayChannelTxnDO::getId, txnId)
+                    .in(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PENDING, BarPayChannelTxnDO.PAY_CLOSED)
+                    .set(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_ORPHAN)
+                    .set(BarPayChannelTxnDO::getChannelTradeNo, tradeNo)
+                    .set(BarPayChannelTxnDO::getNextQueryAt, null)
+                    .set(BarPayChannelTxnDO::getNote, cut("挂账回款到账但本地入账失败：" + e.getMessage() + "。待原路退回", 200)));
+            if (rows == 1) {
+                log.error("[支付通道 {}] 挂账回款流水 {}（tabId={}）通道到账 {} 分，本地入账失败：{}。已标孤儿单并触发告警",
+                        ch.code(), txnId, tabId, txn.getAmount(), e.getMessage());
+                if (mcpWebhookService != null) {
+                    Long shopTid = TenantContextHolder.getTenantId();
+                    Map<String, Object> ev = new LinkedHashMap<>();
+                    ev.put("payTxnId", txnId);
+                    ev.put("txnNo", txn.getTxnNo());
+                    ev.put("bizScene", BarPayChannelTxnDO.BIZ_CREDIT_REPAY);
+                    ev.put("tabId", tabId);
+                    ev.put("shopTenantId", shopTid);
+                    ev.put("channel", ch.code());
+                    ev.put("amountFen", txn.getAmount());
+                    ev.put("reason", e.getMessage());
+                    mcpWebhookService.dispatchEventAfterCommit(1L, "platform", "risk.orphan_payment", ev);
+                    if (shopTid != null && shopTid > 1L) {
+                        mcpWebhookService.dispatchEventAfterCommit(shopTid, "shop", "risk.orphan_payment", ev);
+                    }
+                }
+            }
         }
     }
 
@@ -1259,8 +1470,9 @@ public class BarPayChannelService implements BarPayChannelHook {
             closeAndCleanupAtomically(txn, q.channelTradeNo());
             return;
         }
-        // 仍为 PENDING：判断是否达到关单超时（客人端 10 分钟 / 收银端 30 分钟）
-        int timeoutMin = txn.getGuestMeta() != null ? GUEST_PAY_TIMEOUT_MINUTES : POS_PAY_TIMEOUT_MINUTES;
+        // 仍为 PENDING：判断是否达到关单超时（客人端 10 分钟 / 收银端与挂账回款 30 分钟）
+        boolean isCreditRepay = Integer.valueOf(BarPayChannelTxnDO.BIZ_CREDIT_REPAY).equals(txn.getBizScene());
+        int timeoutMin = (!isCreditRepay && txn.getGuestMeta() != null) ? GUEST_PAY_TIMEOUT_MINUTES : POS_PAY_TIMEOUT_MINUTES;
         LocalDateTime now = LocalDateTime.now();
         if (txn.getCreateTime() != null && txn.getCreateTime().plusMinutes(timeoutMin).isBefore(now)) {
             try {
@@ -1299,10 +1511,11 @@ public class BarPayChannelService implements BarPayChannelHook {
         }
         BarPayChannelTxnDO txn = txnMapper.selectById(txnId);
         boolean isMemberTopup = txn != null && Integer.valueOf(BarPayChannelTxnDO.BIZ_MEMBER_TOPUP).equals(txn.getBizScene());
+        boolean isCreditRepay = txn != null && Integer.valueOf(BarPayChannelTxnDO.BIZ_CREDIT_REPAY).equals(txn.getBizScene());
         boolean isGiftIntent = txn != null && Integer.valueOf(BarPayChannelTxnDO.BIZ_ORDER).equals(txn.getBizScene())
                 && (txn.getPaymentId() == null || txn.getPaymentId() == 0L);
         if (txn == null || !Integer.valueOf(BarPayChannelTxnDO.KIND_PAY).equals(txn.getKind())
-                || (!isMemberTopup && !isGiftIntent)) {
+                || (!isMemberTopup && !isCreditRepay && !isGiftIntent)) {
             throw exception(PAYMENT_NOT_EXISTS);
         }
         if (txn.getStatus() == BarPayChannelTxnDO.PAY_PENDING) {
@@ -1409,6 +1622,10 @@ public class BarPayChannelService implements BarPayChannelHook {
                         .eq(BarPayChannelTxnDO::getKind, BarPayChannelTxnDO.KIND_PAY)
                         .eq(BarPayChannelTxnDO::getOrphanRefundStatus, BarPayChannelTxnDO.ORPHAN_REFUND_ING)
                         .set(BarPayChannelTxnDO::getOrphanRefundStatus, BarPayChannelTxnDO.ORPHAN_REFUND_NONE)));
+            } else if (row.getKind() == BarPayChannelTxnDO.KIND_REFUND
+                    && Integer.valueOf(BarPayChannelTxnDO.BIZ_CREDIT_REPAY).equals(row.getBizScene())
+                    && row.getPayTxnNo() != null) {
+                creditStatusService.unfreezeChannelRevokeByTxn(row.getPayTxnNo(), row.getRequestId());
             }
             return;
         }

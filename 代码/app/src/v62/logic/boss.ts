@@ -3,7 +3,7 @@
 // 原型里拼 HTML 的那几段在 overlays/ExpenseDetailModal.vue、CreditTabsModal.vue、AuditModal.vue、ClosingPosterModal.vue。
 import * as L from '../live'
 import { live } from '../live'
-import { sessionGen } from '@/utils/session'
+import { sessionGen, view } from '@/utils/session'
 import { state, tmp, ui, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
 
 export function toggleBossFeatureWine(mid) {
@@ -32,7 +32,14 @@ export function saveFixedDaily() {
 }
 
 export function openCreditTabsModal() {
-  if (live.on) L.refreshCredit().catch(() => {});
+  if (live.on) {
+    if (!view.ownOrPhone) {
+      showToast('当前公用平板已锁定，请先在「我的」解锁');
+      return;
+    }
+    uni.navigateTo({ url: '/sub-report/credit/index' });
+    return;
+  }
   openOverlay('CreditTabsModal', {});
 }
 
@@ -41,8 +48,7 @@ export function settleCreditTab(cid) {
   const c = state.creditTabs.find(x => x.id === cid);
   if (!c || c.settled) return;
   c.settled = true;
-  adjustRevenue('wx', c.amt, 0);
-  showToast(`${c.signer} 签单 ${fmt(c.amt)} 已回款并入今日实收`);
+  showToast(`${c.signer} 签单 ${fmt(c.amt)} 已登记回款待审核（不计入今日实收）`);
   // 原型这里是 openCreditTabsModal(); renderApp(); 只为把开着的弹层再画一遍，这里弹层自己跟着变
 }
 

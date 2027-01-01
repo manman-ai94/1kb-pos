@@ -124,12 +124,18 @@ export interface CreditTab {
   note?: string | null
   /** 回款了 */
   settled: boolean
+  auditStatus?: number
   signedByName: string
   signedAt: number
+  repaidAmount?: number | null
   repaidMethod?: number | null
   repaidPayMethodId?: number | null
   repaidPayMethodName?: string | null
   repaidAt?: number | null
+  repaidBizDate?: string | null
+  auditedByName?: string | null
+  auditedAt?: number | null
+  channelRepay?: boolean
 }
 /** 1.4.0 #21 本店可选挂账签单员工 */
 export interface EligibleCreditStaff {

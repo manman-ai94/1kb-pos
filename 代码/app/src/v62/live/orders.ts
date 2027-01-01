@@ -1653,7 +1653,7 @@ export async function settleCreditTab(cid: string) {
     repayRid.done()
     markStale()
     await Promise.all([refreshCredit(), refreshBoard()])
-    showToast(`${c.signer} 签单 ${fmt(c.amt)} 已回款（${targetLabel}）· 并入今日账目`)
+    showToast(`${c.signer} 签单 ${fmt(c.amt)} 已登记回款（${targetLabel}）· 待审核`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) repayRid.done(); fail(e) } finally { live.busy = false }
 }
 

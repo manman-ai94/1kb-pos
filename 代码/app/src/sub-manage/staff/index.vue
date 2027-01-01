@@ -806,7 +806,7 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
       { id: 'rpt_discount', label: '优惠汇总' },
       { id: 'rpt_order', label: '订单报表' },
       { id: 'rpt_gift', label: '员工赠送' },
-      { id: 'credit_tabs', label: '签单未回' },
+      { id: 'credit_tabs', label: '挂账状况' },
     ],
   },
   {

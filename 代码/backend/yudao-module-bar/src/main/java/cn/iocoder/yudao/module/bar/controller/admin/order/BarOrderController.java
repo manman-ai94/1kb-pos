@@ -692,7 +692,8 @@ public class BarOrderController {
         Map<Long, List<BarPayService.MethodBreakdown>> breakdowns = payService.breakdownOf(oids);
         Map<Long, Integer> credits = payService.creditOf(oids);
         OrderPayContext closedPayCtx = loadOrderPayContext(oids, credits);
-        Map<Long, Integer> signed = payService.signedOf(records.stream().filter(r -> Boolean.TRUE.equals(r.getCreditPending())).map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Map<Long, Integer> signed = payService.signedOf(oids);
+        Map<Long, Integer> repaidCredits = payService.repaidCreditOf(oids);
         Map<Long, Integer> voidedCredits = payService.voidedCreditOf(oids);
         Map<Long, Integer> reserveKinds = orderService.reserveKinds(oids);
         Set<Long> wineOrders = wineService.orderIdsWithActiveWine(oids);
@@ -741,22 +742,23 @@ public class BarOrderController {
             vo.setOperatorName(r.getOperatedBy() == null ? null : userName(r.getOperatedBy(), names));
             vo.setClosedAt(r.getOperatedAt());
             vo.setPayAmount(r.getPayAmount());
-            boolean pending = Boolean.TRUE.equals(r.getCreditPending());
+            boolean isReopened = settle && reversed.contains(r.getId());
             int after = settle ? refunded.getOrDefault(r.getId(), 0) : 0;
-            int voided = settle && pending ? voidedCredits.getOrDefault(r.getOrderId(), 0) : 0;
+            int voided = (settle && !isReopened) ? voidedCredits.getOrDefault(r.getOrderId(), 0) : 0;
             vo.setRefundAmount(after);
             vo.setVoidedCredit(voided);
             vo.setAmount(settle ? Math.max(0, r.getPayAmount() - after - voided) : -r.getPayAmount());
-            boolean isReopened = settle && reversed.contains(r.getId());
             vo.setReopened(isReopened);
             vo.setMethods(methods.getOrDefault(r.getOrderId(), List.of()));
             List<String> rawMethodNames = new ArrayList<>(methodNames.getOrDefault(r.getOrderId(), List.of()));
-            // 签单那一刻记的那一行：credit 是当时签了多少（回没回款都是这个数，这一行的实收 = 应收 − 它）；
-            // 真回了款的才标 creditRepaid（原位全退作废了签单的不算已回款）。回款那天另记的那一行是真收到钱的，credit 是 0
+            // 1.6.0 #18：签单下单当天即算业绩（credit_pending=false）且回款不补第二条 settle；
+            // 用 signedOf / creditOf / repaidCreditOf / voidedCreditOf 精准展示签单额与是否已回款，同时兼容历史 pre-v1.6.0 两行模型
             int unpaid = credits.getOrDefault(r.getOrderId(), 0);
-            int creditAmt = !settle ? 0 : pending ? Math.max(unpaid, signed.getOrDefault(r.getOrderId(), 0)) : unpaid;
+            int signedAmt = signed.getOrDefault(r.getOrderId(), 0);
+            boolean hasRepaidCred = settle && !isReopened && repaidCredits.getOrDefault(r.getOrderId(), 0) > 0;
+            int creditAmt = !settle ? 0 : (isReopened ? 0 : Math.max(unpaid, signedAmt));
             vo.setCredit(creditAmt);
-            vo.setCreditRepaid(pending && !isReopened && unpaid == 0 && voided == 0);
+            vo.setCreditRepaid(hasRepaidCred && unpaid == 0 && voided == 0);
             // 1.5.0 #1 & Carbon P0-1：补齐结构化 payDetails、voucherOff 与纯代金券全退冲回识别（绝不计入实收或可退 methodBreakdown）
             int vOff = (settle && !isReopened) ? closedPayCtx.voucherOffOf(r.getOrderId()) : 0;
             int settledVOff = (settle && !isReopened && r.getVoucherOff() != null) ? Math.max(0, r.getVoucherOff()) : 0;
@@ -841,6 +843,8 @@ public class BarOrderController {
                 blockWhy = "已发生退款不可复台";
             } else if (!isCurBizDay) {
                 blockWhy = "历史营业日订单不可反结账";
+            } else if (hasRepaidCred) {
+                blockWhy = "挂账已回款，请先反审并撤销回款";
             } else if (!reopenable.contains(r.getOrderId())) {
                 blockWhy = "已跨班或无权限复台";
             } else {
@@ -856,6 +860,8 @@ public class BarOrderController {
                 refWhy = "已全退冲回";
             } else if (!isCurBizDay) {
                 refWhy = "历史营业日订单不可整单退款";
+            } else if (hasRepaidCred) {
+                refWhy = "挂账已回款，请先反审并撤销回款";
             } else if (!cpClosed.isOwner() && !cpClosed.isCanRefund()) {
                 refWhy = "无退款权限";
             } else {
