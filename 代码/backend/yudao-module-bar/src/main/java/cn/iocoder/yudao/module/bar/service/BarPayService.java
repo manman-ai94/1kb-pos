@@ -2461,6 +2461,8 @@ public class BarPayService {
         if (nz(order.getReduceAmount()) > afterRate) {
             throw exception(MEMBER_PRICE_LOCKED, "已设减免大于会员价后金额，请先调整减免");
         }
+        // Carbon P0-3：套用会员价/方案折扣致单点基数降低后，同步按 manualFloor 自动下调手动减免，守住岗位折扣底线
+        autoLower(order);
         // 1.5.0 Slice 1（Carbon P1-3）：启用/切换动态会员价导致应付变化时，重验门店代金券门槛与封顶额防满减套利与溢出吃新酒
         boolean voucherDropped = memberCouponService.recheckVouchersAfterChange(order);
         voucherFit.fit(order);
@@ -2503,8 +2505,22 @@ public class BarPayService {
             availG = bal.gift();
             deductMode = bal.deductMode();
         }
-        boolean cardConflict = cardId != null && order.getMemberPriceCardId() != null
-                && !order.getMemberPriceCardId().equals(cardId);
+        // Carbon P1-4：仅当另一张卡在本单已有真实扣款（非仅临时预绑）时才判卡冲突压零 maxPayable，消除 A→B 换卡 5 RTT 乒乓
+        boolean otherCardPaid = false;
+        if (cardId != null) {
+            List<BarPaymentDO> memPaysPre = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, orderId)
+                    .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+            for (BarPaymentDO mp : memPaysPre) {
+                if (nz(mp.getAmount()) - nz(mp.getRefundedAmount()) > 0
+                        && mp.getMemberCardId() != null && !mp.getMemberCardId().equals(cardId)) {
+                    otherCardPaid = true;
+                    break;
+                }
+            }
+        }
+        boolean cardConflict = otherCardPaid;
         int[] used = hook == null ? new int[]{0, 0} : hook.spendSplitOf(orderId);
         BarMemberPricingService.Buckets orderBuckets = memberPricingService.computeOrderBuckets(order, q);
         BarMemberPricingService.Buckets displayBuckets;
@@ -2561,11 +2577,73 @@ public class BarPayService {
             minP = plan.minPrincipal();
             maxP = plan.maxPrincipal();
         }
-        int potentialOff = order.getMemberPriceCardId() != null
-                ? nz(order.getMemberPriceOff())
-                : memberPricingService.previewPotentialMemberPriceOff(order);
+        BarMemberPricingService.CardDiscountPreview discPreview = cardId != null
+                ? memberPricingService.previewCardDiscount(order, cardId) : null;
+        int potentialOff = discPreview != null
+                ? discPreview.potentialOff()
+                : (order.getMemberPriceCardId() != null
+                        ? nz(order.getMemberPriceOff())
+                        : memberPricingService.previewPotentialMemberPriceOff(order));
+        boolean boundHere = cardId != null && cardId.equals(order.getMemberPriceCardId());
+        boolean wouldDropVoucher = false;
+        if (cardId != null && !boundHere && potentialOff > nz(order.getMemberPriceOff())) {
+            wouldDropVoucher = memberCouponService.wouldDropVoucherOnMemberDiscount(order, potentialOff);
+        }
+        boolean canToggleDiscount = true;
+        String discountLockedReason = null;
+        if (cardOff) {
+            canToggleDiscount = false;
+            discountLockedReason = "这张会员卡已停用";
+        } else if (!Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus()) && !BarSettleService.inReopen(order)) {
+            canToggleDiscount = false;
+            discountLockedReason = "当前订单状态不可切换会员折扣";
+        } else if (otherCardPaid) {
+            canToggleDiscount = false;
+            discountLockedReason = "本单已用其他会员卡扣款，请先退卡再切换会员折扣";
+        } else {
+            long paidItemCnt = itemMapper.selectCount(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, orderId)
+                    .eq(BarOrderItemDO::getPaidMark, true));
+            if (paidItemCnt > 0) {
+                canToggleDiscount = false;
+                discountLockedReason = "本单已有按品结清明细，暂不支持切换会员折扣";
+            } else {
+                long pendingCnt = paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .eq(BarPaymentDO::getOrderId, orderId)
+                        .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING));
+                if (pendingCnt > 0) {
+                    canToggleDiscount = false;
+                    discountLockedReason = "有一笔扫码在等客人支付，暂不可切换会员折扣";
+                } else if (cardId != null && !boundHere) {
+                    // Carbon P0-4 #1：0 余额空卡或全单 B3 禁卡品（无可扣额度且本单尚无卡付）不可通过扣款页勾选白嫖折扣
+                    if (maxPay <= 0 && (used[0] + used[1]) <= 0) {
+                        canToggleDiscount = false;
+                        discountLockedReason = overrideReject != null ? overrideReject
+                                : (!plan.valid() && plan.rejectReason() != null ? plan.rejectReason() : "当前会员卡无可扣额度，暂不可启用会员折扣");
+                    } else if (potentialOff > nz(order.getMemberPriceOff())) {
+                        // Carbon P1-4 + Helium P2-4：预检折后减免超限与已收超额，避免前端盲目发起必然失败的 apply-price
+                        int simNormal = Math.max(0, nz(order.getTotalAmount()) - nz(order.getGrouponAmount()) - potentialOff);
+                        int simAfterRate = BarGrouponMath.afterRate(simNormal, rateOf(order));
+                        if (nz(order.getReduceAmount()) > simAfterRate) {
+                            canToggleDiscount = false;
+                            discountLockedReason = "已设减免大于折后金额，请先调整减免";
+                        } else if (!BarSettleService.inReopen(order)) {
+                            int deltaOff = potentialOff - nz(order.getMemberPriceOff());
+                            int simDue = q.getNormalDue() - deltaOff;
+                            if (simDue < 0) {
+                                canToggleDiscount = false;
+                                discountLockedReason = "已收金额超过折后应付金额，请先退款";
+                            } else if (simDue == 0 && q.getPaid() > 0) {
+                                canToggleDiscount = false;
+                                discountLockedReason = "已收金额已覆盖折后应付，暂不可再套用折扣";
+                            }
+                        }
+                    }
+                }
+            }
+        }
         String rejectReason = cardOff ? "这张会员卡已停用"
-                : cardConflict ? "本单已绑定其他会员卡享会员价，请使用同一张卡扣款或先取消会员价"
+                : otherCardPaid ? "本单已用其他会员卡扣款，请先退卡再切换会员卡"
                 : overrideReject != null ? overrideReject
                 : (!plan.valid() ? plan.rejectReason() : null);
         MemberPayPreview out = new MemberPayPreview();
@@ -2591,6 +2669,26 @@ public class BarPayService {
         out.setMemberPriceCardId(order.getMemberPriceCardId());
         out.setCurrentMemberPriceOff(nz(order.getMemberPriceOff()));
         out.setPotentialMemberPriceOff(potentialOff);
+        out.setCanToggleMemberDiscount(canToggleDiscount);
+        out.setMemberDiscountLockedReason(discountLockedReason);
+        out.setWouldDropVoucher(wouldDropVoucher);
+        if (discPreview != null && discPreview.profile() != null) {
+            BarMemberPricingService.CardDiscountProfile prof = discPreview.profile();
+            out.setLevelCode(prof.levelCode());
+            out.setLevelName(prof.levelName());
+            out.setLevelDiscountMode(prof.discountMode());
+            out.setLevelDiscountRate(prof.discountMode() == cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO.DISCOUNT_MODE_PROMO
+                    ? (prof.schemePromoRate() == null ? 100 : prof.schemePromoRate())
+                    : prof.fixedDiscountRate());
+            out.setLevelPromoId(prof.schemePromoId());
+            out.setLevelPromoName(prof.schemePromoName());
+            out.setLevelPromoAvailable(prof.schemePromoAvailable());
+            out.setLevelPromoReason(prof.schemePromoReason());
+            out.setLevelPromoMatchedCount(discPreview.matchedCount());
+        } else {
+            out.setLevelDiscountMode(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO.DISCOUNT_MODE_RATE);
+            out.setLevelDiscountRate(100);
+        }
         out.setRejectReason(rejectReason);
         return out;
     }
@@ -5444,6 +5542,22 @@ public class BarPayService {
         private Long memberPriceCardId;
         private int currentMemberPriceOff;
         private int potentialMemberPriceOff;
+        /** 1.6.0 #14 会员等级折扣 / 方案折扣联动预览字段 */
+        private String levelCode;
+        private String levelName;
+        /** 0=固定会员折扣率 1=方案折扣(关联bar_promo) */
+        private int levelDiscountMode;
+        /** 生效折扣率（10..100，100 表示无折） */
+        private int levelDiscountRate;
+        private Long levelPromoId;
+        private String levelPromoName;
+        private boolean levelPromoAvailable;
+        private String levelPromoReason;
+        private int levelPromoMatchedCount;
+        private boolean canToggleMemberDiscount;
+        private String memberDiscountLockedReason;
+        /** Helium P1-5：若应用该卡会员折扣是否会导致已核销门店满减代金券失格被摘除 */
+        private boolean wouldDropVoucher;
         private String rejectReason;
     }
 

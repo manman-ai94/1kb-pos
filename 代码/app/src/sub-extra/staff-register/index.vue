@@ -2,6 +2,7 @@
 // 1.3.0 Slice 6B (#17)：员工自主注册页（独立分包 sub-extra，0 占主包）
 // 90/8/2 黑曜石视觉、避让右上角胶囊、0 svg / 0 Transition / 0 uni.showModal
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import {
   lookupShopByCode,
   sendStaffRegisterSms,
@@ -47,6 +48,18 @@ const verifiedCode = ref('')
 const depts = ref<ShopLookupOption[]>([])
 const positions = ref<ShopLookupOption[]>([])
 
+// 1.6.0 #19：职位注册码扫码锁岗/锁部门态（验签通过后锁定企业号与职位，员工无法变更）
+const qrLockedMode = ref(false)
+const lockedScene = ref('')
+const lockedPosId = ref<number>(0)
+const lockedPosSig = ref('')
+const positionLocked = ref(false)
+const lockedPosName = ref('')
+const deptLocked = ref(false)
+const lockedDeptId = ref<number>(0)
+const lockedDeptName = ref('')
+const qrInvalidReason = ref('')
+
 const smsSending = ref(false)
 const smsCool = ref(0)
 let smsCoolPhone = ''
@@ -59,12 +72,14 @@ const deptSheetOpen = ref(false)
 const posSheetOpen = ref(false)
 
 const selectedDeptName = computed(() => {
+  if (deptLocked.value && lockedDeptName.value) return lockedDeptName.value
   if (!depts.value.length) return '总经办（默认）'
   const hit = depts.value.find((d) => d.id === form.deptId)
   return hit ? hit.name : '请选择部门'
 })
 
 const selectedPosName = computed(() => {
+  if (positionLocked.value && lockedPosName.value) return lockedPosName.value
   if (!positions.value.length) return '待老板审批时分配'
   const hit = positions.value.find((p) => p.id === form.positionId)
   return hit ? hit.name : '请选择职位'
@@ -89,7 +104,103 @@ function goBack() {
   })
 }
 
+function normalizeRawScene(rawScene: string): string {
+  if (!rawScene) return ''
+  let text = String(rawScene).trim()
+  try { text = decodeURIComponent(text) } catch (_) {}
+  try { text = decodeURIComponent(text) } catch (_) {}
+  if (/^[pr]\.[A-Za-z0-9]{1,16}\.[A-Za-z0-9]{1,12}\.[A-Za-z0-9_-]{8,24}$/.test(text)) return text
+  if (/^d\.[A-Za-z0-9]{1,10}\.[A-Za-z0-9]{1,10}\.[A-Za-z0-9]{1,10}\.[A-Za-z0-9_-]{8,24}$/.test(text)) return text
+  return ''
+}
+
+function readH5QueryFallback(): Record<string, string> {
+  const out: Record<string, string> = {}
+  // #ifdef H5
+  try {
+    if (typeof window !== 'undefined' && window.location) {
+      const candidates = [window.location.search || '']
+      const hash = window.location.hash || ''
+      const qi = hash.indexOf('?')
+      if (qi >= 0) candidates.push(hash.slice(qi))
+      for (const qs of candidates) {
+        if (!qs) continue
+        const sp = new URLSearchParams(qs.startsWith('?') ? qs.slice(1) : qs)
+        sp.forEach((v, k) => { if (!out[k] && v) out[k] = v })
+      }
+    }
+  } catch (_) {}
+  // #endif
+  return out
+}
+
+function clearQrLockMode() {
+  qrLockedMode.value = false
+  lockedScene.value = ''
+  lockedPosId.value = 0
+  lockedPosSig.value = ''
+  positionLocked.value = false
+  lockedPosName.value = ''
+  deptLocked.value = false
+  lockedDeptId.value = 0
+  lockedDeptName.value = ''
+  qrInvalidReason.value = ''
+  shopVerified.value = false
+  verifiedCode.value = ''
+  shopName.value = ''
+  depts.value = []
+  positions.value = []
+  form.shopCode = ''
+  form.deptId = 0
+  form.positionId = 0
+  // Carbon P2-2：H5 切换手动注册时剥离 URL 中的 ?scene= 参数，防刷新重锁
+  // #ifdef H5
+  try {
+    if (typeof window !== 'undefined' && window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', window.location.pathname + '#/sub-extra/staff-register/index')
+    }
+  } catch (_) {}
+  // #endif
+}
+
+onLoad((opts: any) => {
+  const merged: Record<string, string> = { ...readH5QueryFallback() }
+  if (opts && typeof opts === 'object') {
+    for (const k of Object.keys(opts)) {
+      if (opts[k] != null && String(opts[k]).trim() !== '') {
+        merged[k] = String(opts[k]).trim()
+      }
+    }
+  }
+  const cleanScene = merged.scene ? normalizeRawScene(merged.scene) : ''
+  if (cleanScene) {
+    qrLockedMode.value = true
+    lockedScene.value = cleanScene
+    onLookupShop()
+    return
+  }
+  if (merged.scene) {
+    qrLockedMode.value = true
+    qrInvalidReason.value = '职位注册码无效或已被篡改，请联系店长重新获取'
+    return
+  }
+  const qCode = (merged.shopCode || merged.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const qPid = Number(merged.positionId || merged.pid || 0)
+  const qSig = (merged.posSig || merged.sig || '').trim()
+  if (qCode && (qPid > 0 || qSig)) {
+    qrLockedMode.value = true
+    lockedPosId.value = Number.isFinite(qPid) && qPid > 0 ? qPid : 0
+    lockedPosSig.value = qSig
+    form.shopCode = qCode
+    onLookupShop()
+  } else if (qCode.length >= 6) {
+    form.shopCode = qCode
+    onLookupShop()
+  }
+})
+
 function onShopCodeInput(e: any) {
+  if (positionLocked.value) return
   const raw = String((e && e.detail && e.detail.value) || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
   form.shopCode = raw
   if (verifiedCode.value && raw !== verifiedCode.value) {
@@ -102,29 +213,76 @@ function onShopCodeInput(e: any) {
   }
 }
 
+function onTapDeptSelect() {
+  if (deptLocked.value) {
+    toast('扫码已锁定该部门，不可自行变更')
+    return
+  }
+  if (depts.value.length) {
+    deptSheetOpen.value = true
+  } else {
+    toast('请先查询有效门店企业号')
+  }
+}
+
+function onTapPosSelect() {
+  if (positionLocked.value) {
+    toast('扫码已锁定该职位，不可自行变更')
+    return
+  }
+  if (positions.value.length) {
+    posSheetOpen.value = true
+  } else {
+    toast(shopVerified.value ? '该门店暂未配置职位，审批时由老板分配' : '请先查询有效门店企业号')
+  }
+}
+
 function onLookupShop(): Promise<boolean> {
+  const hasScene = qrLockedMode.value && !!lockedScene.value
   const code = form.shopCode.trim().toUpperCase()
-  if (code.length < 6) {
+  if (!hasScene && code.length < 6) {
     toast('请输入 6 位门店企业号')
     return Promise.resolve(false)
   }
-  if (shopVerified.value && verifiedCode.value === code) {
+  if (shopVerified.value && (!hasScene ? verifiedCode.value === code : positionLocked.value) && (!qrLockedMode.value || positionLocked.value)) {
     return Promise.resolve(true)
   }
   if (lookupInflight) return lookupInflight
   shopLoading.value = true
+  qrInvalidReason.value = ''
   let task: Promise<boolean> | null = null
   task = (async () => {
     try {
-      const res = await lookupShopByCode(code)
+      const reqPid = !hasScene && qrLockedMode.value ? (lockedPosId.value || null) : null
+      const reqSig = !hasScene && qrLockedMode.value ? (lockedPosSig.value || null) : null
+      const res = await lookupShopByCode(hasScene ? null : code, reqPid, reqSig, hasScene ? lockedScene.value : null)
       shopVerified.value = true
       verifiedCode.value = res.shopCode
       form.shopCode = res.shopCode
       shopName.value = res.shopName || '已验证门店'
       depts.value = Array.isArray(res.depts) ? res.depts : []
       positions.value = Array.isArray(res.positions) ? res.positions : []
-      form.deptId = depts.value.length ? depts.value[0].id : 0
-      form.positionId = positions.value.length ? positions.value[0].id : 0
+      if (res.deptLocked && res.lockedDeptId) {
+        deptLocked.value = true
+        lockedDeptId.value = res.lockedDeptId
+        lockedDeptName.value = res.lockedDeptName || ''
+        form.deptId = res.lockedDeptId
+      } else {
+        deptLocked.value = false
+        lockedDeptId.value = 0
+        lockedDeptName.value = ''
+        form.deptId = depts.value.length ? depts.value[0].id : 0
+      }
+      if (res.positionLocked && res.lockedPositionId) {
+        positionLocked.value = true
+        lockedPosId.value = res.lockedPositionId
+        lockedPosName.value = res.lockedPositionName || ''
+        form.positionId = res.lockedPositionId
+      } else {
+        positionLocked.value = false
+        lockedPosName.value = ''
+        form.positionId = positions.value.length ? positions.value[0].id : 0
+      }
       return true
     } catch (e) {
       const err = e as ApiError
@@ -135,7 +293,16 @@ function onLookupShop(): Promise<boolean> {
       positions.value = []
       form.deptId = 0
       form.positionId = 0
-      toast(err.message || '未找到对应门店，请向老板核对企业号')
+      positionLocked.value = false
+      lockedPosName.value = ''
+      deptLocked.value = false
+      lockedDeptId.value = 0
+      lockedDeptName.value = ''
+      const msg = err.message || '未找到对应门店，请向老板核对企业号'
+      if (qrLockedMode.value) {
+        qrInvalidReason.value = msg
+      }
+      toast(msg)
       return false
     } finally {
       shopLoading.value = false
@@ -206,38 +373,57 @@ function getWxLoginCode(): Promise<string> {
 
 async function onSubmit() {
   if (submitting.value) return
-  const code = form.shopCode.trim().toUpperCase()
-  if (code.length < 6) return toast('请填写门店企业号')
-  if (!shopVerified.value || verifiedCode.value !== code) {
-    await onLookupShop()
-    if (!shopVerified.value) return
+  if (qrLockedMode.value && !positionLocked.value) {
+    toast(qrInvalidReason.value || '该职位注册码已失效，请联系店长重新获取')
+    return
   }
+  const code = form.shopCode.trim().toUpperCase()
+  if (!lockedScene.value && code.length < 6) return toast('请填写门店企业号')
   const name = form.nickname.trim()
   if (!name || name.length > 20) return toast('请填写 1~20 字姓名')
   const mob = form.mobile.trim()
   if (!/^1\d{10}$/.test(mob)) return toast('请填写 11 位有效手机号')
   const sms = form.smsCode.trim()
   if (sms && !/^\d{6}$/.test(sms)) return toast('短信验证码须为 6 位数字，或留空直接提交')
-  if (positions.value.length > 0 && !form.positionId) return toast('请选择申请职位')
 
+  // Carbon P1-5：先锁 submitting 再 await onLookupShop()，杜绝双击并发提交烧短信码
   submitting.value = true
   try {
+    if (!shopVerified.value || (!lockedScene.value && verifiedCode.value !== code)) {
+      const okLookup = await onLookupShop()
+      if (!okLookup || !shopVerified.value) return
+    }
+    const submitPosId = positionLocked.value ? lockedPosId.value : form.positionId
+    const submitDeptId = deptLocked.value ? lockedDeptId.value : form.deptId
+    if (positions.value.length > 0 && !submitPosId) {
+      toast('请选择申请职位')
+      return
+    }
     // 1.4.0 #15 (K7 + Helium P0-4)：仅在填写短信验证码时才取 wxCode 绑定微信；免短信跳过 wx.login 绝不绑微信
     const wxCode = sms ? await getWxLoginCode() : ''
     await submitStaffRegister({
-      shopCode: code,
+      shopCode: verifiedCode.value || code,
       nickname: name,
       mobile: mob,
       smsCode: sms || undefined,
-      deptId: form.deptId || null,
-      positionId: form.positionId || null,
+      deptId: submitDeptId || null,
+      positionId: submitPosId || null,
       wxCode: sms && wxCode ? wxCode : undefined,
+      posSig: positionLocked.value && !lockedScene.value && lockedPosSig.value ? lockedPosSig.value : undefined,
+      scene: positionLocked.value && lockedScene.value ? lockedScene.value : undefined,
     })
     submittedWithSms.value = !!sms
     submitted.value = true
   } catch (e) {
     const err = e as ApiError
-    toast(err.message || '提交入职申请失败')
+    const errCode = Number((err && err.code) || 0)
+    // Carbon P1-5：填表期间删岗/删部门导致注册码失效时自动解锁并展示切换手动注册横幅
+    if (qrLockedMode.value && (errCode === 1100059077 || errCode === 1100059072 || errCode === 1100059071)) {
+      positionLocked.value = false
+      deptLocked.value = false
+      qrInvalidReason.value = (err && err.message) || '该职位注册码已失效，请联系店长重新获取'
+    }
+    toast((err && err.message) || '提交入职申请失败')
   } finally {
     submitting.value = false
   }
@@ -272,28 +458,43 @@ async function onSubmit() {
     <!-- 注册表单 -->
     <scroll-view v-else scroll-y enhanced :show-scrollbar="false" class="sr-scroll" style="height:0;min-height:0;">
       <view class="sr-body">
+        <!-- 1.6.0 #19：职位码失效提示 -->
+        <view v-if="qrInvalidReason" class="sr-err-banner" data-qa="reg-qr-invalid">
+          <text class="sr-err-txt">{{ qrInvalidReason }}</text>
+          <view class="sr-err-btn" data-qa="reg-qr-clear" @click="clearQrLockMode">改用企业号手动注册</view>
+        </view>
+        <!-- 1.6.0 #19：职位码扫码锁定提示 -->
+        <view v-else-if="positionLocked" class="sr-lock-banner" data-qa="reg-pos-locked-banner">
+          <text class="sr-lock-txt">已通过职位专属注册码进入 · 门店「{{ shopName }}」· 职位「{{ selectedPosName }}」已锁定不可更改</text>
+        </view>
         <view class="sr-card">
           <view class="sr-field">
-            <text class="sr-label">门店企业号 *</text>
-            <view class="sr-row">
-              <input
-                class="sr-input sr-mono sr-flex1"
-                :value="form.shopCode"
-                :maxlength="16"
-                placeholder="向老板获取 6 位企业号"
-                placeholder-style="color:#5B6172"
-                data-qa="reg-shop-code"
-                @input="onShopCodeInput"
-                @blur="form.shopCode.length >= 6 && onLookupShop()"
-              />
-              <view class="sr-lookup-btn" data-qa="reg-lookup-btn" @click="onLookupShop">
-                {{ shopLoading ? '查询中…' : (shopVerified ? '已匹配' : '查询门店') }}
+            <text class="sr-label">门店企业号 *{{ positionLocked ? '（扫码已锁定）' : '' }}</text>
+            <view v-if="positionLocked" class="sr-select sr-select-locked" data-qa="reg-shop-code-locked">
+              <text class="sr-select-txt sr-mono">{{ form.shopCode }} · {{ shopName }}</text>
+              <text class="sr-lock-pill">已锁定</text>
+            </view>
+            <template v-else>
+              <view class="sr-row">
+                <input
+                  class="sr-input sr-mono sr-flex1"
+                  :value="form.shopCode"
+                  :maxlength="16"
+                  placeholder="向老板获取 6 位企业号"
+                  placeholder-style="color:#5B6172"
+                  data-qa="reg-shop-code"
+                  @input="onShopCodeInput"
+                  @blur="form.shopCode.length >= 6 && onLookupShop()"
+                />
+                <view class="sr-lookup-btn" data-qa="reg-lookup-btn" @click="onLookupShop">
+                  {{ shopLoading ? '查询中…' : (shopVerified ? '已匹配' : '查询门店') }}
+                </view>
               </view>
-            </view>
-            <view v-if="shopVerified" class="sr-shop-badge" data-qa="reg-shop-name">
-              <text class="sr-shop-dot"></text>
-              <text class="sr-shop-txt">已匹配门店：{{ shopName }}</text>
-            </view>
+              <view v-if="shopVerified" class="sr-shop-badge" data-qa="reg-shop-name">
+                <text class="sr-shop-dot"></text>
+                <text class="sr-shop-txt">已匹配门店：{{ shopName }}</text>
+              </view>
+            </template>
           </view>
 
           <view class="sr-field">
@@ -349,17 +550,29 @@ async function onSubmit() {
 
           <view class="sr-grid2">
             <view class="sr-field">
-              <text class="sr-label">所属部门</text>
-              <view class="sr-select" data-qa="reg-dept-pick" @click="depts.length ? (deptSheetOpen = true) : toast('请先查询有效门店企业号')">
+              <text class="sr-label">所属部门{{ deptLocked ? '（已锁定）' : '' }}</text>
+              <view
+                class="sr-select"
+                :class="deptLocked ? 'sr-select-locked' : ''"
+                data-qa="reg-dept-pick"
+                @click="onTapDeptSelect"
+              >
                 <text class="sr-select-txt">{{ selectedDeptName }}</text>
-                <text class="sr-select-arr">▾</text>
+                <text v-if="deptLocked" class="sr-lock-pill">不可更改</text>
+                <text v-else class="sr-select-arr">▾</text>
               </view>
             </view>
             <view class="sr-field">
-              <text class="sr-label">申请职位 *</text>
-              <view class="sr-select" data-qa="reg-pos-pick" @click="positions.length ? (posSheetOpen = true) : toast(shopVerified ? '该门店暂未配置职位，审批时由老板分配' : '请先查询有效门店企业号')">
+              <text class="sr-label">申请职位 *{{ positionLocked ? '（已锁定）' : '' }}</text>
+              <view
+                class="sr-select"
+                :class="positionLocked ? 'sr-select-locked' : ''"
+                data-qa="reg-pos-pick"
+                @click="onTapPosSelect"
+              >
                 <text class="sr-select-txt">{{ selectedPosName }}</text>
-                <text class="sr-select-arr">▾</text>
+                <text v-if="positionLocked" class="sr-lock-pill">不可更改</text>
+                <text v-else class="sr-select-arr">▾</text>
               </view>
             </view>
           </view>
@@ -453,8 +666,15 @@ async function onSubmit() {
 
 .sr-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .sr-select { height: 42px; padding: 0 11px; border-radius: 11px; background: #08080D; border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.sr-select-locked { background: rgba(207,214,230,0.06); border-color: rgba(207,214,230,0.22); }
 .sr-select-txt { font-size: 13px; color: #F3F4F8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .sr-select-arr { font-size: 11px; color: #8E93A4; flex-shrink: 0; }
+.sr-lock-pill { font-size: 10px; color: #E5E8F0; padding: 2px 7px; border-radius: 999px; background: rgba(196,37,61,0.22); border: 1px solid rgba(224,100,120,0.4); flex-shrink: 0; }
+.sr-lock-banner { padding: 10px 12px; border-radius: 12px; background: rgba(207,214,230,0.08); border: 1px solid rgba(207,214,230,0.2); }
+.sr-lock-txt { font-size: 11.5px; color: #E5E8F0; line-height: 1.45; }
+.sr-err-banner { padding: 11px 12px; border-radius: 12px; background: rgba(196,37,61,0.14); border: 1px solid rgba(224,100,120,0.42); display: flex; flex-direction: column; gap: 8px; }
+.sr-err-txt { font-size: 12px; color: #FF8DA3; line-height: 1.45; }
+.sr-err-btn { align-self: flex-start; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); font-size: 11.5px; color: #F3F4F8; }
 
 .sr-note { padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 5px; }
 .sr-note-t { font-size: 11.5px; font-weight: 600; color: #CFD6E6; }

@@ -5,7 +5,7 @@
 import * as Api from '@/api/bar'
 import { me, markStale } from '@/utils/session'
 import { state, fmt, showToast } from '../v62/core'
-import { fail, fen, live, whoNow, yuan } from '../v62/live/shared'
+import { fail, fen, live, onLeaveLive, whoNow, yuan } from '../v62/live/shared'
 import { ridKeeper } from '@/utils/rid'
 import { refreshMenu, refreshStaff, refreshTables } from '../v62/live/tables'
 import {
@@ -17,6 +17,16 @@ import {
 } from '../v62/live/shopLite'
 export { live, whoNow } from '../v62/live/shared'
 export * from '../v62/live/shopLite'
+
+// Helium P1-2 + Carbon P0-5：退出/切店时统一清理会员等级与活动折扣跨屏缓存态，绝不跨租户残留
+onLeaveLive(() => {
+  const s: any = state
+  s._memberLevelDraftsCache = null
+  s._promoPickTargetLevelCode = ''
+  s._promoAutoOpenCreate = false
+  s._promoReturnAfterCreate = false
+  s._lastCreatedPromoId = 0
+})
 
 export async function loadShopStaff() {
   if (!shopCanModule('staff_mgr')) return
@@ -1378,11 +1388,16 @@ export async function loadShopMembers(q?: string) {
   const who = whoNow()
   const s = box()
   try {
-    const [cards, levels] = await Promise.all([
+    const [cards, levels, promos] = await Promise.all([
       Api.getMemberCards(q || undefined),
       Api.getMemberLevels().catch(() => []),
+      shopCanPromo() ? Api.getPromoList().catch(() => null) : Promise.resolve(null),
     ])
     if (who !== whoNow() || !live.on) return
+    if (Array.isArray(promos)) {
+      s.promos = promos
+      s.promosReady = true
+    }
     s.members = (cards || []).map((c: any) => ({
       id: c.id,
       phone: c.phone || '',
@@ -1409,6 +1424,11 @@ export async function loadShopMembers(q?: string) {
       upgradeThreshold: yuan(lv.upgradeThreshold || 0),
       priceType: Number(lv.priceType || 0),
       discountRate: lv.discountRate != null ? Number(lv.discountRate) : 100,
+      discountMode: Number(lv.discountMode) === 1 ? 1 : 0,
+      discountPromoId: lv.discountPromoId != null ? Number(lv.discountPromoId) : null,
+      discountPromoName: lv.discountPromoName || null,
+      discountPromoRate: lv.discountPromoRate != null ? Number(lv.discountPromoRate) : null,
+      discountPromoEnabled: lv.discountPromoEnabled != null ? Boolean(lv.discountPromoEnabled) : null,
       deductMode: lv.deductMode != null ? Number(lv.deductMode) : 1,
       enabled: lv.enabled !== false,
     }))
@@ -1420,17 +1440,22 @@ export async function shopSaveMemberLevels(levels: any[]) {
   if (live.busy || !shopIsOwner()) return false
   live.busy = true
   try {
-    const payload: Api.MemberLevel[] = levels.map((lv: any, idx: number) => ({
-      levelCode: String(lv.levelCode || `V${idx}`).toUpperCase(),
-      name: String(lv.name || lv.levelCode || `V${idx}`).trim(),
-      sort: idx,
-      upgradeMode: Number(lv.upgradeMode || 0),
-      upgradeThreshold: fen(Math.max(0, Number(lv.upgradeThreshold) || 0)),
-      priceType: Number(lv.priceType || 0),
-      discountRate: Math.max(10, Math.min(100, Math.round(Number(lv.discountRate) || 100))),
-      deductMode: [1, 2, 3].includes(Number(lv.deductMode)) ? Number(lv.deductMode) : 1,
-      enabled: lv.enabled !== false,
-    }))
+    const payload: Api.MemberLevel[] = levels.map((lv: any, idx: number) => {
+      const discMode = Number(lv.discountMode) === 1 ? 1 : 0
+      return {
+        levelCode: String(lv.levelCode || `V${idx}`).toUpperCase(),
+        name: String(lv.name || lv.levelCode || `V${idx}`).trim(),
+        sort: idx,
+        upgradeMode: Number(lv.upgradeMode || 0),
+        upgradeThreshold: fen(Math.max(0, Number(lv.upgradeThreshold) || 0)),
+        priceType: Number(lv.priceType || 0),
+        discountRate: discMode === 1 ? 100 : Math.max(10, Math.min(100, Math.round(Number(lv.discountRate) || 100))),
+        discountMode: discMode,
+        discountPromoId: discMode === 1 && lv.discountPromoId ? Number(lv.discountPromoId) : null,
+        deductMode: [1, 2, 3].includes(Number(lv.deductMode)) ? Number(lv.deductMode) : 1,
+        enabled: lv.enabled !== false,
+      }
+    })
     await Api.saveMemberLevels(payload)
     showToast('会员等级规则已保存')
     await loadShopMembers()
@@ -1611,7 +1636,8 @@ export async function shopSavePromo(body: Api.PromoSaveBody) {
       await Api.updatePromo(body)
       showToast(`已更新折扣活动「${body.name}」`)
     } else {
-      await Api.createPromo(body)
+      const createdId = await Api.createPromo(body)
+      ;(state as any)._lastCreatedPromoId = createdId || 0
       showToast(`已新建折扣活动「${body.name}」`)
     }
     await loadShopPromos()

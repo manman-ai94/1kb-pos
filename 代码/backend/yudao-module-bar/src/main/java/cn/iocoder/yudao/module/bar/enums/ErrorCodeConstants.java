@@ -694,5 +694,6 @@ public interface ErrorCodeConstants {
     ErrorCode STAFF_APPLY_RATE_LIMITED = new ErrorCode(1_100_059_074, "提交过于频繁，请稍后再试");
     ErrorCode STAFF_APPLY_UNVERIFIED_SUBMIT_FAILED = new ErrorCode(1_100_059_075, "当前无法提交申请，请核对信息或使用短信验证后重试");
     ErrorCode WB_MODULE_OWNER_ONLY = new ErrorCode(1_100_059_076, "模块「{}」仅限店主使用，不可授予其他职位");
+    ErrorCode STAFF_QR_INVALID = new ErrorCode(1_100_059_077, "职位注册码无效、已过期或已被篡改，请联系店长重新获取");
 
 }

@@ -189,8 +189,27 @@ export const updateDept = (body: { id: number; name: string; parentId?: number; 
   request<boolean>('POST', '/bar/dept/update', body)
 export const deleteDept = (id: number) => request<boolean>('POST', '/bar/dept/delete', { id })
 
+export interface PositionRegisterQrResp {
+  shopCode: string
+  shopName: string
+  positionId: number
+  positionName: string
+  deptId?: number | null
+  deptName?: string | null
+  posSig: string
+  scene: string
+  registerPath: string
+  wxacode?: {
+    mode: string
+    base64: string | null
+    reason: string | null
+  } | null
+}
+
 export const getStaffList = () => request<StaffRow[]>('GET', '/bar/staff/list')
 export const getPositionList = () => request<PositionRow[]>('GET', '/bar/staff/position-list')
+export const getPositionRegisterQr = (positionId: number) =>
+  request<PositionRegisterQrResp>('GET', '/bar/staff/position-register-qr', { positionId })
 export const createPosition = (body: Partial<PositionRow>) => request<number>('POST', '/bar/staff/position-create', body)
 export const updatePosition = (body: Partial<PositionRow>) => request<boolean>('POST', '/bar/staff/position-update', body)
 export const deletePosition = (id: number) => request<boolean>('POST', '/bar/staff/position-delete', { id })

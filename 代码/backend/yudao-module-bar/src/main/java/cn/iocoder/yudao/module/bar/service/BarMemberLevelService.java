@@ -4,8 +4,10 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPromoDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberCardMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberLevelMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPromoMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -25,6 +27,8 @@ public class BarMemberLevelService {
     private BarMemberLevelMapper levelMapper;
     @Resource
     private BarMemberCardMapper cardMapper;
+    @Resource
+    private BarPromoMapper promoMapper;
 
     public record LevelItem(
             Long id,
@@ -35,14 +39,32 @@ public class BarMemberLevelService {
             int upgradeThreshold,
             int priceType,
             int discountRate,
+            int discountMode,
+            Long discountPromoId,
+            String discountPromoName,
+            Integer discountPromoRate,
+            Boolean discountPromoEnabled,
             int deductMode,
             boolean enabled
     ) {
         public LevelItem(Long id, String levelCode, String name, int sort, int upgradeMode,
+                         int upgradeThreshold, int priceType, int discountRate, int deductMode, boolean enabled) {
+            this(id, levelCode, name, sort, upgradeMode, upgradeThreshold, priceType, discountRate,
+                    BarMemberLevelDO.DISCOUNT_MODE_RATE, null, null, null, null, deductMode, enabled);
+        }
+
+        public LevelItem(Long id, String levelCode, String name, int sort, int upgradeMode,
                          int upgradeThreshold, int priceType, int discountRate, boolean enabled) {
             this(id, levelCode, name, sort, upgradeMode, upgradeThreshold, priceType, discountRate,
+                    BarMemberLevelDO.DISCOUNT_MODE_RATE, null, null, null, null,
                     BarMemberLevelDO.DEDUCT_PRINCIPAL_FIRST, enabled);
         }
+    }
+
+    public static int normalizeDiscountMode(Integer v) {
+        return Integer.valueOf(BarMemberLevelDO.DISCOUNT_MODE_PROMO).equals(v)
+                ? BarMemberLevelDO.DISCOUNT_MODE_PROMO
+                : BarMemberLevelDO.DISCOUNT_MODE_RATE;
     }
 
     public static int normalizeDeductMode(Integer v) {
@@ -98,19 +120,44 @@ public class BarMemberLevelService {
         return toItems(rows);
     }
 
-    private static List<LevelItem> toItems(List<BarMemberLevelDO> rows) {
-        return rows.stream().map(r -> new LevelItem(
-                r.getId(),
-                r.getLevelCode(),
-                r.getName(),
-                r.getSort() == null ? 0 : r.getSort(),
-                r.getUpgradeMode() == null ? 1 : r.getUpgradeMode(),
-                r.getUpgradeThreshold() == null ? 0 : r.getUpgradeThreshold(),
-                r.getPriceType() == null ? 0 : r.getPriceType(),
-                r.getDiscountRate() == null ? 100 : r.getDiscountRate(),
-                normalizeDeductMode(r.getDeductMode()),
-                r.getEnabled() == null || r.getEnabled()
-        )).toList();
+    private List<LevelItem> toItems(List<BarMemberLevelDO> rows) {
+        Set<Long> promoIds = new HashSet<>();
+        for (BarMemberLevelDO r : rows) {
+            if (normalizeDiscountMode(r.getDiscountMode()) == BarMemberLevelDO.DISCOUNT_MODE_PROMO
+                    && r.getDiscountPromoId() != null && r.getDiscountPromoId() > 0) {
+                promoIds.add(r.getDiscountPromoId());
+            }
+        }
+        Map<Long, BarPromoDO> promoMap = new HashMap<>();
+        if (!promoIds.isEmpty()) {
+            for (BarPromoDO p : promoMapper.selectBatchIds(promoIds)) {
+                if (p != null && p.getId() != null) {
+                    promoMap.put(p.getId(), p);
+                }
+            }
+        }
+        return rows.stream().map(r -> {
+            int dMode = normalizeDiscountMode(r.getDiscountMode());
+            Long pId = dMode == BarMemberLevelDO.DISCOUNT_MODE_PROMO ? r.getDiscountPromoId() : null;
+            BarPromoDO p = pId == null ? null : promoMap.get(pId);
+            return new LevelItem(
+                    r.getId(),
+                    r.getLevelCode(),
+                    r.getName(),
+                    r.getSort() == null ? 0 : r.getSort(),
+                    r.getUpgradeMode() == null ? 1 : r.getUpgradeMode(),
+                    r.getUpgradeThreshold() == null ? 0 : r.getUpgradeThreshold(),
+                    r.getPriceType() == null ? 0 : r.getPriceType(),
+                    r.getDiscountRate() == null ? 100 : r.getDiscountRate(),
+                    dMode,
+                    pId,
+                    p == null ? null : p.getName(),
+                    p == null ? null : p.getRate(),
+                    p == null ? null : Boolean.TRUE.equals(p.getEnabled()),
+                    normalizeDeductMode(r.getDeductMode()),
+                    r.getEnabled() == null || r.getEnabled()
+            );
+        }).toList();
     }
 
     /** Helium P1-10：默认未配置店铺采用安全中性值（零售价/100无折），避免老店升级后静默赠送85折 */
@@ -148,15 +195,35 @@ public class BarMemberLevelService {
             int uMode = it.upgradeMode() >= 0 && it.upgradeMode() <= 2 ? it.upgradeMode() : 1;
             int threshold = Math.max(0, Math.min(100_000_000, it.upgradeThreshold()));
             int pType = it.priceType() == 1 ? 1 : 0;
-            if (it.discountRate() < 10 || it.discountRate() > 100) {
-                throw invalidParamException("折扣须填 10~100（如 8.5 折请填 85）");
+            int discMode = normalizeDiscountMode(it.discountMode());
+            Long discPromoId = null;
+            int dRate;
+            if (discMode == BarMemberLevelDO.DISCOUNT_MODE_PROMO) {
+                if (it.discountPromoId() == null || it.discountPromoId() <= 0) {
+                    throw invalidParamException("等级 " + code + " 已选方案折扣，请选择一条活动折扣");
+                }
+                BarPromoDO promo = promoMapper.selectById(it.discountPromoId());
+                if (promo == null) {
+                    throw invalidParamException("等级 " + code + " 关联的活动折扣不存在或已删除");
+                }
+                if (!Integer.valueOf(BarPromoDO.TYPE_DISCOUNT).equals(promo.getType())) {
+                    throw invalidParamException("等级 " + code + " 仅支持关联打折类活动折扣");
+                }
+                discPromoId = promo.getId();
+                // Carbon P0-1 + Helium P2-1：方案折扣模式强制归零固定折扣率为 100，杜绝残留脏值污染新卡或停用复活
+                dRate = 100;
+            } else {
+                if (it.discountRate() < 10 || it.discountRate() > 100) {
+                    throw invalidParamException("折扣须填 10~100（如 8.5 折请填 85）");
+                }
+                dRate = it.discountRate();
             }
-            int dRate = it.discountRate();
             int dMode = it.deductMode();
             if (dMode < BarMemberLevelDO.DEDUCT_PRINCIPAL_FIRST || dMode > BarMemberLevelDO.DEDUCT_PROPORTIONAL) {
                 throw invalidParamException("扣款顺序仅支持 1=优先本金 2=优先赠金 3=按余额比例");
             }
-            clean.add(new LevelItem(null, code, nm, sort, uMode, threshold, pType, dRate, dMode, it.enabled()));
+            clean.add(new LevelItem(null, code, nm, sort, uMode, threshold, pType, dRate,
+                    discMode, discPromoId, null, null, null, dMode, it.enabled()));
         }
         clean.sort(Comparator.comparingInt(LevelItem::sort));
         if (!seen.contains("V0")) {
@@ -173,6 +240,12 @@ public class BarMemberLevelService {
                 }
             }
         }
+        Map<String, BarMemberLevelDO> oldByCode = new HashMap<>();
+        for (BarMemberLevelDO oldRow : old) {
+            if (oldRow.getLevelCode() != null) {
+                oldByCode.put(oldRow.getLevelCode().trim().toUpperCase(Locale.ROOT), oldRow);
+            }
+        }
         if (!old.isEmpty()) {
             levelMapper.deleteByIds(old.stream().map(BarMemberLevelDO::getId).toList());
         }
@@ -185,9 +258,25 @@ public class BarMemberLevelService {
             row.setUpgradeThreshold(it.upgradeThreshold());
             row.setPriceType(it.priceType());
             row.setDiscountRate(it.discountRate());
+            row.setDiscountMode(it.discountMode());
+            row.setDiscountPromoId(it.discountPromoId());
             row.setDeductMode(it.deductMode());
             row.setEnabled(it.enabled());
             levelMapper.insert(row);
+
+            // Carbon P0-1：严守全局锁序 bar_member_level(FOR UPDATE) -> bar_member_card，同步随等级走的存量卡固定折扣率（保留单卡手工特调）
+            BarMemberLevelDO prev = oldByCode.get(it.levelCode());
+            int prevMode = prev == null ? BarMemberLevelDO.DISCOUNT_MODE_RATE : normalizeDiscountMode(prev.getDiscountMode());
+            int prevRate = prev == null || prev.getDiscountRate() == null ? 100 : prev.getDiscountRate();
+            int nextMode = it.discountMode();
+            int nextRate = nextMode == BarMemberLevelDO.DISCOUNT_MODE_PROMO ? 100 : it.discountRate();
+            if (prevMode != nextMode || prevRate != nextRate) {
+                int matchOldRate = (prevMode == BarMemberLevelDO.DISCOUNT_MODE_PROMO) ? 100 : prevRate;
+                cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
+                        .eq(BarMemberCardDO::getLevelCode, it.levelCode())
+                        .eq(BarMemberCardDO::getDiscountRate, matchOldRate)
+                        .set(BarMemberCardDO::getDiscountRate, nextRate));
+            }
         }
     }
 
@@ -273,11 +362,12 @@ public class BarMemberLevelService {
             if (parseRank(liveCode) >= best.sort()) {
                 return;
             }
+            int nextCardRate = best.discountMode() == BarMemberLevelDO.DISCOUNT_MODE_PROMO ? 100 : best.discountRate();
             cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
                     .eq(BarMemberCardDO::getId, cardId)
                     .set(BarMemberCardDO::getLevelCode, best.levelCode())
                     .set(BarMemberCardDO::getPriceType, best.priceType())
-                    .set(BarMemberCardDO::getDiscountRate, best.discountRate()));
+                    .set(BarMemberCardDO::getDiscountRate, nextCardRate));
         }
     }
 
@@ -325,11 +415,12 @@ public class BarMemberLevelService {
             return;
         }
         if (qualified.sort() < parseRank(currentCode)) {
+            int nextCardRate = qualified.discountMode() == BarMemberLevelDO.DISCOUNT_MODE_PROMO ? 100 : qualified.discountRate();
             cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
                     .eq(BarMemberCardDO::getId, cardId)
                     .set(BarMemberCardDO::getLevelCode, qualified.levelCode())
                     .set(BarMemberCardDO::getPriceType, qualified.priceType())
-                    .set(BarMemberCardDO::getDiscountRate, qualified.discountRate()));
+                    .set(BarMemberCardDO::getDiscountRate, nextCardRate));
         }
     }
 

@@ -42,6 +42,14 @@ export interface ShopLookupResult {
   shopName: string
   depts: ShopLookupOption[]
   positions: ShopLookupOption[]
+  /** 1.6.0 #19：通过职位注册码扫码进入且验签通过时为 true，前端锁定企业号与职位不可修改 */
+  positionLocked?: boolean
+  lockedPositionId?: number | null
+  lockedPositionName?: string | null
+  /** 1.6.0 #19 Carbon P1-3：受限部门主管签发职位码时同步锁定归属部门 */
+  deptLocked?: boolean
+  lockedDeptId?: number | null
+  lockedDeptName?: string | null
 }
 /** 我是谁（/bar/shop/me） */
 export interface MeInfo {
@@ -137,9 +145,19 @@ export async function wxPhoneLogin(body: {
   return applyLoginSession(data, '')
 }
 
-/** 1.3.0 Slice 6B：凭企业号查询脱敏门店名称、部门与职位选项 */
-export async function lookupShopByCode(shopCode: string): Promise<ShopLookupResult> {
-  return request<ShopLookupResult>('GET', '/bar/auth/shop-lookup', { shopCode }, { auth: false })
+/** 1.3.0 Slice 6B & 1.6.0 #19：凭企业号或紧凑 scene 查询脱敏门店、部门与职位（带职位码签名/scene 时后端验签并锁定职位/部门） */
+export async function lookupShopByCode(
+  shopCode?: string | null,
+  positionId?: number | null,
+  posSig?: string | null,
+  scene?: string | null,
+): Promise<ShopLookupResult> {
+  const params: Record<string, any> = {}
+  if (shopCode && shopCode.trim()) params.shopCode = shopCode.trim()
+  if (positionId != null && positionId > 0) params.positionId = positionId
+  if (posSig && posSig.trim()) params.posSig = posSig.trim()
+  if (scene && scene.trim()) params.scene = scene.trim()
+  return request<ShopLookupResult>('GET', '/bar/auth/shop-lookup', params, { auth: false })
 }
 
 /** 1.3.0 Slice 6B：员工自主注册发送短信验证码 */
@@ -147,15 +165,17 @@ export async function sendStaffRegisterSms(phone: string): Promise<AuthSmsSendRe
   return request<AuthSmsSendResult>('POST', '/bar/auth/staff-register-sms', { phone }, { auth: false })
 }
 
-/** 1.3.0 Slice 6B & 1.4.0 #15：提交员工自主注册入职申请（smsCode 非必填，留空不绑微信） */
+/** 1.3.0 Slice 6B & 1.4.0 #15 & 1.6.0 #19：提交员工自主注册入职申请（smsCode 非必填，留空不绑微信；扫码注册带 scene/posSig 防篡改） */
 export async function submitStaffRegister(body: {
-  shopCode: string
+  shopCode?: string
   nickname: string
   mobile: string
   smsCode?: string
   deptId?: number | null
   positionId?: number | null
   wxCode?: string
+  posSig?: string
+  scene?: string
 }): Promise<number> {
   return request<number>('POST', '/bar/auth/staff-register', body, { auth: false })
 }

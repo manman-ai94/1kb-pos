@@ -712,6 +712,11 @@ public class BarMemberController {
             vo.setUpgradeThreshold(lv.upgradeThreshold());
             vo.setPriceType(lv.priceType());
             vo.setDiscountRate(lv.discountRate());
+            vo.setDiscountMode(lv.discountMode());
+            vo.setDiscountPromoId(lv.discountPromoId());
+            vo.setDiscountPromoName(lv.discountPromoName());
+            vo.setDiscountPromoRate(lv.discountPromoRate());
+            vo.setDiscountPromoEnabled(lv.discountPromoEnabled());
             vo.setDeductMode(lv.deductMode());
             vo.setEnabled(lv.enabled());
             return vo;
@@ -733,6 +738,11 @@ public class BarMemberController {
                         x.getUpgradeThreshold() == null ? 0 : x.getUpgradeThreshold(),
                         x.getPriceType() == null ? 0 : x.getPriceType(),
                         x.getDiscountRate() == null ? 100 : x.getDiscountRate(),
+                        x.getDiscountMode() == null ? 0 : x.getDiscountMode(),
+                        x.getDiscountPromoId(),
+                        null,
+                        null,
+                        null,
                         x.getDeductMode() == null ? 1 : x.getDeductMode(),
                         x.getEnabled() == null || x.getEnabled()))
                 .toList();
@@ -1350,6 +1360,13 @@ public class BarMemberController {
         @Min(value = 10, message = "折扣须填 10~100（如 8.5 折请填 85）")
         @Max(value = 100, message = "折扣须填 10~100（如 8.5 折请填 85）")
         private Integer discountRate;
+        /** 1.6.0 #14 折扣模式：0=固定会员折扣率 1=方案折扣(关联bar_promo) */
+        private Integer discountMode;
+        /** 1.6.0 #14 discountMode=1 时关联的活动折扣ID */
+        private Long discountPromoId;
+        private String discountPromoName;
+        private Integer discountPromoRate;
+        private Boolean discountPromoEnabled;
         /** 1.5.0 #3 消费扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
         private Integer deductMode;
         private Boolean enabled;

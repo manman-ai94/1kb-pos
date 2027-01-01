@@ -1691,6 +1691,59 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
         return totalKeptOff < prevVoucherOff;
     }
 
+    /** Helium P1-5 只读预判：若将本单会员折扣改为 newMemberPriceOff，是否会导致已核销的门店代金券失格被摘除（纯读不加锁不写库） */
+    public boolean wouldDropVoucherOnMemberDiscount(BarOrderDO order, int newMemberPriceOff) {
+        if (order == null || order.getId() == null) {
+            return false;
+        }
+        int prevVoucherOff = order.getVoucherDiscountAmount() == null ? 0 : order.getVoucherDiscountAmount();
+        if (prevVoucherOff <= 0) {
+            return false;
+        }
+        List<BarMemberCouponDO> used = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getUsedOrderId, order.getId())
+                .eq(BarMemberCouponDO::getCouponType, BarCouponTemplateDO.TYPE_VOUCHER)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                .orderByAsc(BarMemberCouponDO::getId));
+        if (used.isEmpty()) {
+            return false;
+        }
+        int setPart = order.getGrouponAmount() == null ? 0 : order.getGrouponAmount();
+        int totalAmt = order.getTotalAmount() == null ? 0 : order.getTotalAmount();
+        int rate = order.getDiscountRate() == null ? 100 : order.getDiscountRate();
+        int reduce = order.getReduceAmount() == null ? 0 : order.getReduceAmount();
+        int promoOff = order.getPromoOff() == null ? 0 : order.getPromoOff();
+        int grouponOff = order.getGrouponOff() == null ? 0 : order.getGrouponOff();
+        int simBase = BarPayService.payable(totalAmt, setPart, rate, reduce, promoOff,
+                Math.max(0, newMemberPriceOff), Boolean.TRUE.equals(order.getWipeZero()), grouponOff);
+        int normalBeforeVoucher = Math.max(0, simBase - setPart);
+        int remainNormal = normalBeforeVoucher;
+        java.util.Map<Long, Integer> keptByTpl = new java.util.HashMap<>();
+        for (BarMemberCouponDO c : used) {
+            int thMode = c.getThresholdMode() == null ? 0 : c.getThresholdMode();
+            int thAmt = c.getThresholdAmount() == null ? 0 : c.getThresholdAmount();
+            Long tplKey = c.getTemplateId() == null ? -1L : c.getTemplateId();
+            int already = keptByTpl.getOrDefault(tplKey, 0);
+            boolean qualified = true;
+            if (thMode == BarCouponTemplateDO.THRESHOLD_FULL && thAmt > 0) {
+                qualified = normalBeforeVoucher >= thAmt && already < 1;
+            } else if (thMode == BarCouponTemplateDO.THRESHOLD_EVERY_FULL && thAmt > 0) {
+                qualified = (normalBeforeVoucher / thAmt) > already;
+            }
+            int face = c.getFaceValue() == null ? 0 : c.getFaceValue();
+            int cap = c.getUsedDiscountAmount() != null && c.getUsedDiscountAmount() > 0
+                    ? Math.min(face, c.getUsedDiscountAmount())
+                    : face;
+            int newOff = qualified ? Math.min(cap, remainNormal) : 0;
+            if (!qualified || newOff <= 0) {
+                return true;
+            }
+            keptByTpl.put(tplKey, already + 1);
+            remainNormal -= newOff;
+        }
+        return false;
+    }
+
     /** Helium P1-9：查订单当前已核销的门店代金券，供结账页持久展示与撤销 */
     public List<VoucherRedeemResult> listUsedVouchers(Long orderId) {
         if (orderId == null) {

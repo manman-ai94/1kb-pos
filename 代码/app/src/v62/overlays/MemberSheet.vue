@@ -470,7 +470,11 @@ function cancelAmtPreviewTimer() {
   previewSeq++
   previewPending.value = false
 }
-onUnmounted(() => { cancelAmtPreviewTimer() })
+onUnmounted(() => {
+  sheetUnmounted = true
+  cancelAmtPreviewTimer()
+  rollbackAutoDiscountIfUnpaid()
+})
 
 function fenToStr(f: number): string {
   const safe = Math.max(0, Math.round(Number(f) || 0))
@@ -537,6 +541,11 @@ async function refreshPayPreview(overrideAmountFen?: number | null, reqSplitGen?
   const seq = ++previewSeq
   const baseSplitGen = reqSplitGen != null ? reqSplitGen : splitEditGen
   previewPending.value = true
+  // Helium P2-B：若存在在途回滚（如 onPhoneInput/pick 刚触发解绑），先等回滚落库再拉预览，杜绝旧绑卡快照竞态
+  if (inflightRollback) {
+    await inflightRollback
+    if (seq !== previewSeq || sheetUnmounted) return
+  }
   const res = await memberPreviewPayNow(picked.value ? picked.value.id : null, overrideAmountFen != null ? overrideAmountFen : null)
   if (seq !== previewSeq) return
   previewPending.value = false
@@ -549,10 +558,68 @@ async function refreshPayPreview(overrideAmountFen?: number | null, reqSplitGen?
   payPreview.value = res
   const resolvedFen = overrideAmountFen != null ? overrideAmountFen : Math.max(0, Number(res.maxPayable || 0))
   previewTargetFen.value = resolvedFen
+  if (!picked.value || (autoAppliedCardId.value > 0 && Number(picked.value.id) !== autoAppliedCardId.value)) {
+    const needRefetch = autoAppliedCardId.value > 0
+    await rollbackAutoDiscountIfUnpaid()
+    // Helium R2 P1：切卡回滚解绑后必须重拉最新预览，防止界面残留旧卡折扣与阻断新卡自动勾选
+    if (needRefetch && !sheetUnmounted && seq === previewSeq) {
+      await refreshPayPreview(overrideAmountFen, reqSplitGen)
+      return
+    }
+  }
   if (picked.value) {
+    const curCardId = Number(picked.value.id)
     if (overrideAmountFen == null) {
       syncPayAmtDefault()
       syncSplitFromPreview(res)
+      // 1.6.0 #14（L3 双审全量加固）：默认自动勾选须同时满足：可切换 + 可扣额度 > 0 + 不误摘已核销满减代金券 + 实际可省 > 0（不空写库）
+      const eligibleForAuto = res.canToggleMemberDiscount !== false
+        && Number(res.maxPayable || 0) > 0
+        && !res.wouldDropVoucher
+        && Number(res.potentialMemberPriceOff || 0) > 0
+      const boundId = Number(res.memberPriceCardId || 0)
+      const canReplaceBound = !boundId || (autoAppliedCardId.value > 0 && boundId === autoAppliedCardId.value)
+      if (eligibleForAuto && boundId !== curCardId && canReplaceBound && userUncheckedCardId.value !== curCardId && !discountToggling.value) {
+        const myOp = ++discountOpSeq
+        discountToggling.value = true
+        discountAutoBlockedMsg.value = ''
+        const ok = await memberApplyPriceNow(curCardId, {
+          silent: true,
+          onError: (m) => { if (myOp === discountOpSeq && !sheetUnmounted) discountAutoBlockedMsg.value = m },
+        })
+        discountToggling.value = false
+        if (ok) {
+          // Helium P1-6 + Carbon P0-4：若请求在途期间弹窗已关闭或已切到其他卡，立即入队强制回滚杜绝鬼影绑卡；若已切新卡则回滚后自动重刷
+          if (sheetUnmounted || !picked.value || Number(picked.value.id) !== curCardId || myOp !== discountOpSeq) {
+            if (!paidInSession.value) {
+              autoAppliedCardId.value = 0
+              enqueueForcedUnbind().then(() => {
+                if (!sheetUnmounted && picked.value) refreshPayPreview()
+              })
+            }
+            return
+          }
+          autoAppliedCardId.value = curCardId
+          if (seq === previewSeq) {
+            await refreshPayPreview()
+          }
+        }
+        return
+      }
+      // 若此前为卡 A 自动套了折扣，现切换到无折扣/不可自动套用的卡 B，立即强制撤回卡 A 的临时折扣，防串卡享受他人折扣
+      if (!eligibleForAuto && autoAppliedCardId.value > 0 && boundId === autoAppliedCardId.value && boundId !== curCardId && !discountToggling.value) {
+        const myOp = ++discountOpSeq
+        discountToggling.value = true
+        const ok = await memberApplyPriceNow(null, { silent: true, force: true })
+        discountToggling.value = false
+        if (ok) {
+          autoAppliedCardId.value = 0
+          if (!sheetUnmounted && picked.value && Number(picked.value.id) === curCardId && myOp === discountOpSeq && seq === previewSeq) {
+            await refreshPayPreview()
+          }
+        }
+        return
+      }
       return
     }
     // 1.5.0 Helium P1-4 + Carbon P1-5：若在途期间用户已手填合法拆扣且仍在最新 [minPrincipal, maxPrincipal] 内，保留用户手填不覆盖
@@ -694,11 +761,161 @@ const memPriceBoundOther = computed(() => !!(picked.value && payPreview.value &&
 const memPriceBoundAny = computed(() => !!(payPreview.value && payPreview.value.memberPriceCardId))
 const memPriceOffYuan = computed(() => (payPreview.value ? Math.round(Number(payPreview.value.currentMemberPriceOff || 0)) / 100 : 0))
 const memPotentialOffYuan = computed(() => (payPreview.value ? Math.round(Number(payPreview.value.potentialMemberPriceOff || 0)) / 100 : 0))
+
+// 1.6.0 #14（L3 双审全量加固）：会员卡扣款页验证码下方折扣状态机与全出口强制回滚控制
+let sheetUnmounted = false
+let discountOpSeq = 0
+let inflightRollback: Promise<void> | null = null
+const autoAppliedCardId = ref<number>(0)
+const userUncheckedCardId = ref<number>(0)
+const discountAutoBlockedMsg = ref<string>('')
+const discountToggling = ref<boolean>(false)
+const paidInSession = ref<boolean>(false)
+
+function enqueueForcedUnbind(): Promise<void> {
+  const prev = inflightRollback || Promise.resolve()
+  const p = prev.then(() => memberApplyPriceNow(null, { silent: true, force: true })).then(() => {}).finally(() => {
+    if (inflightRollback === p) inflightRollback = null
+  })
+  inflightRollback = p
+  return p
+}
+
+function rollbackAutoDiscountIfUnpaid(): Promise<void> {
+  if (!live.on || paidInSession.value || autoAppliedCardId.value <= 0) {
+    return inflightRollback || Promise.resolve()
+  }
+  autoAppliedCardId.value = 0
+  discountOpSeq++
+  return enqueueForcedUnbind()
+}
+
+async function switchToTopupMode() {
+  cancelAmtPreviewTimer()
+  await rollbackAutoDiscountIfUnpaid()
+  mode.value = 'manage'
+}
+
+function fmtRateShort(r?: number | null): string {
+  const v = Number(r || 100)
+  if (!Number.isFinite(v) || v >= 100) return '不打折'
+  return (v % 10 === 0 ? String(v / 10) : (v / 10).toFixed(1)) + '折'
+}
+const isSchemeDiscountMode = computed(() => Number((payPreview.value && payPreview.value.levelDiscountMode) || 0) === 1)
+const showPayDiscountRow = computed(() => {
+  if (!live.on || !picked.value || !payPreview.value) return false
+  if (isSchemeDiscountMode.value) return true
+  if (memPriceBoundHere.value) return true
+  if (memPotentialOffYuan.value > 0) return true
+  return Number(payPreview.value.levelDiscountRate || 100) < 100
+})
+const payDiscountChecked = computed(() => memPriceBoundHere.value)
+const payDiscountTitle = computed(() => {
+  const pv = payPreview.value
+  if (!pv) return '会员折扣'
+  if (isSchemeDiscountMode.value) {
+    const nm = pv.levelPromoName || '方案折扣'
+    const rt = pv.levelDiscountRate && pv.levelDiscountRate < 100 ? `（${fmtRateShort(pv.levelDiscountRate)}）` : ''
+    return `方案折扣 · ${nm}${rt}`
+  }
+  if (Number(pv.levelDiscountRate || 100) < 100) {
+    return `会员等级折扣 · ${fmtRateShort(pv.levelDiscountRate)}`
+  }
+  return '会员价优惠'
+})
+const payDiscountSubText = computed(() => {
+  const pv = payPreview.value
+  if (!pv) return ''
+  if (discountAutoBlockedMsg.value) return discountAutoBlockedMsg.value
+  if (pv.memberDiscountLockedReason) return pv.memberDiscountLockedReason
+  if (isSchemeDiscountMode.value && !pv.levelPromoAvailable) {
+    return pv.levelPromoReason || '关联的活动折扣暂不可用'
+  }
+  if (payDiscountChecked.value) {
+    if (memPriceOffYuan.value > 0) {
+      return `已按${isSchemeDiscountMode.value ? '方案折扣' : '会员折扣'}结算 · 本单立省 ${fmt(memPriceOffYuan.value)}（可点击取消勾选）`
+    }
+    if (isSchemeDiscountMode.value && Number(pv.levelPromoMatchedCount || 0) === 0) {
+      return '已勾选 · 本单暂无该方案选中商品（未选商品不参与打折）'
+    }
+    return '已勾选 · 本单暂无额外折扣差额'
+  }
+  if (memPotentialOffYuan.value > 0) {
+    if (pv.wouldDropVoucher) {
+      return `已核销满减代金券，启用折扣可省 ${fmt(memPotentialOffYuan.value)} 但会使代金券失效，如需切换请手动勾选`
+    }
+    return `已取消勾选（按原价结算）· 勾选可省 ${fmt(memPotentialOffYuan.value)}`
+  }
+  if (isSchemeDiscountMode.value && Number(pv.levelPromoMatchedCount || 0) === 0) {
+    return '本单暂无该方案选中商品（未选商品不参与打折）'
+  }
+  return '点击勾选启用会员折扣'
+})
+async function onTogglePayDiscount() {
+  if (!picked.value || !payPreview.value || discountToggling.value) return
+  cancelAmtPreviewTimer()
+  const curId = Number(picked.value.id)
+  if (!payDiscountChecked.value) {
+    if (payPreview.value.canToggleMemberDiscount === false || Number(payPreview.value.maxPayable || 0) <= 0) {
+      return showToast(payPreview.value.memberDiscountLockedReason || '当前会员卡无可扣额度，暂不可启用会员折扣', true)
+    }
+    if (isSchemeDiscountMode.value && !payPreview.value.levelPromoAvailable && memPotentialOffYuan.value <= 0) {
+      return showToast(payPreview.value.levelPromoReason || '关联的活动折扣暂不可用', true)
+    }
+    userUncheckedCardId.value = 0
+    discountAutoBlockedMsg.value = ''
+    const myOp = ++discountOpSeq
+    discountToggling.value = true
+    const ok = await memberApplyPriceNow(curId)
+    discountToggling.value = false
+    if (ok) {
+      // Carbon P0-4 + Helium P1-6：手工勾选在途期间若弹窗已关闭或已切卡，立即入队强制回滚杜绝鬼影绑卡
+      if (sheetUnmounted || !picked.value || Number(picked.value.id) !== curId || myOp !== discountOpSeq) {
+        if (!paidInSession.value) {
+          autoAppliedCardId.value = 0
+          enqueueForcedUnbind().then(() => {
+            if (!sheetUnmounted && picked.value) refreshPayPreview()
+          })
+        }
+        return
+      }
+      autoAppliedCardId.value = curId
+      await refreshPayPreview()
+    }
+    return
+  }
+  userUncheckedCardId.value = curId
+  discountAutoBlockedMsg.value = ''
+  const myOp = ++discountOpSeq
+  discountToggling.value = true
+  const ok = await memberApplyPriceNow(null, { force: true })
+  discountToggling.value = false
+  if (ok) {
+    if (autoAppliedCardId.value === curId) autoAppliedCardId.value = 0
+    if (!sheetUnmounted && myOp === discountOpSeq) {
+      await refreshPayPreview()
+    }
+  }
+}
+async function closeMemberSheet() {
+  cancelAmtPreviewTimer()
+  await rollbackAutoDiscountIfUnpaid()
+  closeOverlay()
+}
+
 async function toggleMemberPrice(enable: boolean) {
   if (enable && !picked.value) return
   cancelAmtPreviewTimer()
+  if (!enable && picked.value) {
+    userUncheckedCardId.value = Number(picked.value.id)
+  } else if (enable) {
+    userUncheckedCardId.value = 0
+  }
   const ok = await memberApplyPriceNow(enable ? picked.value.id : null)
-  if (ok) await refreshPayPreview()
+  if (ok) {
+    if (!enable) autoAppliedCardId.value = 0
+    await refreshPayPreview()
+  }
 }
 const payAmtOver = computed(() => {
   const raw = Number(payAmtInput.value)
@@ -731,8 +948,12 @@ async function search() {
   picked.value = cards.value.length === 1 ? cards.value[0] : null
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
+  discountAutoBlockedMsg.value = ''
   payPreview.value = null
   fromPrincipalInput.value = ''; fromGiftInput.value = ''; manualSplitEdited.value = false; previewError.value = false; previewTargetFen.value = null
+  if (!picked.value || (autoAppliedCardId.value > 0 && Number(picked.value.id) !== autoAppliedCardId.value)) {
+    await rollbackAutoDiscountIfUnpaid()
+  }
   if (picked.value) {
     name.value = picked.value.name || ''
     syncPayAmtDefault()
@@ -763,10 +984,14 @@ function pick(c: any) {
   payCouponPhone.value = ''
   payCouponsLoading.value = false
   picked.value = c
+  if (autoAppliedCardId.value > 0 && Number(c && c.id) !== autoAppliedCardId.value) {
+    rollbackAutoDiscountIfUnpaid()
+  }
   if (c && /^1\d{10}$/.test(String(c.phone || ''))) q.value = String(c.phone)
   name.value = c.name || ''
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
+  discountAutoBlockedMsg.value = ''
   payPreview.value = null
   fromPrincipalInput.value = ''; fromGiftInput.value = ''; manualSplitEdited.value = false; previewError.value = false; previewTargetFen.value = null
   syncPayAmtDefault()
@@ -777,6 +1002,7 @@ function pick(c: any) {
 function onPhoneInput(e: any) {
   userInteractedSearch = true
   cancelAmtPreviewTimer()
+  rollbackAutoDiscountIfUnpaid()
   payCouponConfirmOpen.value = false
   payCouponConfirmGroup.value = null
   previewSeq++
@@ -972,6 +1198,7 @@ async function topup() {
 
 async function confirmMemberPay() {
   if (redeemingBusy.value) return
+  if (discountToggling.value) return showToast('正在计算会员折扣，请稍候', true)
   if (!picked.value || maxTake.value <= 0) return
   if (live.on && previewPending.value) return showToast('正在校验扣款限额，请稍候', true)
   if (live.on && previewError.value) return showToast('扣款限额校验失败，请重新选卡后再试', true)
@@ -983,13 +1210,17 @@ async function confirmMemberPay() {
   const pVal = Math.max(0, Number(fromPrincipalInput.value) || 0)
   const gVal = Math.max(0, Number(fromGiftInput.value) || 0)
   if (live.on) {
-    await memberPayNow(
+    const ok = await memberPayNow(
       picked.value.id,
       take.value,
       code,
       manualSplitEdited.value ? pVal : undefined,
       manualSplitEdited.value ? gVal : undefined,
     )
+    if (ok) {
+      paidInSession.value = true
+      autoAppliedCardId.value = 0
+    }
     smsCode.value = ''
     return
   }
@@ -1020,13 +1251,13 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
 
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
-    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
+    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeMemberSheet()"></view>
     <view class="relative sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="member-sheet">
       <view class="k63-op-grabber"></view>
       <view class="px-5 pb-3 border-b border-white/[0.06] shrink-0">
         <view class="k63-op-head">
           <view class="k63-op-head-l">
-            <view class="k63-op-back" data-qa="member-close" @click="closeOverlay()">‹</view>
+            <view class="k63-op-back" data-qa="member-close" @click="closeMemberSheet()">‹</view>
             <view class="min-w-0">
               <view class="flex items-center gap-1.5">
                 <text v-if="!paying" class="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-white/[0.08] text-[#CFD6E6] border border-white/[0.12] shrink-0" data-qa="member-table-badge">{{ tableSel ? tableSel + ' 桌' : '后台' }}</text>
@@ -1075,7 +1306,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
       </view>
       <template v-else-if="searched && cards.length === 0">
         <view class="py-2 text-center text-xs text-[#8E93A4]">{{ paying ? (fullPhone ? '该手机号尚未开卡' : '未查到会员卡，请填完整 11 位手机号') : fullPhone ? '新会员手机号 · 填写下方金额充值即自动建卡' : '未查到卡 · 建新卡请填完整 11 位手机号' }}</view>
-        <view v-if="paying && fullPhone" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" data-qa="member-create" @click="cancelAmtPreviewTimer(); mode = 'manage'">建卡并充值 ›</view>
+        <view v-if="paying && fullPhone" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" data-qa="member-create" @click="switchToTopupMode()">建卡并充值 ›</view>
       </template>
 
       <!-- 充值流水（查到卡后可展开） -->
@@ -1097,16 +1328,15 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
 
       <!-- #13 #14 & 1.0.5 Batch 4A 扣卡模式：3A 动态会员价一键启停 + 4A 四桶限卡预览 + 验证码扣款 -->
       <template v-if="paying">
-        <!-- 3A 结账动态会员价条（未选卡时若本单已绑会员价也支持一键取消） -->
-        <view v-if="live.on && (memPriceBoundAny || (picked && memPotentialOffYuan > 0))" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex items-center justify-between gap-2" data-qa="member-price-bar">
+        <!-- 3A 结账动态会员价条：未选卡且本单已绑、或本单绑了其他会员卡时展示一键取消；选卡后由验证码下方折扣勾选行统一控制 -->
+        <view v-if="live.on && ((!picked && memPriceBoundAny) || memPriceBoundOther)" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex items-center justify-between gap-2" data-qa="member-price-bar">
           <view class="min-w-0">
             <view class="text-xs text-[#F3F4F8] font-medium">
-              {{ memPriceBoundHere ? '已享会员价 · 省 ' + fmt(memPriceOffYuan) : memPriceBoundOther ? '本单已绑其他会员卡享会员价' : memPriceBoundAny ? '本单已享会员价 · 省 ' + fmt(memPriceOffYuan) : '本单可享会员价 · 立省 ' + fmt(memPotentialOffYuan) }}
+              {{ memPriceBoundOther ? '本单已绑其他会员卡享会员折扣' : '本单已享会员折扣 · 省 ' + fmt(memPriceOffYuan) }}
             </view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5">仅替换商品底价，做法加价不打折 · 与活动取更低不叠加</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">如需换卡扣款，请先取消当前会员折扣</view>
           </view>
-          <view v-if="memPriceBoundAny" class="as-btn px-3 py-1.5 rounded-full btn-dark text-[11px] text-[#E06478] shrink-0" data-qa="member-price-cancel" @click="toggleMemberPrice(false)">取消会员价</view>
-          <view v-else class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0" data-qa="member-price-apply" @click="toggleMemberPrice(true)">启用会员价</view>
+          <view class="as-btn px-3 py-1.5 rounded-full btn-dark text-[11px] text-[#E06478] shrink-0" data-qa="member-price-cancel" @click="toggleMemberPrice(false)">取消折扣</view>
         </view>
 
         <!-- 1.0.10 昨日-29 + 1.0.11 #8：会员卡扣款内可选用礼券（代金券放前面，同券合并展示 ×N） -->
@@ -1156,7 +1386,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
                 <text class="text-[#8E93A4]">本次扣款（上限 {{ fmt(maxTake) }}）</text>
                 <text v-if="live.on && payPreview" class="px-1.5 py-0.5 rounded-full text-[9.5px] bg-white/[0.08] text-[#CFD6E6] shrink-0" data-qa="member-deduct-mode-tag">{{ deductModeLabel }}</text>
               </view>
-              <text v-if="picked.balance < effDue" class="text-[#CFD6E6] underline shrink-0" data-qa="member-go-topup" @click="cancelAmtPreviewTimer(); mode = 'manage'">余额不足 · 先充值 ›</text>
+              <text v-if="picked.balance < effDue" class="text-[#CFD6E6] underline shrink-0" data-qa="member-go-topup" @click="switchToTopupMode()">余额不足 · 先充值 ›</text>
             </view>
             <view class="flex items-center gap-2">
               <input type="digit" :value="payAmtInput" placeholder="输入扣款金额（元）" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-pay-amt" @input="onPayAmtChange(val($event))" />
@@ -1192,10 +1422,38 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             <text>体验期测试验证码：{{ smsHint }}</text>
             <text class="underline shrink-0">自动填入</text>
           </view>
+
+          <!-- 1.6.0 #14：验证码下方会员方案折扣/会员折扣显示（默认自动勾选，点击可取消勾选还原原价） -->
+          <view
+            v-if="showPayDiscountRow"
+            class="p-3 rounded-2xl border flex items-start gap-2.5"
+            :class="payDiscountChecked ? 'bg-white/[0.05] border-white/[0.12]' : 'bg-[#08080C] border-white/[0.1]'"
+            :style="payDiscountChecked ? 'border-color:rgba(224,100,120,0.45);' : ''"
+            data-qa="member-pay-discount-row"
+            @click="onTogglePayDiscount()"
+          >
+            <view
+              class="w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 mt-0.5"
+              :class="payDiscountChecked ? 'bg-[#C4253D] border-white/[0.12]' : 'bg-[#08080C] border-white/[0.12]'"
+              :style="payDiscountChecked ? 'border-color:#C4253D;' : 'border-color:rgba(255,255,255,0.28);'"
+              data-qa="member-pay-discount-chk"
+            >
+              <text v-if="payDiscountChecked" class="text-[11px] font-bold text-white">✓</text>
+            </view>
+            <view class="min-w-0 flex-1">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ payDiscountTitle }}</text>
+                <text v-if="discountToggling" class="text-[10px] text-[#8E93A4] shrink-0">计算中…</text>
+                <text v-else-if="payDiscountChecked && memPriceOffYuan > 0" class="text-xs font-mono-num font-semibold text-[#FF8DA3] shrink-0">-{{ fmt(memPriceOffYuan) }}</text>
+                <text v-else-if="!payDiscountChecked && memPotentialOffYuan > 0" class="text-[11px] font-mono-num text-[#9DA4B8] shrink-0">可省 {{ fmt(memPotentialOffYuan) }}</text>
+              </view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5" style="line-height:1.4;">{{ payDiscountSubText }}</view>
+            </view>
+          </view>
         </template>
         <view v-else-if="picked" class="flex items-center justify-between px-1">
           <text class="text-[10px] text-[#E06478]">{{ (payPreview && payPreview.rejectReason) || '当前卡余额不足，无法扣款' }}</text>
-          <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="cancelAmtPreviewTimer(); mode = 'manage'">先充值 ›</text>
+          <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="switchToTopupMode()">先充值 ›</text>
         </view>
       </template>
 

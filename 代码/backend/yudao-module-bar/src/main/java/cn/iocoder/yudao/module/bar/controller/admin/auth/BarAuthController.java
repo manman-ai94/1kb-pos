@@ -261,10 +261,14 @@ public class BarAuthController {
     @GetMapping("/shop-lookup")
     @PermitAll
     @TenantIgnore
-    @Operation(summary = "1.3.0 Slice 6B：凭企业号查询脱敏门店名称、部门列表与职位列表（带 IP 防枚举限流）")
-    public CommonResult<BarStaffApplyService.ShopLookupVO> shopLookup(@RequestParam("shopCode") String shopCode,
-                                                                      HttpServletRequest request) {
-        return success(staffApplyService.shopLookup(shopCode, clientIp(request)));
+    @Operation(summary = "1.3.0 Slice 6B / 1.6.0 #19：凭企业号或职位注册码 scene 查询脱敏门店、部门与职位（支持防篡改验签锁岗/锁部门，带 IP 防枚举限流）")
+    public CommonResult<BarStaffApplyService.ShopLookupVO> shopLookup(
+            @RequestParam(value = "shopCode", required = false) @Size(max = 16, message = "企业号格式不正确") String shopCode,
+            @RequestParam(value = "positionId", required = false) Long positionId,
+            @RequestParam(value = "posSig", required = false) @Size(max = 32, message = "注册码签名格式不正确") String posSig,
+            @RequestParam(value = "scene", required = false) @Size(max = 64, message = "注册码参数格式不正确") String scene,
+            HttpServletRequest request) {
+        return success(staffApplyService.shopLookup(shopCode, positionId, posSig, scene, clientIp(request)));
     }
 
     @PostMapping("/staff-register-sms")
@@ -284,7 +288,7 @@ public class BarAuthController {
     public CommonResult<Long> staffRegister(@Valid @RequestBody StaffRegisterVO reqVO, HttpServletRequest request) {
         Long id = staffApplyService.submitRegister(new BarStaffApplyService.StaffRegisterCmd(
                 reqVO.getShopCode(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getSmsCode(),
-                reqVO.getDeptId(), reqVO.getPositionId(), reqVO.getWxCode()), clientIp(request));
+                reqVO.getDeptId(), reqVO.getPositionId(), reqVO.getWxCode(), reqVO.getPosSig(), reqVO.getScene()), clientIp(request));
         return success(id);
     }
 
@@ -756,8 +760,7 @@ public class BarAuthController {
 
     @Data
     public static class StaffRegisterVO {
-        @NotBlank(message = "请填企业号")
-        @Size(min = 6, max = 16, message = "企业号格式不正确")
+        @Size(max = 16, message = "企业号格式不正确")
         private String shopCode;
         @NotBlank(message = "请填姓名")
         @Size(max = 20, message = "姓名最多 20 个字")
@@ -771,6 +774,12 @@ public class BarAuthController {
         private Long deptId;
         private Long positionId;
         private String wxCode;
+        /** 1.6.0 #19 职位注册码防篡改签名（扫码注册必填，后端强验与 shopCode+positionId 匹配） */
+        @Size(max = 32, message = "注册码签名格式不正确")
+        private String posSig;
+        /** 1.6.0 #19 紧凑职位注册码 scene（含防篡改签名与可选锁定部门） */
+        @Size(max = 64, message = "注册码参数格式不正确")
+        private String scene;
     }
 
     @Data

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
 // 1.0.6 #9 会员列表（等级/余额/本金/赠金/积分/停启用/调积分/改等级价）+ 会员等级规则 V0-V9
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast, openOverlay } from '../../v62/core'
-import { closeShopScreen } from '../../v62/shopBridge'
+import { closeShopScreen, openSubShopScreen } from '../../v62/shopBridge'
 import {
   live,
   shopCanModule,
+  shopCanPromo,
   shopIsOwner,
   loadShopMembers,
   shopSaveMemberLevels,
@@ -25,12 +26,50 @@ const shop = computed<any>(() => state.shop || {})
 const isAdmin = computed(() => shopCanModule('member_card'))
 const canIssueCoupon = computed(() => shopCanModule('member_coupon'))
 const isOwner = computed(() => shopIsOwner())
+const canPromo = computed(() => shopCanPromo())
 
 // 1.0.9 #22：会员列表去掉等级管理页签；仅从工作台「会员等级设置」入口进入时展示等级规则
 const isLevelsMode = computed<boolean>(() => state._shopMembersTab === 'levels')
 const searchQ = ref('')
 const members = computed<any[]>(() => shop.value.members || [])
 const levels = computed<any[]>(() => shop.value.memberLevels || [])
+// 1.6.0 #14：门店打折类活动折扣（type === 1）供会员等级「方案折扣」勾选
+const discountPromos = computed<any[]>(() =>
+  (shop.value.promos || []).filter((p: any) => Number(p.type) === 1),
+)
+
+function promoRateLabel(rate?: number | null): string {
+  const r = Number(rate || 100)
+  if (!Number.isFinite(r) || r >= 100) return '不打折'
+  return (r % 10 === 0 ? String(r / 10) : (r / 10).toFixed(1)) + '折'
+}
+
+function promoScopeTag(p: any): string {
+  const cLen = Array.isArray(p.categoryIds) ? p.categoryIds.length : 0
+  const pLen = Array.isArray(p.productIds) ? p.productIds.length : 0
+  if (pLen > 0 && cLen > 0) return `${cLen}类+${pLen}品`
+  if (pLen > 0) return `指定${pLen}品`
+  if (cLen > 0) return `指定${cLen}类`
+  return '全单单点'
+}
+
+function levelBadgeText(c: any): string {
+  const code = String(c.levelCode || 'V0').toUpperCase()
+  const lv = levels.value.find((x: any) => String(x.levelCode || '').toUpperCase() === code)
+  const priceText = c.priceType === 1 ? '会员价' : '零售价'
+  if (lv && Number(lv.discountMode) === 1) {
+    if (!lv.discountPromoName) return `${priceText} · 方案已删除`
+    const rText = lv.discountPromoRate ? promoRateLabel(lv.discountPromoRate) : ''
+    const offTag = lv.discountPromoEnabled === false ? '(已停用)' : ''
+    return `${priceText} · ${lv.discountPromoName}${rText ? '(' + rText + ')' : ''}${offTag}`
+  }
+  return `${priceText}${c.discountRate && c.discountRate < 100 ? ' · ' + promoRateLabel(c.discountRate) : ''}`
+}
+
+function findLevelByCode(code: string) {
+  const norm = String(code || 'V0').toUpperCase()
+  return levels.value.find((x: any) => String(x.levelCode || '').toUpperCase() === norm) || null
+}
 
 // 1.0.9 #22 & 1.0.10 昨日-24 新增会员弹层（支持选填卡号）
 const createOpen = ref(false)
@@ -97,30 +136,118 @@ let txnsSeq = 0
 const levelChoices = computed<any[]>(() =>
   levels.value.length ? levels.value : [{ levelCode: 'V0', priceType: 0, discountRate: 100 }, { levelCode: 'V1', priceType: 0, discountRate: 100 }, { levelCode: 'V2', priceType: 0, discountRate: 100 }, { levelCode: 'V3', priceType: 0, discountRate: 100 }],
 )
+const editLevelObj = computed<any>(() => findLevelByCode(editLevel.value))
+const createLevelObj = computed<any>(() => findLevelByCode(createLevel.value))
+const editLevelUsesScheme = computed<boolean>(() => !!(editLevelObj.value && Number(editLevelObj.value.discountMode) === 1))
+const createLevelUsesScheme = computed<boolean>(() => !!(createLevelObj.value && Number(createLevelObj.value.discountMode) === 1))
+
 function selectCardLevel(lv: any) {
   editLevel.value = lv.levelCode
   if (lv.priceType != null) editPriceType.value = lv.priceType === 1 ? 1 : 0
-  if (lv.discountRate != null) editDiscount.value = String(lv.discountRate)
+  if (Number(lv.discountMode) === 1) {
+    editDiscount.value = '100'
+  } else if (lv.discountRate != null) {
+    editDiscount.value = String(lv.discountRate)
+  }
 }
 
-// 等级规则草稿（支持 V0-V9，使用字符串字段防删除/输入小数点立即跳变）
+// 等级规则草稿（支持 V0-V9；Helium P1-1 + Carbon P0-5：用 hasRestoredDraft 保护跨屏新增活动返回后不被异步 loadShopMembers 冲掉草稿）
 const levelDrafts = ref<any[]>([])
+let hasRestoredDraft = false
+let jumpingToPromo = false
+function mapLevelDraft(lv: any) {
+  return {
+    ...lv,
+    discountMode: Number(lv.discountMode) === 1 ? 1 : 0,
+    discountPromoId: lv.discountPromoId != null ? Number(lv.discountPromoId) : null,
+    deductMode: lv.deductMode != null ? Number(lv.deductMode) : 1,
+    thresholdStr: String(lv.upgradeThreshold != null ? lv.upgradeThreshold : 0),
+    discountStr: Number(lv.discountMode) === 1 ? '100' : String(lv.discountRate != null ? lv.discountRate : 100),
+  }
+}
+function applyCachedDraftsIfAny(): boolean {
+  const cached = state._memberLevelDraftsCache
+  if (!Array.isArray(cached) || !cached.length) return false
+  const restored = cached.map((x: any) => ({ ...x }))
+  const createdPromoId = Number(state._lastCreatedPromoId || 0)
+  const targetCode = String(state._promoPickTargetLevelCode || '').toUpperCase()
+  if (createdPromoId > 0 && targetCode) {
+    const hit = restored.find((x: any) => String(x.levelCode || '').toUpperCase() === targetCode)
+    if (hit) {
+      hit.discountMode = 1
+      hit.discountPromoId = createdPromoId
+      hit.discountStr = '100'
+    }
+  }
+  state._memberLevelDraftsCache = null
+  state._lastCreatedPromoId = 0
+  state._promoPickTargetLevelCode = ''
+  hasRestoredDraft = true
+  levelDrafts.value = restored
+  return true
+}
 watch(
   () => levels.value,
   (list) => {
-    levelDrafts.value = (list || []).map((lv: any) => ({
-      ...lv,
-      deductMode: lv.deductMode != null ? Number(lv.deductMode) : 1,
-      thresholdStr: String(lv.upgradeThreshold != null ? lv.upgradeThreshold : 0),
-      discountStr: String(lv.discountRate != null ? lv.discountRate : 100),
-    }))
+    if (applyCachedDraftsIfAny()) return
+    if (hasRestoredDraft) return
+    levelDrafts.value = (list || []).map(mapLevelDraft)
   },
   { immediate: true },
 )
 
 onMounted(() => {
+  applyCachedDraftsIfAny()
   loadShopMembers()
 })
+
+onUnmounted(() => {
+  if (!jumpingToPromo) {
+    state._memberLevelDraftsCache = null
+    state._promoPickTargetLevelCode = ''
+    state._lastCreatedPromoId = 0
+  }
+})
+
+function setLevelDiscountMode(lv: any, mode: 0 | 1) {
+  if (!isOwner.value) return
+  lv.discountMode = mode
+  if (mode === 0) {
+    lv.discountPromoId = null
+    if (!lv.discountStr || Number(lv.discountStr) < 10 || Number(lv.discountStr) > 100) {
+      lv.discountStr = '100'
+    }
+  } else {
+    lv.discountStr = '100'
+    // 1.6.0 Boss 决策 5：切换到方案折扣时若暂无活动折扣，清晰提示去新增活动折扣
+    if (!canPromo.value) {
+      showToast('门店暂未开启活动折扣模块，请先开通后再配置方案折扣', true)
+    } else if (!discountPromos.value.length) {
+      showToast('门店暂无活动折扣，请点击「新增活动折扣」先添加', true)
+    }
+  }
+}
+
+function goAddPromoForLevel(lv: any) {
+  if (!isOwner.value) return
+  if (!canPromo.value) {
+    showToast('请先在门店模块中开通或启用活动折扣功能', true)
+    return
+  }
+  jumpingToPromo = true
+  state._memberLevelDraftsCache = levelDrafts.value.map((x: any) => ({ ...x }))
+  state._promoPickTargetLevelCode = String(lv.levelCode || '').toUpperCase()
+  state._promoAutoOpenCreate = true
+  state._promoReturnAfterCreate = true
+  state._lastCreatedPromoId = 0
+  openSubShopScreen('shop_promos', () => () => {
+    jumpingToPromo = false
+    state._memberLevelDraftsCache = null
+    state._promoPickTargetLevelCode = ''
+    state._promoAutoOpenCreate = false
+    state._promoReturnAfterCreate = false
+  })
+}
 
 const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 
@@ -136,7 +263,9 @@ function openCreateModal() {
   const firstLv = levelChoices.value[0]
   createLevel.value = (firstLv && firstLv.levelCode) || 'V0'
   createPriceType.value = (firstLv && firstLv.priceType === 1) ? 1 : 0
-  createDiscount.value = String((firstLv && firstLv.discountRate != null) ? firstLv.discountRate : 100)
+  createDiscount.value = (firstLv && Number(firstLv.discountMode) === 1)
+    ? '100'
+    : String((firstLv && firstLv.discountRate != null) ? firstLv.discountRate : 100)
   createOpen.value = true
 }
 
@@ -149,7 +278,11 @@ function openIssueCoupon(c: any) {
 function selectCreateLevel(lv: any) {
   createLevel.value = lv.levelCode
   if (lv.priceType != null) createPriceType.value = lv.priceType === 1 ? 1 : 0
-  if (lv.discountRate != null) createDiscount.value = String(lv.discountRate)
+  if (Number(lv.discountMode) === 1) {
+    createDiscount.value = '100'
+  } else if (lv.discountRate != null) {
+    createDiscount.value = String(lv.discountRate)
+  }
 }
 
 async function commitCreateMember() {
@@ -410,6 +543,8 @@ function addNextLevel() {
     priceType: 0,
     discountRate: 100,
     discountStr: '100',
+    discountMode: 0,
+    discountPromoId: null,
     deductMode: 1,
     enabled: true,
   })
@@ -430,7 +565,11 @@ function removeLevel(lv: any, idx: number) {
     confirmText: '确认删除',
     success: async (res) => {
       if (res.confirm) {
-        await shopDeleteMemberLevel(lv.levelCode)
+        hasRestoredDraft = true
+        const ok = await shopDeleteMemberLevel(lv.levelCode)
+        if (ok) {
+          levelDrafts.value = levelDrafts.value.filter((x: any) => String(x.levelCode || '').toUpperCase() !== String(lv.levelCode || '').toUpperCase())
+        }
       }
     },
   })
@@ -439,18 +578,45 @@ function removeLevel(lv: any, idx: number) {
 async function saveLevels() {
   if (!isOwner.value || live.busy) return
   for (const lv of levelDrafts.value) {
-    const d = Number(lv.discountStr)
-    if (!Number.isFinite(d) || !Number.isInteger(d) || d < 10 || d > 100) {
-      return showToast(`${lv.levelCode} 折扣须填 10~100 整数（如 8.5 折请填 85）`, true)
+    const discMode = Number(lv.discountMode) === 1 ? 1 : 0
+    if (discMode === 1) {
+      if (!lv.discountPromoId || Number(lv.discountPromoId) <= 0) {
+        return showToast(`${lv.levelCode} 已勾选方案折扣，请选择一条活动折扣或点击新增`, true)
+      }
+      // Carbon P2-1：仅在活动折扣模块开启且已拉到活动列表时做前端存在性拦截，避免模块关闭期间误拦修改其他等级
+      if (canPromo.value && shop.value.promosReady) {
+        const exists = discountPromos.value.some((p: any) => Number(p.id) === Number(lv.discountPromoId))
+        if (!exists) {
+          return showToast(`${lv.levelCode} 原关联的活动折扣已删除，请重新选择或新增`, true)
+        }
+      }
+    } else {
+      const d = Number(lv.discountStr)
+      if (!Number.isFinite(d) || !Number.isInteger(d) || d < 10 || d > 100) {
+        return showToast(`${lv.levelCode} 折扣须填 10~100 整数（如 8.5 折请填 85）`, true)
+      }
     }
   }
-  const payload = levelDrafts.value.map((lv: any) => ({
-    ...lv,
-    upgradeThreshold: Math.max(0, Number(lv.thresholdStr) || 0),
-    discountRate: Number(lv.discountStr),
-    deductMode: [1, 2, 3].includes(Number(lv.deductMode)) ? Number(lv.deductMode) : 1,
-  }))
-  await shopSaveMemberLevels(payload)
+  const payload = levelDrafts.value.map((lv: any) => {
+    const discMode = Number(lv.discountMode) === 1 ? 1 : 0
+    const parsedRate = Number(lv.discountStr)
+    return {
+      ...lv,
+      upgradeThreshold: Math.max(0, Number(lv.thresholdStr) || 0),
+      discountMode: discMode,
+      discountRate: discMode === 0 ? parsedRate : 100,
+      discountPromoId: discMode === 1 ? Number(lv.discountPromoId) : null,
+      deductMode: [1, 2, 3].includes(Number(lv.deductMode)) ? Number(lv.deductMode) : 1,
+    }
+  })
+  const ok = await shopSaveMemberLevels(payload)
+  if (ok) {
+    hasRestoredDraft = false
+    state._memberLevelDraftsCache = null
+    state._promoPickTargetLevelCode = ''
+    state._lastCreatedPromoId = 0
+    levelDrafts.value = (levels.value || []).map(mapLevelDraft)
+  }
 }
 
 function cycleUpgradeMode(lv: any) {
@@ -501,7 +667,7 @@ function deductModeText(m: number) {
               <view class="flex items-center gap-1.5 shrink-0">
                 <text v-if="c.status === 1" class="px-2 py-0.5 rounded-full text-[9.5px] bg-[#C4253D]/20 text-[#E5687D]">已停用</text>
                 <template v-else>
-                  <text class="text-[10px] text-[#CFD6E6]">{{ c.priceType === 1 ? '会员价' : '零售价' }}{{ c.discountRate && c.discountRate < 100 ? ' · ' + (c.discountRate / 10) + '折' : '' }}</text>
+                  <text class="text-[10px] text-[#CFD6E6]">{{ levelBadgeText(c) }}</text>
                   <view v-if="canIssueCoupon" class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10px] font-medium shrink-0" :data-qa="'member-issue-btn-' + c.id" @click.stop="openIssueCoupon(c)">发券</view>
                 </template>
               </view>
@@ -550,7 +716,7 @@ function deductModeText(m: number) {
                 <view v-if="isOwner && lv.levelCode !== 'V0'" class="as-btn px-2 py-1 rounded-full btn-dark text-[10px] text-[#E5687D]" :data-qa="'level-del-' + lv.levelCode" @click="removeLevel(lv, idx)">删除</view>
               </view>
             </view>
-            <view class="grid grid-cols-3 gap-2 pt-1 border-t border-white/[0.05]">
+            <view class="grid grid-cols-2 gap-2 pt-1 border-t border-white/[0.05]">
               <view class="space-y-1">
                 <view class="text-[9.5px] text-[#7D8498]">升级条件</view>
                 <view class="as-btn py-1.5 rounded-lg btn-dark text-[10.5px] text-center text-[#CFD6E6]" @click="isOwner && cycleUpgradeMode(lv)">{{ upgradeModeText(lv.upgradeMode) }}</view>
@@ -559,9 +725,84 @@ function deductModeText(m: number) {
                 <view class="text-[9.5px] text-[#7D8498]">门槛（元）</view>
                 <input :disabled="!isOwner || lv.upgradeMode === 0" type="digit" :value="lv.thresholdStr" class="w-full px-2 py-1.5 rounded-lg bg-[#08080C] border border-white/[0.08] font-mono-num text-xs text-[#F3F4F8]" @input="lv.thresholdStr = val($event)" />
               </view>
-              <view class="space-y-1">
-                <view class="text-[9.5px] text-[#7D8498]">折扣率%（100无折）</view>
-                <input :disabled="!isOwner" type="number" :value="lv.discountStr" class="w-full px-2 py-1.5 rounded-lg bg-[#08080C] border border-white/[0.08] font-mono-num text-xs text-[#F3F4F8]" @input="lv.discountStr = val($event)" />
+            </view>
+            <!-- 1.6.0 #14：折扣设置独立成行（默认 100% 会员折扣率不打折，可手动勾选「方案折扣」关联活动折扣或一键新增） -->
+            <view class="pt-1.5 border-t border-white/[0.05] space-y-2" :data-qa="'level-discount-row-' + lv.levelCode">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[9.5px] text-[#7D8498]">折扣设置</text>
+                <view v-if="isOwner" class="flex items-center gap-1.5">
+                  <view
+                    class="as-btn px-2.5 py-1 rounded-full text-[10px]"
+                    :class="Number(lv.discountMode) !== 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+                    :data-qa="'level-dmode-rate-' + lv.levelCode"
+                    @click="setLevelDiscountMode(lv, 0)"
+                  >会员折扣率</view>
+                  <view
+                    class="as-btn px-2.5 py-1 rounded-full text-[10px]"
+                    :class="Number(lv.discountMode) === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+                    :data-qa="'level-dmode-promo-' + lv.levelCode"
+                    @click="setLevelDiscountMode(lv, 1)"
+                  >{{ Number(lv.discountMode) === 1 ? '✓ 方案折扣' : '方案折扣' }}</view>
+                </view>
+                <text v-else class="text-[10px] text-[#CFD6E6]">{{ Number(lv.discountMode) === 1 ? '方案折扣' : '会员折扣率' }}</text>
+              </view>
+              <!-- 模式 0：会员折扣率（默认 100% 不打折） -->
+              <view v-if="Number(lv.discountMode) !== 1" class="flex items-center gap-2">
+                <input
+                  :disabled="!isOwner"
+                  type="number"
+                  :value="lv.discountStr"
+                  placeholder="100 表示不打折"
+                  placeholder-style="color:#5B6172"
+                  class="flex-1 px-2.5 py-1.5 rounded-lg bg-[#08080C] border border-white/[0.08] font-mono-num text-xs text-[#F3F4F8]"
+                  :data-qa="'level-rate-inp-' + lv.levelCode"
+                  @input="lv.discountStr = val($event)"
+                />
+                <text class="text-[10.5px] font-mono-num text-[#9DA4B8] shrink-0">{{ promoRateLabel(Number(lv.discountStr)) }}</text>
+              </view>
+              <!-- 模式 1：方案折扣（关联活动折扣，仅方案选中商品参与） -->
+              <view v-else class="space-y-1.5" :data-qa="'level-promo-picker-' + lv.levelCode">
+                <!-- Carbon P2-1：非店主只读或活动模块关闭时，直接展示等级 VO 附带的方案只读摘要，不误报「暂无活动折扣」 -->
+                <view v-if="!isOwner || !canPromo" class="p-2.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+                  <text class="text-[11px] text-[#CFD6E6]">
+                    {{ lv.discountPromoName ? `${lv.discountPromoName}（${promoRateLabel(lv.discountPromoRate)}）${lv.discountPromoEnabled === false ? ' · 已停用' : ''}` : (lv.discountPromoId ? '原关联活动已删除' : '未选择活动折扣') }}
+                  </text>
+                  <text v-if="!canPromo" class="text-[9.5px] text-[#8E95A8] shrink-0">活动模块未开</text>
+                </view>
+                <view v-else-if="!discountPromos.length" class="p-2.5 rounded-xl bg-[#08080C] border border-[#C4253D]/35 flex items-center justify-between gap-2">
+                  <text class="text-[10.5px] text-[#FF8DA3] flex-1">暂无活动折扣，请先添加活动折扣方案</text>
+                  <view
+                    class="as-btn px-3 py-1.5 rounded-full btn-vapor text-[10.5px] font-medium shrink-0"
+                    :data-qa="'level-add-promo-' + lv.levelCode"
+                    @click="goAddPromoForLevel(lv)"
+                  >+ 新增活动折扣</view>
+                </view>
+                <template v-else>
+                  <view class="flex flex-wrap gap-1.5">
+                    <view
+                      v-for="p in discountPromos"
+                      :key="lv.levelCode + '-pr-' + p.id"
+                      class="as-btn px-2.5 py-1.5 rounded-xl text-[10.5px] flex items-center gap-1"
+                      :class="Number(lv.discountPromoId) === Number(p.id) ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'"
+                      :data-qa="'level-pick-promo-' + lv.levelCode + '-' + p.id"
+                      @click="lv.discountPromoId = p.id"
+                    >
+                      <text>{{ p.name }}</text>
+                      <text class="font-mono-num" style="opacity:0.8;">{{ promoRateLabel(p.rate) }}</text>
+                      <text class="text-[9px]" style="opacity:0.7;">· {{ promoScopeTag(p) }}</text>
+                      <text v-if="!p.enabled" class="text-[9px] text-[#E5687D]">(停用)</text>
+                    </view>
+                    <view
+                      class="as-btn px-2.5 py-1.5 rounded-xl btn-dark text-[10.5px] text-[#FF8DA3] border border-[#C4253D]/40"
+                      :data-qa="'level-add-promo-' + lv.levelCode"
+                      @click="goAddPromoForLevel(lv)"
+                    >+ 新增</view>
+                  </view>
+                  <view v-if="lv.discountPromoId && !discountPromos.some((p: any) => Number(p.id) === Number(lv.discountPromoId))" class="text-[10px] text-[#FF8DA3]">
+                    原关联的活动折扣已删除，请重新勾选或新增
+                  </view>
+                  <view v-else class="text-[9.5px] text-[#7D8498]">仅方案内选中的商品/分类参与打折，未选商品保持原价</view>
+                </template>
               </view>
             </view>
             <view class="pt-1.5 border-t border-white/[0.05] space-y-1">
@@ -697,7 +938,8 @@ function deductModeText(m: number) {
               <view class="flex items-center gap-1.5">
                 <view class="as-btn px-2.5 py-1.5 rounded-xl text-[11px] shrink-0" :class="editPriceType === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="editPriceType = 0">零售价</view>
                 <view class="as-btn px-2.5 py-1.5 rounded-xl text-[11px] shrink-0" :class="editPriceType === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="editPriceType = 1">会员价</view>
-                <input type="number" :value="editDiscount" placeholder="折扣率%(100无折)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="editDiscount = val($event)" />
+                <view v-if="editLevelUsesScheme" class="flex-1 px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[10.5px] text-[#9DA4B8] truncate">按方案折扣：{{ (editLevelObj && editLevelObj.discountPromoName) || '已绑定方案' }}</view>
+                <input v-else type="number" :value="editDiscount" placeholder="折扣率%(100无折)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="editDiscount = val($event)" />
                 <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] font-medium shrink-0" data-qa="member-edit-save-btn" @click="saveCardMeta()">保存</view>
               </view>
             </view>
@@ -751,8 +993,9 @@ function deductModeText(m: number) {
                 </view>
               </view>
               <view class="space-y-1.5">
-                <view class="text-[10.5px] text-[#8E95A8]">专属折扣（100 无折）</view>
-                <input type="number" :value="createDiscount" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="createDiscount = val($event)" />
+                <view class="text-[10.5px] text-[#8E95A8]">{{ createLevelUsesScheme ? '等级方案折扣' : '专属折扣（100 无折）' }}</view>
+                <view v-if="createLevelUsesScheme" class="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs text-[#CFD6E6] truncate">{{ (createLevelObj && createLevelObj.discountPromoName) || '按等级方案生效' }}</view>
+                <input v-else type="number" :value="createDiscount" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="createDiscount = val($event)" />
               </view>
             </view>
           </view>

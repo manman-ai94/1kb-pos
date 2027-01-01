@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.*;
 import cn.iocoder.yudao.module.bar.dal.mysql.*;
@@ -16,14 +17,22 @@ import cn.iocoder.yudao.module.system.dal.mysql.user.AdminUserMapper;
 import cn.iocoder.yudao.module.system.service.tenant.TenantService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
@@ -51,7 +60,15 @@ public class BarStaffApplyService {
     public static final int UNVERIFIED_PENDING_POOL_CAP = 50;
     /** 1.4.0 #17：单次批量审批/拒绝/恢复最大条数 */
     public static final int BATCH_MAX_SIZE = 50;
+    /** 1.6.0 #19：职位注册码签名长度（12 位 Base64URL = 72 bit HMAC-SHA256 截断，兼顾防篡改与微信 32 字符 scene 上限） */
+    private static final int QR_SIG_LEN = 12;
+    private static final String DEV_QR_FALLBACK_SEED = "1kb-local-dev-only-staff-pos-qr-hmac-v1";
 
+    @Value("${BARPOS_STAFF_QR_SECRET:${BARPOS_SENSITIVE_AES_KEY:}}")
+    private String staffQrSecret;
+
+    @Resource
+    private Environment environment;
     @Resource
     private BarShopSettingService shopSettingService;
     @Resource
@@ -85,38 +102,333 @@ public class BarStaffApplyService {
     @Resource
     private TransactionTemplate transactionTemplate;
 
-    // ========== 公开：凭企业号查店 + 员工自主注册 ==========
+    // ========== 1.6.0 #19：职位专属员工注册码（签名防篡改 + 防越权签发 + 启动期 Fail-Fast + 紧凑 scene ≤ 30 字符） ==========
 
-    public ShopLookupVO shopLookup(String rawShopCode, String clientIp) {
-        loginRateLimiter.checkShopLookupAllowed(clientIp);
-        String code = BarShopSettingService.normalizeShopCode(rawShopCode);
-        if (code == null) {
-            loginRateLimiter.recordShopLookup(clientIp, true);
+    /** Helium P1-8：非纯 local 环境在启动期立即校验签名密钥长度（fail-fast），且严禁 local+prod 混配退回仓库种子 */
+    @PostConstruct
+    void validateStaffQrSecretOnStartup() {
+        deriveStaffQrHmacKey();
+    }
+
+    private boolean isLocalDevOnly() {
+        return environment != null
+                && environment.acceptsProfiles(Profiles.of("local"))
+                && !environment.acceptsProfiles(Profiles.of("prod", "tiyan", "staging", "test"));
+    }
+
+    /**
+     * 为指定职位生成防篡改注册码（不在事务内，避免调微信 HTTP 接口占 DB 连接）。
+     * - 权限：与前端 Tab 2「职位权限」对齐，仅 role_mgr 可调；非店主严禁签发高于自身权限的职位码（守 permService.within 防越权）。
+     * - 冻结/过期/停用门店禁止签发注册码（Carbon P1-2）；平台只读访问不写库。
+     * - 受限部门主管签发时自动绑定其可管部门，防止新员工默认落入总经办导致主管自己看不到审不了（Carbon P1-3）。
+     * - scene 采用 base36 紧凑编码 r.<tid36>.<pid36>.<sig12> / d.<tid36>.<pid36>.<did36>.<sig12>，即使 16 位自定义企业号也恒 <= 32 字符（Carbon P1-1）。
+     */
+    public PositionRegisterQrVO getPositionRegisterQr(Long positionId) {
+        Perms me = permService.current();
+        if (!me.isReadOnly()) {
+            permService.requireModule("职位注册码", "role_mgr");
+            shopSettingService.requireNotFrozen();
+        }
+        BarPositionDO pos = positionId == null ? null : positionMapper.selectById(positionId);
+        if (pos == null) {
+            throw exception(POSITION_NOT_EXISTS);
+        }
+        if (!me.isOwner() && !me.isReadOnly() && !permService.within(me, pos)) {
+            throw exception(POSITION_ABOVE_ME);
+        }
+        Long tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null || tenantId <= 1L) {
             throw exception(SHOP_CODE_INVALID);
         }
-        BarShopSettingDO setting = shopSettingService.findByShopCodeIgnoreTenant(code);
+        BarShopSettingDO setting = shopSettingService.get();
+        TenantDO tenant = TenantUtils.executeIgnore(() -> tenantService.getTenant(tenantId));
+        if (!isTenantOpenForRegister(tenant, setting)) {
+            throw exception(SHOP_CODE_INVALID);
+        }
+        String code;
+        if (me.isReadOnly()) {
+            code = BarShopSettingService.normalizeShopCode(setting == null ? null : setting.getShopCode());
+        } else {
+            code = BarShopSettingService.normalizeShopCode(shopSettingService.ensureShopCode());
+            setting = shopSettingService.get();
+        }
+        if (code == null) {
+            throw exception(SHOP_CODE_INVALID);
+        }
+        String shopName = (setting != null && StrUtil.isNotBlank(setting.getShopName()))
+                ? setting.getShopName().trim()
+                : (tenant != null && StrUtil.isNotBlank(tenant.getName()) ? tenant.getName().trim() : "1Kb 门店");
+
+        // Carbon P1-3：受限部门主管签发职位码时锁定其可管辖部门，防扫码落入总经办脱管
+        Long lockedDeptId = null;
+        String lockedDeptName = null;
+        Set<Long> myAllowedDepts = resolveMyAllowedDeptSet(me);
+        if (myAllowedDepts != null) {
+            List<BarDeptDO> allDepts = deptService.listAllReadOnly();
+            BarDeptDO matchedDept = allDepts.stream()
+                    .filter(d -> myAllowedDepts.contains(d.getId()))
+                    .findFirst().orElse(null);
+            if (matchedDept == null) {
+                throw exception(PERM_DENIED, "生成可见部门范围以外的职位注册码");
+            }
+            lockedDeptId = matchedDept.getId();
+            lockedDeptName = matchedDept.getName();
+        }
+
+        String posSig = signPositionRegisterQr(tenantId, code, pos.getId(), lockedDeptId);
+        String tid36 = Long.toString(tenantId, 36);
+        String pid36 = Long.toString(pos.getId(), 36);
+        String scene = lockedDeptId != null
+                ? ("d." + tid36 + "." + pid36 + "." + Long.toString(lockedDeptId, 36) + "." + posSig)
+                : ("p." + tid36 + "." + pid36 + "." + posSig);
+        BarWxCodeService.QrImage wxacode = wxCodeService.staffRegisterQr(scene);
+
+        PositionRegisterQrVO vo = new PositionRegisterQrVO();
+        vo.setShopCode(code);
+        vo.setShopName(shopName);
+        vo.setPositionId(pos.getId());
+        vo.setPositionName(pos.getName());
+        vo.setDeptId(lockedDeptId);
+        vo.setDeptName(lockedDeptName);
+        vo.setPosSig(posSig);
+        vo.setScene(scene);
+        vo.setRegisterPath("sub-extra/staff-register/index?scene=" + scene);
+        vo.setWxacode(wxacode);
+        return vo;
+    }
+
+    private byte[] deriveStaffQrHmacKey() {
+        String master = StrUtil.trim(staffQrSecret);
+        if (master.length() < 16) {
+            if (isLocalDevOnly()) {
+                master = DEV_QR_FALLBACK_SEED;
+            } else {
+                throw new IllegalStateException("非纯 local 环境必须配置 >=16 位 BARPOS_STAFF_QR_SECRET 或 BARPOS_SENSITIVE_AES_KEY");
+            }
+        }
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return md.digest(("staff-pos-qr-hmac-v1:" + master).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private String signPositionRegisterQr(Long tenantId, String normalizedShopCode, Long positionId, Long lockedDeptId) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(deriveStaffQrHmacKey(), "HmacSHA256"));
+            String payload = lockedDeptId != null
+                    ? ("v2|" + tenantId + "|" + normalizedShopCode + "|" + positionId + "|" + lockedDeptId)
+                    : ("v1|" + tenantId + "|" + normalizedShopCode + "|" + positionId);
+            byte[] raw = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
+            String b64 = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+            return b64.substring(0, QR_SIG_LEN);
+        } catch (Exception e) {
+            throw new IllegalStateException("职位注册码签名失败", e);
+        }
+    }
+
+    private boolean verifyPositionRegisterQr(Long tenantId, String normalizedShopCode, Long positionId, Long lockedDeptId, String providedSig) {
+        if (tenantId == null || tenantId <= 1L || StrUtil.isBlank(normalizedShopCode)
+                || positionId == null || positionId <= 0 || StrUtil.isBlank(providedSig)) {
+            return false;
+        }
+        if (lockedDeptId != null && lockedDeptId <= 0) {
+            return false;
+        }
+        String sig = providedSig.trim();
+        if (sig.length() != QR_SIG_LEN || !sig.matches("^[A-Za-z0-9_-]{12}$")) {
+            return false;
+        }
+        String expected = signPositionRegisterQr(tenantId, normalizedShopCode, positionId, lockedDeptId);
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), sig.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private record ParsedQrScene(Long tenantId, String legacyShopCode, Long positionId, Long lockedDeptId, String posSig) {}
+
+    /** 解析紧凑 scene：p.<tid36>.<pid36>.<sig12> | d.<tid36>.<pid36>.<did36>.<sig12> | 兼容旧 r.<shopCode>.<pid>.<sig12> */
+    private static ParsedQrScene parseQrScene(String rawScene) {
+        if (StrUtil.isBlank(rawScene)) {
+            return null;
+        }
+        String s = rawScene.trim();
+        String[] parts = s.split("\\.");
+        try {
+            if (parts.length == 4 && "p".equals(parts[0])) {
+                String sig = parts[3];
+                if (!sig.matches("^[A-Za-z0-9_-]{12}$")) {
+                    return null;
+                }
+                if (parts[1].matches("^[0-9a-z]{1,10}$") && parts[2].matches("^[0-9a-z]{1,10}$")) {
+                    long tid = Long.parseLong(parts[1], 36);
+                    long pid = Long.parseLong(parts[2], 36);
+                    if (tid > 1L && pid > 0L) {
+                        return new ParsedQrScene(tid, null, pid, null, sig);
+                    }
+                }
+            } else if (parts.length == 4 && "r".equals(parts[0])) {
+                String sig = parts[3];
+                if (!sig.matches("^[A-Za-z0-9_-]{12}$")) {
+                    return null;
+                }
+                if (parts[1].matches("^[A-Z0-9]{6,16}$") && parts[2].matches("^\\d{1,12}$")) {
+                    long pid = Long.parseLong(parts[2]);
+                    if (pid > 0L) {
+                        return new ParsedQrScene(null, parts[1], pid, null, sig);
+                    }
+                }
+            } else if (parts.length == 5 && "d".equals(parts[0])) {
+                String sig = parts[4];
+                if (!sig.matches("^[A-Za-z0-9_-]{12}$")) {
+                    return null;
+                }
+                if (parts[1].matches("^[0-9a-z]{1,10}$") && parts[2].matches("^[0-9a-z]{1,10}$") && parts[3].matches("^[0-9a-z]{1,10}$")) {
+                    long tid = Long.parseLong(parts[1], 36);
+                    long pid = Long.parseLong(parts[2], 36);
+                    long did = Long.parseLong(parts[3], 36);
+                    if (tid > 1L && pid > 0L && did > 0L) {
+                        return new ParsedQrScene(tid, null, pid, did, sig);
+                    }
+                }
+            }
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private record ResolvedQrLock(Long tenantId, BarShopSettingDO setting, TenantDO tenant, String shopCode,
+                                  Long lockedPositionId, Long lockedDeptId) {}
+
+    private ResolvedQrLock resolveAndVerifyScene(String rawScene, String clientIp) {
+        ParsedQrScene parsed = parseQrScene(rawScene);
+        if (parsed == null) {
+            loginRateLimiter.recordShopLookup(clientIp, true);
+            throw exception(STAFF_QR_INVALID);
+        }
+        BarShopSettingDO setting;
+        if (parsed.tenantId() != null) {
+            setting = TenantUtils.execute(parsed.tenantId(), shopSettingService::get);
+        } else {
+            setting = shopSettingService.findByShopCodeIgnoreTenant(parsed.legacyShopCode());
+        }
         if (setting == null || setting.getTenantId() == null || setting.getTenantId() <= 1L) {
             loginRateLimiter.recordShopLookup(clientIp, true);
-            throw exception(SHOP_CODE_INVALID);
+            throw exception(STAFF_QR_INVALID);
+        }
+        String code = BarShopSettingService.normalizeShopCode(setting.getShopCode());
+        if (code == null) {
+            loginRateLimiter.recordShopLookup(clientIp, true);
+            throw exception(STAFF_QR_INVALID);
         }
         TenantDO tenant = TenantUtils.executeIgnore(() -> tenantService.getTenant(setting.getTenantId()));
         if (!isTenantOpenForRegister(tenant, setting)) {
             loginRateLimiter.recordShopLookup(clientIp, true);
             throw exception(SHOP_CODE_INVALID);
         }
+        if (!verifyPositionRegisterQr(setting.getTenantId(), code, parsed.positionId(), parsed.lockedDeptId(), parsed.posSig())) {
+            loginRateLimiter.recordShopLookup(clientIp, true);
+            throw exception(STAFF_QR_INVALID);
+        }
+        return new ResolvedQrLock(setting.getTenantId(), setting, tenant, code, parsed.positionId(), parsed.lockedDeptId());
+    }
+
+    // ========== 公开：凭企业号查店 + 员工自主注册 ==========
+
+    public ShopLookupVO shopLookup(String rawShopCode, String clientIp) {
+        return shopLookup(rawShopCode, null, null, null, clientIp);
+    }
+
+    public ShopLookupVO shopLookup(String rawShopCode, Long positionId, String posSig, String clientIp) {
+        return shopLookup(rawShopCode, positionId, posSig, null, clientIp);
+    }
+
+    public ShopLookupVO shopLookup(String rawShopCode, Long positionId, String posSig, String rawScene, String clientIp) {
+        loginRateLimiter.checkShopLookupAllowed(clientIp);
+        final Long tid;
+        final BarShopSettingDO setting;
+        final TenantDO tenant;
+        final String code;
+        final boolean hasQrLock;
+        final Long lockedPosId;
+        final Long lockedDeptId;
+
+        if (StrUtil.isNotBlank(rawScene)) {
+            ResolvedQrLock resolved = resolveAndVerifyScene(rawScene, clientIp);
+            tid = resolved.tenantId();
+            setting = resolved.setting();
+            tenant = resolved.tenant();
+            code = resolved.shopCode();
+            hasQrLock = true;
+            lockedPosId = resolved.lockedPositionId();
+            lockedDeptId = resolved.lockedDeptId();
+        } else {
+            code = BarShopSettingService.normalizeShopCode(rawShopCode);
+            if (code == null) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(SHOP_CODE_INVALID);
+            }
+            setting = shopSettingService.findByShopCodeIgnoreTenant(code);
+            if (setting == null || setting.getTenantId() == null || setting.getTenantId() <= 1L) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(SHOP_CODE_INVALID);
+            }
+            tenant = TenantUtils.executeIgnore(() -> tenantService.getTenant(setting.getTenantId()));
+            if (!isTenantOpenForRegister(tenant, setting)) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(SHOP_CODE_INVALID);
+            }
+            tid = setting.getTenantId();
+            hasQrLock = (positionId != null) || StrUtil.isNotBlank(posSig);
+            if (hasQrLock && !verifyPositionRegisterQr(tid, code, positionId, null, posSig)) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(STAFF_QR_INVALID);
+            }
+            lockedPosId = hasQrLock ? positionId : null;
+            lockedDeptId = null;
+        }
         loginRateLimiter.recordShopLookup(clientIp, false);
 
-        Long tid = setting.getTenantId();
         return TenantUtils.execute(tid, () -> {
             ShopLookupVO vo = new ShopLookupVO();
             vo.setShopCode(code);
             vo.setShopName(StrUtil.isNotBlank(setting.getShopName()) ? setting.getShopName() : tenant.getName());
             List<BarDeptDO> depts = barDeptMapper.selectList(new LambdaQueryWrapperX<BarDeptDO>()
                     .orderByAsc(BarDeptDO::getSort).orderByAsc(BarDeptDO::getId));
-            vo.setDepts(depts.stream().map(d -> new SimpleOptionVO(d.getId(), d.getName())).toList());
             List<BarPositionDO> positions = positionMapper.selectList(new LambdaQueryWrapperX<BarPositionDO>()
                     .orderByAsc(BarPositionDO::getSort).orderByAsc(BarPositionDO::getId));
-            vo.setPositions(positions.stream().map(p -> new SimpleOptionVO(p.getId(), p.getName())).toList());
+            if (hasQrLock) {
+                BarPositionDO lockedPos = positions.stream()
+                        .filter(p -> lockedPosId.equals(p.getId()))
+                        .findFirst().orElse(null);
+                if (lockedPos == null) {
+                    throw exception(STAFF_QR_INVALID);
+                }
+                vo.setPositionLocked(true);
+                vo.setLockedPositionId(lockedPos.getId());
+                vo.setLockedPositionName(lockedPos.getName());
+                // Helium P1-7：锁岗态仅回传目标锁定职位，绝不额外暴露其他高权岗位 ID 与名称
+                vo.setPositions(List.of(new SimpleOptionVO(lockedPos.getId(), lockedPos.getName())));
+                if (lockedDeptId != null) {
+                    BarDeptDO ld = depts.stream().filter(d -> lockedDeptId.equals(d.getId())).findFirst().orElse(null);
+                    if (ld == null) {
+                        throw exception(STAFF_QR_INVALID);
+                    }
+                    vo.setDeptLocked(true);
+                    vo.setLockedDeptId(ld.getId());
+                    vo.setLockedDeptName(ld.getName());
+                    vo.setDepts(List.of(new SimpleOptionVO(ld.getId(), ld.getName())));
+                } else {
+                    vo.setDeptLocked(false);
+                    vo.setDepts(depts.stream().map(d -> new SimpleOptionVO(d.getId(), d.getName())).toList());
+                }
+            } else {
+                vo.setPositionLocked(false);
+                vo.setDeptLocked(false);
+                vo.setDepts(depts.stream().map(d -> new SimpleOptionVO(d.getId(), d.getName())).toList());
+                vo.setPositions(positions.stream().map(p -> new SimpleOptionVO(p.getId(), p.getName())).toList());
+            }
             return vo;
         });
     }
@@ -128,7 +440,7 @@ public class BarStaffApplyService {
         loginRateLimiter.checkAndRecordStaffRegister(clientIp);
 
         String code = BarShopSettingService.normalizeShopCode(cmd.shopCode());
-        if (code == null) {
+        if (code == null && StrUtil.isBlank(cmd.scene())) {
             throw exception(SHOP_CODE_INVALID);
         }
         String nickname = StrUtil.trim(cmd.nickname());
@@ -140,20 +452,75 @@ public class BarStaffApplyService {
             throw exception(SMS_PHONE_INVALID);
         }
 
-        // 1.4.0 #15 (K7 + Helium P0-4 + Carbon P1-6)：先验企业号（接入 shop-lookup 错码防爆破）+ 只读前置频控，再核销一次性短信验证码，避免限流/错码白烧真员工验证码
+        // 1.4.0 #15 + 1.6.0 #19：先验企业号/scene 签名与岗位存在性，再核销一次性短信验证码，杜绝错码/篡改/删岗白烧真员工验证码
         loginRateLimiter.checkShopLookupAllowed(clientIp);
-        BarShopSettingDO setting = shopSettingService.findByShopCodeIgnoreTenant(code);
-        if (setting == null || setting.getTenantId() == null || setting.getTenantId() <= 1L) {
-            loginRateLimiter.recordShopLookup(clientIp, true);
-            throw exception(SHOP_CODE_INVALID);
+        final Long tenantId;
+        final String resolvedCode;
+        final Long enforcedPosId;
+        final Long enforcedDeptId;
+        String rawScene = StrUtil.trim(cmd.scene());
+        if (StrUtil.isNotBlank(rawScene)) {
+            ResolvedQrLock lock = resolveAndVerifyScene(rawScene, clientIp);
+            if (StrUtil.isNotBlank(code) && !lock.shopCode().equals(code)) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(STAFF_QR_INVALID);
+            }
+            if (cmd.positionId() != null && !lock.lockedPositionId().equals(cmd.positionId())) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(STAFF_QR_INVALID);
+            }
+            if (lock.lockedDeptId() != null && cmd.deptId() != null && cmd.deptId() > 0 && !lock.lockedDeptId().equals(cmd.deptId())) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(STAFF_QR_INVALID);
+            }
+            tenantId = lock.tenantId();
+            resolvedCode = lock.shopCode();
+            enforcedPosId = lock.lockedPositionId();
+            enforcedDeptId = lock.lockedDeptId();
+        } else {
+            if (code == null) {
+                throw exception(SHOP_CODE_INVALID);
+            }
+            BarShopSettingDO setting = shopSettingService.findByShopCodeIgnoreTenant(code);
+            if (setting == null || setting.getTenantId() == null || setting.getTenantId() <= 1L) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(SHOP_CODE_INVALID);
+            }
+            TenantDO tenant = TenantUtils.executeIgnore(() -> tenantService.getTenant(setting.getTenantId()));
+            if (!isTenantOpenForRegister(tenant, setting)) {
+                loginRateLimiter.recordShopLookup(clientIp, true);
+                throw exception(SHOP_CODE_INVALID);
+            }
+            tenantId = setting.getTenantId();
+            resolvedCode = code;
+            String rawPosSig = StrUtil.trim(cmd.posSig());
+            if (StrUtil.isNotBlank(rawPosSig)) {
+                if (!verifyPositionRegisterQr(tenantId, resolvedCode, cmd.positionId(), null, rawPosSig)) {
+                    loginRateLimiter.recordShopLookup(clientIp, true);
+                    throw exception(STAFF_QR_INVALID);
+                }
+                enforcedPosId = cmd.positionId();
+            } else {
+                enforcedPosId = null;
+            }
+            enforcedDeptId = null;
         }
-        TenantDO tenant = TenantUtils.executeIgnore(() -> tenantService.getTenant(setting.getTenantId()));
-        if (!isTenantOpenForRegister(tenant, setting)) {
-            loginRateLimiter.recordShopLookup(clientIp, true);
-            throw exception(SHOP_CODE_INVALID);
-        }
+        final Long targetDeptId = enforcedDeptId != null ? enforcedDeptId : cmd.deptId();
+        final Long targetPosIdPre = enforcedPosId != null ? enforcedPosId : cmd.positionId();
+        final boolean qrLockedSubmit = (enforcedPosId != null);
 
-        Long tenantId = setting.getTenantId();
+        // Carbon P1-5：消耗一次性短信验证码之前，先只读预检目标职位与部门仍在租户内有效，防删岗白烧真员工验证码
+        TenantUtils.execute(tenantId, () -> {
+            if (targetDeptId != null && targetDeptId > 0 && barDeptMapper.selectById(targetDeptId) == null) {
+                throw exception(enforcedDeptId != null ? STAFF_QR_INVALID : STAFF_APPLY_DEPT_INVALID);
+            }
+            if (targetPosIdPre != null && targetPosIdPre > 0) {
+                if (positionMapper.selectById(targetPosIdPre) == null) {
+                    throw exception(qrLockedSubmit ? STAFF_QR_INVALID : STAFF_APPLY_POSITION_INVALID);
+                }
+            }
+        });
+
         String rawSmsCode = StrUtil.trim(cmd.smsCode());
         boolean smsVerified = StrUtil.isNotBlank(rawSmsCode);
         // 只读前置频控检查（未超限才消耗一次性短信验证码）
@@ -184,24 +551,24 @@ public class BarStaffApplyService {
         return TenantUtils.execute(tenantId, () -> transactionTemplate.execute(tx -> {
             shopSettingService.lockShopSettingForUpdate();
 
-            Long deptId = cmd.deptId();
+            Long deptId = targetDeptId;
             if (deptId != null && deptId > 0) {
                 BarDeptDO dept = barDeptMapper.selectById(deptId);
                 if (dept == null) {
-                    throw exception(STAFF_APPLY_DEPT_INVALID);
+                    throw exception(enforcedDeptId != null ? STAFF_QR_INVALID : STAFF_APPLY_DEPT_INVALID);
                 }
             } else {
                 deptId = null;
             }
 
-            Long positionId = cmd.positionId();
+            Long positionId = targetPosIdPre;
             List<BarPositionDO> positions = positionMapper.selectList(new LambdaQueryWrapperX<BarPositionDO>()
                     .orderByAsc(BarPositionDO::getSort).orderByAsc(BarPositionDO::getId));
             if (positionId != null && positionId > 0) {
                 final Long targetPosId = positionId;
                 boolean exists = positions.stream().anyMatch(p -> targetPosId.equals(p.getId()));
                 if (!exists) {
-                    throw exception(STAFF_APPLY_POSITION_INVALID);
+                    throw exception(qrLockedSubmit ? STAFF_QR_INVALID : STAFF_APPLY_POSITION_INVALID);
                 }
             } else if (!positions.isEmpty()) {
                 throw exception(STAFF_APPLY_POSITION_REQUIRED);
@@ -240,7 +607,7 @@ public class BarStaffApplyService {
                 BarStaffApplyDO target = existingPending.get(0);
                 applyMapper.update(null, new LambdaUpdateWrapper<BarStaffApplyDO>()
                         .eq(BarStaffApplyDO::getId, target.getId())
-                        .set(BarStaffApplyDO::getShopCode, code)
+                        .set(BarStaffApplyDO::getShopCode, resolvedCode)
                         .set(BarStaffApplyDO::getNickname, nickname)
                         .set(BarStaffApplyDO::getWxOpenid, finalWxOpenid)
                         .set(BarStaffApplyDO::getSmsVerified, true)
@@ -254,7 +621,7 @@ public class BarStaffApplyService {
             }
 
             BarStaffApplyDO row = new BarStaffApplyDO();
-            row.setShopCode(code);
+            row.setShopCode(resolvedCode);
             row.setNickname(nickname);
             row.setMobile(mobile);
             row.setWxOpenid(finalWxOpenid);
@@ -876,7 +1243,16 @@ public class BarStaffApplyService {
     // ========== DTO / VO ==========
 
     public record StaffRegisterCmd(String shopCode, String nickname, String mobile, String smsCode,
-                                   Long deptId, Long positionId, String wxCode) {}
+                                   Long deptId, Long positionId, String wxCode, String posSig, String scene) {
+        public StaffRegisterCmd(String shopCode, String nickname, String mobile, String smsCode,
+                                Long deptId, Long positionId, String wxCode, String posSig) {
+            this(shopCode, nickname, mobile, smsCode, deptId, positionId, wxCode, posSig, null);
+        }
+        public StaffRegisterCmd(String shopCode, String nickname, String mobile, String smsCode,
+                                Long deptId, Long positionId, String wxCode) {
+            this(shopCode, nickname, mobile, smsCode, deptId, positionId, wxCode, null, null);
+        }
+    }
 
     public record UpdateApplyCmd(Long id, String nickname, String mobile, Long deptId, Long positionId) {}
 
@@ -911,11 +1287,31 @@ public class BarStaffApplyService {
     }
 
     @Data
+    public static class PositionRegisterQrVO {
+        private String shopCode;
+        private String shopName;
+        private Long positionId;
+        private String positionName;
+        private Long deptId;
+        private String deptName;
+        private String posSig;
+        private String scene;
+        private String registerPath;
+        private BarWxCodeService.QrImage wxacode;
+    }
+
+    @Data
     public static class ShopLookupVO {
         private String shopCode;
         private String shopName;
         private List<SimpleOptionVO> depts;
         private List<SimpleOptionVO> positions;
+        private Boolean positionLocked;
+        private Long lockedPositionId;
+        private String lockedPositionName;
+        private Boolean deptLocked;
+        private Long lockedDeptId;
+        private String lockedDeptName;
     }
 
     @Data

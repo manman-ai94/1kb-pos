@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { me } from '@/utils/session'
+import { qrMatrix } from '@/utils/qr'
 import { loadMe } from '@/api/bar/auth'
 import {
   getDeptList,
   getStaffList,
   getPositionList,
+  getPositionRegisterQr,
   createPosition,
   updatePosition,
   deletePosition,
@@ -30,6 +32,7 @@ import {
   batchRestoreStaffApply,
   type DeptNode,
   type PositionRow,
+  type PositionRegisterQrResp,
   type StaffRow,
   type StaffOpLogRow,
   type StaffApplyRow,
@@ -37,6 +40,8 @@ import {
   type StaffApplyBatchApproveItem,
   type ExtPermsDTO,
 } from '../api/staff'
+
+declare const wx: any
 
 // 1.4.0 #18/#19 (Helium P0-5)：高危 OWNER-only 模块（前端白名单编辑灰显锁定，后端同步硬拦）
 const OWNER_ONLY_WB_SET = new Set<string>(['pay_way', 'comm_rule', 'param_set'])
@@ -88,6 +93,441 @@ const applyEditForm = reactive({
   mobile: '',
   deptId: 0,
   positionId: 0,
+})
+
+// 1.6.0 #19：职位专属注册码海报弹层（1080×1620 暗黑海报 + 微信小程序码/本机码兜底 + 保存相册）
+const QR_W = 1080
+const QR_H = 1620
+const QR_FONT = 'Outfit, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", sans-serif'
+const QR_LOCAL_NOTE = '体验码 · 正式版将自动切换微信小程序码'
+const qrInst = getCurrentInstance()
+const roleQrOpen = ref(false)
+const roleQrPos = ref<PositionRow | null>(null)
+const roleQrData = ref<PositionRegisterQrResp | null>(null)
+const roleQrKind = ref<'wait' | 'real' | 'local'>('wait')
+const roleQrReady = ref(false)
+const roleQrSaving = ref(false)
+const roleQrNeedAuth = ref(false)
+const roleQrErr = ref('')
+let roleQrCvs: any = null
+let roleQrSeq = 0
+
+function unlinkTempPath(filePath: string) {
+  // #ifdef MP-WEIXIN
+  if (filePath) {
+    try { uni.getFileSystemManager().unlink({ filePath, fail: () => {} } as any) } catch (_) {}
+  }
+  // #endif
+}
+
+function qrRoundRect(ctx: any, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + w, y, x + w, y + h, r)
+  ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r)
+  ctx.arcTo(x, y, x + w, y, r)
+  ctx.closePath()
+}
+
+function qrCenterText(ctx: any, text: string, y: number, size: number, weight: string, color: any, maxW: number) {
+  let s = size
+  ctx.font = `${weight} ${s}px ${QR_FONT}`
+  while (s > 22 && ctx.measureText(text).width > maxW) {
+    s -= 4
+    ctx.font = `${weight} ${s}px ${QR_FONT}`
+  }
+  ctx.fillStyle = color
+  ctx.fillText(text, QR_W / 2, y)
+}
+
+function buildRoleQrShareUrl(data: PositionRegisterQrResp): string {
+  const path = data.registerPath || `sub-extra/staff-register/index?scene=${encodeURIComponent(data.scene)}`
+  // #ifdef H5
+  try {
+    if (typeof window !== 'undefined' && window.location) {
+      return `${window.location.origin}${window.location.pathname}#/${path.replace(/^\//, '')}`
+    }
+  } catch (_) {}
+  // #endif
+  return path
+}
+
+function newQrCanvasImage(canvas: any): any {
+  // #ifdef H5
+  return new Image()
+  // #endif
+  // #ifndef H5
+  return canvas.createImage()
+  // #endif
+}
+
+function loadQrCanvasImage(canvas: any, src: string): Promise<any> {
+  return new Promise((resolve) => {
+    let done = false
+    const end = (v: any) => { if (!done) { done = true; resolve(v) } }
+    try {
+      const img = newQrCanvasImage(canvas)
+      img.onload = () => end(img)
+      img.onerror = () => end(null)
+      setTimeout(() => end(null), 3000)
+      img.src = src
+    } catch (_) { end(null) }
+  })
+}
+
+function writeRoleQrTempFile(pure: string, posId: number): Promise<string> {
+  return new Promise((resolve) => {
+    // #ifdef MP-WEIXIN
+    try {
+      const path = `${wx.env.USER_DATA_PATH}/staff-pos-qr-${posId}-${Date.now()}-${Math.floor(Math.random() * 1000)}.png`
+      uni.getFileSystemManager().writeFile({
+        filePath: path,
+        data: pure,
+        encoding: 'base64',
+        success: () => resolve(path),
+        fail: () => resolve(''),
+      } as any)
+    } catch (_) { resolve('') }
+    // #endif
+    // #ifndef MP-WEIXIN
+    resolve('')
+    // #endif
+  })
+}
+
+async function loadRoleWxImage(canvas: any, b64: string, posId: number): Promise<any> {
+  const pure = b64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').replace(/\s+/g, '')
+  if (!pure) return null
+  const mime = pure.slice(0, 4) === '/9j/' ? 'image/jpeg' : 'image/png'
+  const img = await loadQrCanvasImage(canvas, `data:${mime};base64,${pure}`)
+  if (img) return img
+  const path = await writeRoleQrTempFile(pure, posId)
+  if (!path) return null
+  // Carbon P2-2 + Helium P2-3：局部路径在图片加载结束后立即 finally unlink，彻底杜绝并发覆盖孤儿文件
+  try {
+    return await loadQrCanvasImage(canvas, path)
+  } finally {
+    unlinkTempPath(path)
+  }
+}
+
+function drawRoleQrPoster(canvas: any, data: PositionRegisterQrResp | null, wxImg: any, decided: boolean): { ok: boolean; real: boolean } {
+  canvas.width = QR_W
+  canvas.height = QR_H
+  const ctx = canvas.getContext('2d')
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+
+  // 1) 黑曜石暗场底 + 顶绯红微光 + 铂金描边
+  let g = ctx.createLinearGradient(0, 0, 0, QR_H)
+  g.addColorStop(0, '#12121A')
+  g.addColorStop(0.45, '#0B0B10')
+  g.addColorStop(1, '#060609')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, QR_W, QR_H)
+
+  g = ctx.createRadialGradient(QR_W / 2, 90, 0, QR_W / 2, 90, 740)
+  g.addColorStop(0, 'rgba(224, 100, 120, 0.20)')
+  g.addColorStop(1, 'rgba(224, 100, 120, 0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, QR_W, 880)
+
+  g = ctx.createLinearGradient(0, 0, QR_W, QR_H)
+  g.addColorStop(0, '#F1F4FA')
+  g.addColorStop(0.35, '#7A8192')
+  g.addColorStop(0.65, '#CFD6E6')
+  g.addColorStop(1, '#5C6272')
+  ctx.strokeStyle = g
+  ctx.lineWidth = 3
+  qrRoundRect(ctx, 36, 36, QR_W - 72, QR_H - 72, 56)
+  ctx.stroke()
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
+  ctx.lineWidth = 2
+  qrRoundRect(ctx, 54, 54, QR_W - 108, QR_H - 108, 42)
+  ctx.stroke()
+
+  // 2) 店名、小标、大职位名
+  const sName = (data && data.shopName) || (me as any).shopName || '1Kb 门店'
+  const pName = (data && data.positionName) || (roleQrPos.value && roleQrPos.value.name) || '员工职位'
+  qrCenterText(ctx, sName, 186, 46, '500', '#CFD6E6', 860)
+  const subHead = data && data.deptName
+    ? `员工入职专属码 · 锁定部门「${data.deptName}」与职位`
+    : '员工入职专属码 · 扫码锁定职位'
+  qrCenterText(ctx, subHead, 260, 28, '400', '#8E95A8', 860)
+
+  g = ctx.createLinearGradient(0, 330, 0, 520)
+  g.addColorStop(0, '#FFFFFF')
+  g.addColorStop(1, '#AEB6C8')
+  qrCenterText(ctx, pName, 476, 138, '600', g, 840)
+
+  ctx.fillStyle = '#E06478'
+  qrRoundRect(ctx, QR_W / 2 - 64, 536, 128, 6, 3)
+  ctx.fill()
+
+  // 3) 640×640 纯白扫码区
+  const BX = 220
+  const BY = 606
+  const BS = 640
+  ctx.fillStyle = '#FFFFFF'
+  qrRoundRect(ctx, BX, BY, BS, BS, 48)
+  ctx.fill()
+
+  let usedReal = false
+  let failText = ''
+  if (wxImg) {
+    try {
+      const PAD = 54
+      const box = BS - PAD * 2
+      const iw = Number(wxImg.width) || box
+      const ih = Number(wxImg.height) || box
+      const k = Math.min(box / iw, box / ih)
+      const dw = Math.round(iw * k)
+      const dh = Math.round(ih * k)
+      ctx.drawImage(wxImg, BX + Math.round((BS - dw) / 2), BY + Math.round((BS - dh) / 2), dw, dh)
+      usedReal = true
+    } catch (_) {
+      ctx.fillStyle = '#FFFFFF'
+      qrRoundRect(ctx, BX, BY, BS, BS, 48)
+      ctx.fill()
+    }
+  }
+  if (usedReal) {
+    failText = ''
+  } else if (!decided) {
+    failText = '生成中…'
+  } else if (!data || !data.scene) {
+    failText = '注册码加载失败'
+  } else {
+    // Carbon P1-1：MP-WEIXIN 端无真实小程序码时严禁画裸内部路径假二维码；仅 H5 端绘制可扫码的完整 URL 二维码
+    let canDrawLocalQr = false
+    // #ifdef H5
+    canDrawLocalQr = true
+    // #endif
+    if (!canDrawLocalQr) {
+      failText = (data.wxacode && data.wxacode.reason) || '请先配置微信小程序码后导出海报'
+    } else {
+      try {
+        const qrPayload = buildRoleQrShareUrl(data)
+        const m = qrMatrix(qrPayload)
+        const n = m ? m.length : 0
+        if (!n || !m[0] || m[0].length !== n) throw new Error('bad matrix')
+        const cell = Math.floor(BS / (n + 8))
+        if (cell < 2) throw new Error('too dense')
+        const size = cell * n
+        const ox = BX + Math.round((BS - size) / 2)
+        const oy = BY + Math.round((BS - size) / 2)
+        ctx.fillStyle = '#000000'
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) {
+            if (m[r][c]) ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell)
+          }
+        }
+      } catch (_) {
+        failText = '二维码生成失败'
+      }
+    }
+  }
+  if (failText) {
+    qrCenterText(ctx, failText, BY + BS / 2 + 14, 40, '400', '#3A3D48', BS - 80)
+  }
+
+  // 4) 企业号与底部提示
+  const codeText = data && data.shopCode ? `企业号 ${data.shopCode} · 职位不可自行变更` : '扫码自动填写门店与锁定职位'
+  qrCenterText(ctx, codeText, 1326, 34, '500', '#CFD6E6', 880)
+  qrCenterText(ctx, '微信扫一扫 · 提交入职申请', 1408, 48, '500', '#F4F6FA', 880)
+  qrCenterText(ctx, '1Kb', 1484, 38, '500', '#CFD6E6', 400)
+  if (decided && !usedReal && !failText) {
+    qrCenterText(ctx, QR_LOCAL_NOTE, 1538, 25, '400', '#8E95A8', 880)
+  }
+  return { ok: !failText, real: usedReal }
+}
+
+function cleanupRoleQrCanvas() {
+  // #ifdef H5
+  if (roleQrCvs && roleQrCvs.parentNode) {
+    roleQrCvs.parentNode.removeChild(roleQrCvs)
+  }
+  // #endif
+  roleQrCvs = null
+}
+
+function closeRoleQr() {
+  roleQrSeq++
+  roleQrOpen.value = false
+  roleQrSaving.value = false
+  cleanupRoleQrCanvas()
+}
+
+function mountRoleQrCanvas(seq: number): Promise<any> {
+  return new Promise((resolve) => {
+    // #ifdef H5
+    const wrap = typeof document !== 'undefined' ? document.getElementById('staffPosQrWrap') : null
+    if (!wrap || seq !== roleQrSeq) return resolve(null)
+    wrap.innerHTML = ''
+    const canvas = document.createElement('canvas')
+    canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;border-radius:10px;'
+    wrap.appendChild(canvas)
+    roleQrCvs = canvas
+    resolve(canvas)
+    // #endif
+    // #ifndef H5
+    let tries = 0
+    const grab = () => {
+      if (seq !== roleQrSeq || !roleQrOpen.value) return resolve(null)
+      uni.createSelectorQuery().in(qrInst && qrInst.proxy).select('#staffPosQrCanvas').fields({ node: true, size: true } as any, (res: any) => {
+        if (seq !== roleQrSeq || !roleQrOpen.value) return resolve(null)
+        if (res && res.node) {
+          roleQrCvs = res.node
+          resolve(res.node)
+        } else if (++tries < 14) {
+          setTimeout(grab, 100)
+        } else {
+          resolve(null)
+        }
+      }).exec()
+    }
+    grab()
+    // #endif
+  })
+}
+
+async function openRoleQr(p: PositionRow) {
+  if (!p || !p.id) return
+  if (p.assignable === false) {
+    return toast('无权生成该职位的员工注册码')
+  }
+  cleanupRoleQrCanvas()
+  const seq = ++roleQrSeq
+  roleQrPos.value = p
+  roleQrData.value = null
+  roleQrKind.value = 'wait'
+  roleQrReady.value = false
+  roleQrSaving.value = false
+  roleQrNeedAuth.value = false
+  roleQrErr.value = ''
+  roleQrOpen.value = true
+
+  await nextTick()
+  const [canvas, qrRes] = await Promise.all([
+    mountRoleQrCanvas(seq),
+    getPositionRegisterQr(p.id).catch((e: any) => {
+      if (seq === roleQrSeq) roleQrErr.value = (e && e.message) || '获取职位注册码失败'
+      return null
+    }),
+  ])
+  if (seq !== roleQrSeq || !roleQrOpen.value) {
+    cleanupRoleQrCanvas()
+    return
+  }
+  if (!qrRes) {
+    roleQrKind.value = 'local'
+    roleQrReady.value = false
+    if (canvas) drawRoleQrPoster(canvas, null, null, true)
+    return
+  }
+  roleQrData.value = qrRes
+  if (!canvas) {
+    roleQrErr.value = '海报画布初始化失败，请关闭重试'
+    return
+  }
+  drawRoleQrPoster(canvas, qrRes, null, false)
+  let wxImg: any = null
+  if (qrRes.wxacode && qrRes.wxacode.mode === 'wxacode' && qrRes.wxacode.base64) {
+    wxImg = await loadRoleWxImage(canvas, qrRes.wxacode.base64, p.id)
+  }
+  if (seq !== roleQrSeq || !roleQrOpen.value || roleQrCvs !== canvas) {
+    return
+  }
+  let resDraw = drawRoleQrPoster(canvas, qrRes, wxImg, true)
+  if (wxImg && !resDraw.real) {
+    resDraw = drawRoleQrPoster(canvas, qrRes, null, true)
+  }
+  roleQrReady.value = resDraw.ok
+  roleQrKind.value = resDraw.real ? 'real' : 'local'
+}
+
+function onRoleQrSaveFail(err: any) {
+  roleQrSaving.value = false
+  const msg = String((err && err.errMsg) || '')
+  if (/cancel/i.test(msg)) return
+  if (/auth/i.test(msg)) {
+    roleQrNeedAuth.value = true
+    toast('未获得相册权限，请点击「去设置」开启添加到相册')
+    return
+  }
+  toast('保存失败：' + (msg || '请重试'))
+}
+
+function saveRoleQrToAlbum() {
+  if (roleQrSaving.value) return
+  if (!roleQrReady.value || !roleQrCvs) return toast('注册码海报尚未生成完成')
+  const posName = (roleQrData.value && roleQrData.value.positionName) || (roleQrPos.value && roleQrPos.value.name) || '职位'
+  // #ifdef MP-WEIXIN
+  roleQrSaving.value = true
+  roleQrNeedAuth.value = false
+  ;(uni as any).canvasToTempFilePath({
+    canvas: roleQrCvs,
+    destWidth: QR_W,
+    destHeight: QR_H,
+    fileType: 'png',
+    success: (r: any) => {
+      uni.saveImageToPhotosAlbum({
+        filePath: r.tempFilePath,
+        success: () => {
+          roleQrSaving.value = false
+          toast(`「${posName}」注册码已保存到相册`)
+        },
+        fail: onRoleQrSaveFail,
+      })
+    },
+    fail: onRoleQrSaveFail,
+  }, qrInst && qrInst.proxy)
+  // #endif
+  // #ifdef H5
+  try {
+    const url = roleQrCvs.toDataURL('image/png')
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `职位注册码-${posName}.png`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    toast(`「${posName}」注册码海报已下载`)
+  } catch (_) {
+    toast('导出图片失败，请长按或截屏保存')
+  }
+  // #endif
+}
+
+function openRoleQrAlbumSetting() {
+  ;(uni as any).openSetting({})
+}
+
+function copyRoleQrLink() {
+  if (!roleQrData.value) return
+  let text = ''
+  let okMsg = '已复制职位注册链接'
+  // #ifdef H5
+  text = buildRoleQrShareUrl(roleQrData.value)
+  // #endif
+  // #ifndef H5
+  const d = roleQrData.value
+  const deptPart = d.deptName ? `（${d.deptName}）` : ''
+  text = `【${d.shopName}】邀请您入职「${d.positionName}」${deptPart}，请保存职位注册码图片微信扫码，或在 1Kb 小程序登录页点击「员工注册」填写企业号：${d.shopCode}`
+  okMsg = '已复制入职指引与企业号'
+  // #endif
+  uni.setClipboardData({
+    data: text,
+    success: () => toast(okMsg),
+  })
+}
+
+onUnmounted(() => {
+  roleQrSeq++
+  cleanupRoleQrCanvas()
 })
 const applyRejectOpen = ref(false)
 const applyRejectTarget = ref<StaffApplyRow | null>(null)
@@ -1951,6 +2391,12 @@ onShow(() => {
                 <text class="st-meta">{{ p.staffCount || 0 }} 人</text>
               </view>
               <view class="st-role-acts">
+                <view
+                  v-if="p.assignable !== false"
+                  class="st-qr-btn"
+                  :data-qa="'role-qr-' + p.id"
+                  @click.stop="openRoleQr(p)"
+                >注册码</view>
                 <text class="st-pos-tag">{{ p.editable !== false ? '配置权限 ›' : '仅查看 ›' }}</text>
                 <text v-if="p.editable !== false && !p.staffCount" class="st-del-link" @click.stop="onDeleteRole(p)">删</text>
               </view>
@@ -2076,6 +2522,39 @@ onShow(() => {
         </view>
       </view>
     </template>
+
+    <!-- 1.6.0 #19：职位专属员工注册码海报弹层 -->
+    <view v-if="roleQrOpen" class="st-mask" data-qa="role-qr-modal" @click="closeRoleQr">
+      <view class="st-sheet st-qr-sheet" @click.stop>
+        <view class="st-sh-head">
+          <view class="st-qr-head-l">
+            <text class="st-sh-title">{{ (roleQrPos && roleQrPos.name) || '职位' }} · 员工注册码</text>
+            <text class="st-qr-sub">员工扫码自动带入企业号并锁定该职位，不可自行变更</text>
+          </view>
+          <view class="st-sh-close" data-qa="role-qr-close" @click="closeRoleQr">关闭</view>
+        </view>
+        <view class="st-qr-body">
+          <view v-if="roleQrErr" class="st-apply-reason">{{ roleQrErr }}</view>
+          <view class="st-qr-stage">
+            <view id="staffPosQrWrap" class="st-qr-box" data-qa="role-qr-canvas" :data-kind="roleQrKind">
+              <!-- #ifndef H5 -->
+              <canvas type="2d" id="staffPosQrCanvas" style="width:200px;height:300px;display:block;"></canvas>
+              <!-- #endif -->
+            </view>
+          </view>
+          <text v-if="roleQrData" class="st-qr-meta st-mono">企业号 {{ roleQrData.shopCode }} · 导出 1080×1620 PNG</text>
+          <text v-else-if="roleQrKind === 'wait'" class="st-qr-meta">正在生成职位注册码…</text>
+          <view v-if="roleQrNeedAuth" class="st-qr-auth">
+            <text class="st-qr-auth-txt">未获得相册权限：请在设置中开启「添加到相册」</text>
+            <view class="st-mini-btn" @click="openRoleQrAlbumSetting">去设置</view>
+          </view>
+          <view class="st-grid2 st-qr-acts">
+            <view class="st-mini-btn" style="height:42px;border-radius:999px;" data-qa="role-qr-copy" @click="copyRoleQrLink">复制注册链接</view>
+            <view class="st-primary-btn" :class="!roleQrReady || roleQrSaving ? 'st-btn-dim' : ''" data-qa="role-qr-save" @click="saveRoleQrToAlbum">{{ roleQrSaving ? '保存中…' : '保存到相册' }}</view>
+          </view>
+        </view>
+      </view>
+    </view>
 
     <!-- 员工审批：修改 4 项暗黑弹层 -->
     <view v-if="applyEditOpen" class="st-mask" data-qa="apply-edit-modal" @click="applyEditOpen = false">
@@ -2860,4 +3339,15 @@ onShow(() => {
 .st-protect-banner { font-size: 11px; line-height: 1.45; color: #CFD6E6; padding: 8px 10px; border-radius: 10px; background: rgba(196,37,61,0.12); border: 1px solid rgba(196,37,61,0.28); }
 .st-batch-pwd-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
 .st-batch-pwd-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.st-qr-btn { padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 500; color: #F4F6FA; background: rgba(196,37,61,0.2); border: 1px solid rgba(224,100,120,0.45); flex-shrink: 0; }
+.st-qr-sheet { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+.st-qr-head-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; padding-right: 8px; }
+.st-qr-sub { font-size: 10.5px; color: #8E93A4; }
+.st-qr-body { padding: 14px 16px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.st-qr-stage { display: flex; align-items: center; justify-content: center; width: 100%; }
+.st-qr-box { position: relative; width: 200px; height: 300px; border-radius: 10px; overflow: hidden; background: #0B0B10; border: 1px solid rgba(255,255,255,0.1); }
+.st-qr-meta { font-size: 10.5px; color: #8E93A4; text-align: center; }
+.st-qr-auth { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(196,37,61,0.12); border: 1px solid rgba(196,37,61,0.3); box-sizing: border-box; }
+.st-qr-auth-txt { font-size: 10.5px; color: #FF8DA3; flex: 1; min-width: 0; }
+.st-qr-acts { width: 100%; margin-top: 2px; }
 </style>

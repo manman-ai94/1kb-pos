@@ -55,23 +55,62 @@ export async function memberPreviewPayNow(cardId?: number | null, amountFen?: nu
   }
 }
 
-/** 1.0.5 Batch 4A（3A）：结账页启用或取消动态会员价（cardId=null 取消），同步刷新账单与桌台 */
-export async function memberApplyPriceNow(cardId: number | null): Promise<boolean> {
-  if (!P.orderId || live.busy) return false
+/** 1.0.5 Batch 4A（3A）& 1.6.0 #14：结账页启用或取消动态会员价/方案折扣（cardId=null 取消），同步刷新账单与桌台 */
+export async function memberApplyPriceNow(
+  cardId: number | null,
+  opts?: { silent?: boolean; force?: boolean; onError?: (msg: string) => void },
+): Promise<boolean> {
+  if (!P.orderId) return false
+  // Carbon P0-4 + Helium P1-6/P2-A：force=true 用于弹窗关闭/切卡/卸载的强制回滚与手动取消，不被 live.busy 静默吞掉；非 silent 时正常反馈结果与报错
+  if (opts && opts.force) {
+    try {
+      const q = await Api.memberApplyPrice(P.orderId, cardId)
+      await loadPay().catch(() => {})
+      refreshTables().catch(() => {})
+      if (!opts.silent) {
+        const offYuan = yuan((q && q.memberPriceOff) || 0)
+        if (cardId != null) {
+          showToast(offYuan > 0 ? `已启用会员折扣，立省 ${fmt(offYuan)}` : '已勾选会员折扣（本单暂无可享差额）')
+        } else {
+          showToast('已取消会员折扣')
+        }
+      }
+      return true
+    } catch (e: any) {
+      if (!opts.silent) {
+        fail(e)
+      } else if (opts.onError) {
+        opts.onError((e && e.message) || '操作失败，请稍后重试')
+      }
+      return false
+    }
+  }
+  if (live.busy) {
+    if (opts && opts.silent && opts.onError) {
+      opts.onError('系统正在处理其他操作，请稍候手动勾选')
+    }
+    return false
+  }
   live.busy = true
   try {
     const q = await Api.memberApplyPrice(P.orderId, cardId)
     await loadPay()
     await refreshTables().catch(() => {})
-    const offYuan = yuan((q && q.memberPriceOff) || 0)
-    if (cardId != null) {
-      showToast(offYuan > 0 ? `已启用会员价，立省 ${fmt(offYuan)}` : '已绑定会员卡（本单暂无会员价差额）')
-    } else {
-      showToast('已取消会员价')
+    if (!opts || !opts.silent) {
+      const offYuan = yuan((q && q.memberPriceOff) || 0)
+      if (cardId != null) {
+        showToast(offYuan > 0 ? `已启用会员折扣，立省 ${fmt(offYuan)}` : '已勾选会员折扣（本单暂无可享差额）')
+      } else {
+        showToast('已取消会员折扣')
+      }
     }
     return true
-  } catch (e) {
-    fail(e)
+  } catch (e: any) {
+    if (opts && opts.silent) {
+      if (opts.onError) opts.onError((e && e.message) || '暂不可启用会员折扣')
+    } else {
+      fail(e)
+    }
     return false
   } finally {
     live.busy = false
@@ -380,21 +419,23 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
       } else {
         showToast(`会员卡已扣 ${fmt(amountYuan)} · 请继续支付余款`)
       }
-      return
+      return true
     }
     await Api.memberPay(P.orderId, cardId, amountFen, autoClear, memberRid.get(ridSig), smsCode, true, undefined, fromPFen, fromGFen)
     memberRid.done()
     await afterMoney(tid, '会员卡', amountYuan)
+    return true
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) {
       memberRid.done()
       await loadPay().catch(() => {})
       await refreshTables().catch(() => {})
       showToast('上一笔可能已扣款，请核对已付明细', true)
-      return
+      return true
     }
     fail(e)
     syncCheckoutAfterFail()
+    return false
   } finally { live.busy = false }
 }
 

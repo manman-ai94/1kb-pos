@@ -63,6 +63,8 @@ public class BarWxCodeService {
     public static final String MODE_NONE = "none";
     /** 客人端那一页（小程序里的路径，前面不带斜杠） */
     static final String GUEST_PAGE = "pages/guest/index";
+    /** 1.6.0 #19 员工职位专属注册页（小程序分包路径，前面不带斜杠） */
+    static final String STAFF_REGISTER_PAGE = "sub-extra/staff-register/index";
     /** 微信规定：scene 最多 32 个可见字符，只许数字、英文字母和这些符号 */
     static final String SCENE_RULE = "[0-9a-zA-Z!#$&'()*+,/:;=?@\\-._~]{1,32}";
     /** 凭据过期前多久就当它过期了 */
@@ -257,6 +259,15 @@ public class BarWxCodeService {
         if (table == null) {
             throw exception(TABLE_NOT_EXISTS);
         }
+        return sceneQr(GUEST_PAGE, table.getQrToken(), "这张桌的桌码放不进小程序码");
+    }
+
+    /** 1.6.0 #19 员工职位专属注册小程序码（scene 格式：r.<shopCode>.<posId>.<sig12>，<=32 字符） */
+    public QrImage staffRegisterQr(String scene) {
+        return sceneQr(STAFF_REGISTER_PAGE, scene, "职位注册码参数超出小程序码长度限制");
+    }
+
+    private QrImage sceneQr(String page, String scene, String badSceneMsg) {
         if (!configured()) {
             return none("还没配置微信小程序码");
         }
@@ -264,15 +275,14 @@ public class BarWxCodeService {
         if (!base.startsWith("https://") && !base.startsWith("http://")) {
             return none("微信接口的地址配得不对");
         }
-        String scene = table.getQrToken();
         if (scene == null || !scene.matches(SCENE_RULE)) {
-            return none("这张桌的桌码放不进小程序码");
+            return none(badSceneMsg);
         }
         try {
-            Result r = fetch(base, scene, accessToken(base, false));
+            Result r = fetch(base, page, scene, accessToken(base, false));
             if (r.tokenExpired) {
                 // 凭据被微信作废了（比如别处重新拿过）：重拿一次再试
-                r = fetch(base, scene, accessToken(base, true));
+                r = fetch(base, page, scene, accessToken(base, true));
             }
             if (r.image != null) {
                 QrImage out = new QrImage();
@@ -294,10 +304,10 @@ public class BarWxCodeService {
     }
 
     /** 找微信要一次小程序码。回图片，或者一句为什么没要到；tokenExpired 是微信说凭据失效了 */
-    private Result fetch(String base, String scene, String accessToken) throws Exception {
+    private Result fetch(String base, String page, String scene, String accessToken) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("scene", scene);
-        body.put("page", GUEST_PAGE);
+        body.put("page", page);
         body.put("check_path", checkPath());
         body.put("env_version", env());
         HttpRequest request = HttpRequest.newBuilder()
@@ -319,7 +329,7 @@ public class BarWxCodeService {
             return new Result(null, "小程序的 AppID 或 AppSecret 不对，请检查配置", true);
         }
         log.warn("微信没给小程序码：HTTP {}，错误码 {}", response.statusCode(), code);
-        return new Result(null, reasonOf(code), false);
+        return new Result(null, reasonOf(code, page), false);
     }
 
     /** 拿接口调用凭据。内存里有没过期的就用它；force 是不管有没有都重拿。拿不到抛 WxFail（话是给人看的，不带任何密钥） */
@@ -346,7 +356,7 @@ public class BarWxCodeService {
         if (t == null || !t.isTextual() || t.asText().isBlank()) {
             int code = json == null || json.get("errcode") == null ? -1 : json.get("errcode").asInt(-1);
             log.warn("微信没给接口调用凭据：HTTP {}，错误码 {}", response.statusCode(), code);
-            throw new WxFail(reasonOf(code));
+            throw new WxFail(reasonOf(code, null));
         }
         long seconds = json.get("expires_in") == null ? 7200 : json.get("expires_in").asLong(7200);
         tokenExpiresAt = System.currentTimeMillis() + Math.max(60_000L, seconds * 1000L - TOKEN_EARLY_MS);
@@ -355,13 +365,15 @@ public class BarWxCodeService {
     }
 
     /** 微信的错误码换成一句人话。只认常见的几个，别的只说错误码（微信的原话不照搬：里面可能带着请求的细节） */
-    private static String reasonOf(int code) {
+    private static String reasonOf(int code, String page) {
         return switch (code) {
             case 40013, 40125, 40001, 41002, 41004 -> "小程序的 AppID 或 AppSecret 不对，请检查配置";
             case 40164 -> "服务器的 IP 不在小程序后台的白名单里";
-            case 41030 -> "小程序里还没有客人点单页，先发布一版再试";
+            case 41030 -> STAFF_REGISTER_PAGE.equals(page)
+                    ? "小程序里还没有员工注册页，先发布一版再试"
+                    : "小程序里还没有客人点单页，先发布一版再试";
             case 45009 -> "今天生成小程序码的次数用完了，明天再试";
-            case 40129, 40169 -> "这张桌的桌码放不进小程序码";
+            case 40129, 40169 -> "二维码参数超出小程序码限制";
             case -1 -> "微信没给出小程序码，稍后再试";
             default -> "微信没给出小程序码（错误码 " + code + "）";
         };

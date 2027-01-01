@@ -26,6 +26,10 @@ public class BarMemberLevelDO extends BaseDO {
     public static final int DEDUCT_GIFT_FIRST = 2;
     public static final int DEDUCT_PROPORTIONAL = 3;
 
+    /** 1.6.0 #14 折扣模式：0=固定会员折扣率（默认100%不打折） 1=方案折扣（关联活动折扣 bar_promo） */
+    public static final int DISCOUNT_MODE_RATE = 0;
+    public static final int DISCOUNT_MODE_PROMO = 1;
+
     @TableId
     private Long id;
     private String levelCode;
@@ -38,6 +42,10 @@ public class BarMemberLevelDO extends BaseDO {
     private Integer priceType;
     /** 100=无折，90=9折，最低 10 */
     private Integer discountRate;
+    /** 1.6.0 #14 折扣模式：0=固定会员折扣率 1=方案折扣 */
+    private Integer discountMode;
+    /** 1.6.0 #14 discountMode=1 时关联的活动折扣 bar_promo.id */
+    private Long discountPromoId;
     /** 1.5.0 #3 消费扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
     private Integer deductMode;
     private Boolean enabled;

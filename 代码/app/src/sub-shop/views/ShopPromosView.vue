@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
 // 1.0.6 #10 限时折扣活动管理：活动时间区间、折扣率、扫码/收银台渠道、与会员优惠同享（默认关防亏本）、自动参与、适用范围
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
 import { live, loadShopPromos, shopSavePromo, shopEnablePromo, shopDeletePromo } from '../shopLive'
@@ -68,8 +68,19 @@ const pickedCatSummary = computed<string>(() => {
   return names.length ? names.join('、') : `已选 ${categoryIds.value.length} 个分类`
 })
 
-onMounted(() => {
-  loadShopPromos()
+onMounted(async () => {
+  const autoCreate = !!state._promoAutoOpenCreate
+  if (autoCreate) state._promoAutoOpenCreate = false
+  await loadShopPromos()
+  if (autoCreate && isOwner.value) {
+    openCreate()
+  }
+})
+
+// Helium P1-2 + Carbon P0-5：放弃创建直接退出活动折扣页时彻底清理跨屏标志，防下次正常建活动误退页面
+onUnmounted(() => {
+  state._promoAutoOpenCreate = false
+  state._promoReturnAfterCreate = false
 })
 
 const val = (e: any) => String((e && e.detail && e.detail.value) || '')
@@ -132,6 +143,7 @@ async function save() {
   if (r < 10 || r > 100) return showToast('折扣率请填 10 到 100（100 表示不打折，88 表示 8.8 折）', true)
   if (scopeMode.value === 1 && !categoryIds.value.length) return showToast('请至少选择一个分类', true)
   if (scopeMode.value === 2 && !productIds.value.length) return showToast('请至少选择一款商品', true)
+  const isCreating = !editId.value
   const ok = await shopSavePromo({
     id: editId.value || undefined,
     name: name.value.trim(),
@@ -148,7 +160,13 @@ async function save() {
     categoryIds: scopeMode.value === 1 ? categoryIds.value.slice() : [],
     productIds: scopeMode.value === 2 ? productIds.value.slice() : [],
   })
-  if (ok) sheetOpen.value = false
+  if (ok) {
+    sheetOpen.value = false
+    if (isCreating && state._promoReturnAfterCreate) {
+      state._promoReturnAfterCreate = false
+      closeShopScreen()
+    }
+  }
 }
 
 async function doDelete() {

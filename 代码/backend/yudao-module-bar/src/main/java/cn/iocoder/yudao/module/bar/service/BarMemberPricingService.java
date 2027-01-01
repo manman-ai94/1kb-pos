@@ -5,19 +5,30 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPromoDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberCardMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberLevelMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPromoMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -25,9 +36,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 1.0.5 Batch 4A（3A 动态会员价 + 4A 混单 4 桶会员卡扣款）单一真理源引擎：
@@ -49,6 +63,57 @@ public class BarMemberPricingService {
     private BarVoidRequestMapper voidRequestMapper;
     @Resource
     private BarMemberCardMapper memberCardMapper;
+    @Resource
+    private BarMemberLevelMapper memberLevelMapper;
+    @Resource
+    private BarPromoMapper promoMapper;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    private BarBizDayService bizDayService;
+
+    /**
+     * 1.6.0 #14（L3 双审全量加固）：会员卡结账折扣解析档案（单一真理源：供 recalc / preview / promo-projection 共享，0 口径漂移）。
+     * - discountMode=0：固定会员等级折扣率（默认 100 不打折）+ 卡价格类型（零售/会员价）；等级停用回退 100 不复活旧折；
+     * - discountMode=1：方案折扣（关联活动折扣 bar_promo），严格遵循 PROMO 模块开关、收银渠道、有效日期、星期与跨零点时段、商品/分类范围。
+     */
+    public record CardDiscountProfile(
+            boolean activeCard,
+            boolean useMemberPrice,
+            String levelCode,
+            String levelName,
+            int discountMode,
+            int fixedDiscountRate,
+            Long schemePromoId,
+            String schemePromoName,
+            Integer schemePromoRate,
+            boolean schemePromoAvailable,
+            String schemePromoReason,
+            List<BarPromoDO.ScopeItem> schemeScope,
+            String schemeDays,
+            String schemeStartTime,
+            String schemeEndTime
+    ) {
+        public static CardDiscountProfile inactive() {
+            return new CardDiscountProfile(false, false, null, null,
+                    BarMemberLevelDO.DISCOUNT_MODE_RATE, 100, null, null, null, false, null, null, null, null, null);
+        }
+
+        public boolean hasSchemeTimeWindow() {
+            return (schemeDays != null && !schemeDays.isBlank())
+                    || (schemeStartTime != null && !schemeStartTime.isBlank() && schemeEndTime != null && !schemeEndTime.isBlank());
+        }
+    }
+
+    public record CardDiscountPreview(
+            CardDiscountProfile profile,
+            int potentialOff,
+            int matchedCount
+    ) {}
 
     /**
      * 4 桶额度及多拟阵非卡按品占用（eAll/eP/eG）：
@@ -102,9 +167,225 @@ public class BarMemberPricingService {
         }
     }
 
+    public CardDiscountProfile resolveCardDiscountProfile(BarMemberCardDO card) {
+        return resolveCardDiscountProfile(card, null);
+    }
+
+    /**
+     * 1.6.0 #14：根据会员卡当前等级解析折扣模式（固定折扣率 vs 关联活动折扣方案），全链路单一真理源。
+     * 严禁在此处新增行锁（调用方事务已按全局锁序持锁），保证 0 AB-BA 死锁。
+     */
+    public CardDiscountProfile resolveCardDiscountProfile(BarMemberCardDO card, LocalDate orderBizDate) {
+        if (card == null || !Integer.valueOf(BarMemberCardDO.STATUS_ON).equals(card.getStatus())) {
+            return CardDiscountProfile.inactive();
+        }
+        boolean useMemberPrice = card.getPriceType() == null || card.getPriceType() == 1;
+        int fixedRate = card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
+        String normCode = (card.getLevelCode() == null || card.getLevelCode().isBlank())
+                ? "V0" : card.getLevelCode().trim().toUpperCase(Locale.ROOT);
+        BarMemberLevelDO lv = memberLevelMapper.selectOne(new LambdaQueryWrapperX<BarMemberLevelDO>()
+                .eq(BarMemberLevelDO::getLevelCode, normCode)
+                .last("LIMIT 1"));
+        String lvName = lv != null && lv.getName() != null ? lv.getName() : normCode;
+        // Helium P2-1 + Carbon P0-1：等级已停用时严禁复活旧固定折扣，安全降级为 100 无折
+        if (lv != null && Boolean.FALSE.equals(lv.getEnabled())) {
+            return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                    BarMemberLevelDO.DISCOUNT_MODE_RATE, 100, null, null, null, false, "当前会员等级已停用", null, null, null, null);
+        }
+        if (lv != null && BarMemberLevelService.normalizeDiscountMode(lv.getDiscountMode()) == BarMemberLevelDO.DISCOUNT_MODE_PROMO) {
+            Long promoId = lv.getDiscountPromoId();
+            if (promoId == null || promoId <= 0) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, null, null, null,
+                        false, "该等级尚未关联活动折扣方案", null, null, null, null);
+            }
+            if (!moduleService.isOn(BarModules.PROMO)) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, null, null,
+                        false, "活动折扣模块已关闭", null, null, null, null);
+            }
+            BarPromoDO promo = promoMapper.selectById(promoId);
+            if (promo == null) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, null, null,
+                        false, "关联的活动折扣已删除", null, null, null, null);
+            }
+            if (!Integer.valueOf(BarPromoDO.TYPE_DISCOUNT).equals(promo.getType())) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, promo.getName(), null,
+                        false, "关联的活动不是打折方案", null, null, null, null);
+            }
+            if (!Boolean.TRUE.equals(promo.getEnabled())) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, promo.getName(), promo.getRate(),
+                        false, "关联的活动折扣已停用", promo.getScope(), promo.getDays(), promo.getStartTime(), promo.getEndTime());
+            }
+            if (Boolean.FALSE.equals(promo.getAllowCashier())) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, promo.getName(), promo.getRate(),
+                        false, "关联的活动折扣已关闭收银台使用", promo.getScope(), promo.getDays(), promo.getStartTime(), promo.getEndTime());
+            }
+            Integer rate = promo.getRate();
+            if (rate == null || rate < 10 || rate > 100) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, promo.getName(), rate,
+                        false, "方案折扣率配置无效", promo.getScope(), promo.getDays(), promo.getStartTime(), promo.getEndTime());
+            }
+            // Helium P2-4：按订单归属营业日（无则取门店当前营业日）校验有效日期，杜绝跨凌晨切日导致在桌单突发改价
+            LocalDate effDate = orderBizDate != null ? orderBizDate : bizDayService.today();
+            if ((promo.getValidStartDate() != null && effDate.isBefore(promo.getValidStartDate()))
+                    || (promo.getValidEndDate() != null && effDate.isAfter(promo.getValidEndDate()))) {
+                return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                        BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, promo.getName(), rate,
+                        false, "方案折扣不在有效期内", promo.getScope(), promo.getDays(), promo.getStartTime(), promo.getEndTime());
+            }
+            return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                    BarMemberLevelDO.DISCOUNT_MODE_PROMO, 100, promoId, promo.getName(), rate,
+                    true, null, promo.getScope(), promo.getDays(), promo.getStartTime(), promo.getEndTime());
+        }
+        return new CardDiscountProfile(true, useMemberPrice, normCode, lvName,
+                BarMemberLevelDO.DISCOUNT_MODE_RATE, fixedRate, null, null, null, false, null, null, null, null, null);
+    }
+
+    private Map<Long, BarOrderBatchDO> loadItemBatches(List<BarOrderItemDO> items, CardDiscountProfile prof) {
+        if (prof == null || prof.discountMode() != BarMemberLevelDO.DISCOUNT_MODE_PROMO
+                || !prof.schemePromoAvailable() || !prof.hasSchemeTimeWindow()) {
+            return Map.of();
+        }
+        Set<Long> batchIds = items.stream()
+                .filter(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_NORMAL)
+                .map(BarOrderItemDO::getBatchId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (batchIds.isEmpty()) {
+            return Map.of();
+        }
+        return batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>().in(BarOrderBatchDO::getId, batchIds))
+                .stream().collect(Collectors.toMap(BarOrderBatchDO::getId, b -> b, (a, b) -> a));
+    }
+
+    /** Helium P1-3 + Carbon P0-2：复用 BarPromoService.inTime 校验每一轮的星期与跨零点时段 */
+    private static boolean itemMatchesSchemeTime(BarOrderItemDO it, CardDiscountProfile prof,
+                                                 Map<Long, BarOrderBatchDO> batches, LocalDate orderBizDate) {
+        if (prof == null || !prof.hasSchemeTimeWindow()) {
+            return true;
+        }
+        BarOrderBatchDO batch = it.getBatchId() == null ? null : batches.get(it.getBatchId());
+        LocalDate bd = batch != null && batch.getBizDate() != null
+                ? batch.getBizDate()
+                : (orderBizDate != null ? orderBizDate
+                : BarBizDayService.naturalDate(batch != null && batch.getOrderedAt() != null ? batch.getOrderedAt() : LocalDateTime.now()));
+        LocalTime tm = batch != null && batch.getOrderedAt() != null ? batch.getOrderedAt().toLocalTime() : LocalTime.now();
+        return BarPromoService.inTime(prof.schemeDays(), prof.schemeStartTime(), prof.schemeEndTime(), bd, tm);
+    }
+
+    private Map<Long, Long> loadItemCategories(List<BarOrderItemDO> items, CardDiscountProfile prof) {
+        if (prof == null || prof.discountMode() != BarMemberLevelDO.DISCOUNT_MODE_PROMO
+                || !prof.schemePromoAvailable() || prof.schemeScope() == null || prof.schemeScope().isEmpty()) {
+            return Map.of();
+        }
+        boolean hasCategoryScope = prof.schemeScope().stream()
+                .anyMatch(s -> s != null && Objects.equals(s.getKind(), BarPromoDO.KIND_CATEGORY));
+        if (!hasCategoryScope) {
+            return Map.of();
+        }
+        Set<Long> productIds = items.stream()
+                .filter(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_NORMAL)
+                .map(BarOrderItemDO::getProductId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> map = new HashMap<>(productIds.size() * 2);
+        productMapper.selectCategoriesWithDeleted(productIds).forEach(p -> map.put(p.getId(), p.getCategoryId()));
+        return map;
+    }
+
+    /** 判定单条正常售卖商品行是否命中方案折扣范围（空范围=全单单点；非空=仅选中商品或选中分类，未选一律不参与） */
+    private static boolean itemMatchesSchemeScope(BarOrderItemDO it, List<BarPromoDO.ScopeItem> scope, Map<Long, Long> catByProductId) {
+        if (it == null || BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(it.getOpenGift())
+                || (it.getCrossFrom() != null && !it.getCrossFrom().isBlank())) {
+            return false;
+        }
+        int chargeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+        if (chargeQty <= 0) {
+            return false;
+        }
+        if (scope == null || scope.isEmpty()) {
+            return true;
+        }
+        Long prodId = it.getProductId();
+        Long catId = prodId == null ? null : catByProductId.get(prodId);
+        for (BarPromoDO.ScopeItem s : scope) {
+            if (s == null || s.getId() == null) {
+                continue;
+            }
+            if (Objects.equals(s.getKind(), BarPromoDO.KIND_PRODUCT) && s.getId().equals(prodId)) {
+                return true;
+            }
+            if (Objects.equals(s.getKind(), BarPromoDO.KIND_CATEGORY) && catId != null && s.getId().equals(catId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private LocalDate orderBizDateOf(BarOrderDO order) {
+        if (order != null && order.getOpenedAt() != null) {
+            return BarBizDayService.naturalDate(order.getOpenedAt());
+        }
+        return bizDayService.today();
+    }
+
+    private int calcItemOffForProfile(BarOrderDO order, BarOrderItemDO it, int promoOff,
+                                      CardDiscountProfile prof, Map<Long, Long> catMap,
+                                      Map<Long, BarOrderBatchDO> batchMap,
+                                      Boolean overrideStack, Map<Long, List<Long>> candidatePromoItemIds) {
+        if (prof == null || !prof.activeCard()) {
+            return 0;
+        }
+        int effectiveRate;
+        Long schemePromoId = null;
+        if (prof.discountMode() == BarMemberLevelDO.DISCOUNT_MODE_PROMO) {
+            schemePromoId = prof.schemePromoId();
+            if (prof.schemePromoAvailable() && prof.schemePromoRate() != null
+                    && itemMatchesSchemeScope(it, prof.schemeScope(), catMap)
+                    && itemMatchesSchemeTime(it, prof, batchMap, orderBizDateOf(order))) {
+                effectiveRate = prof.schemePromoRate();
+            } else {
+                effectiveRate = 100;
+            }
+        } else {
+            effectiveRate = prof.fixedDiscountRate();
+        }
+        boolean samePromoHit = candidatePromoItemIds != null
+                ? isSamePromoInCandidates(candidatePromoItemIds, it.getId(), schemePromoId)
+                : isSamePromoAlreadyApplied(order, it.getId(), schemePromoId);
+        boolean stackWithPromo;
+        if (overrideStack != null) {
+            stackWithPromo = overrideStack && !samePromoHit;
+        } else {
+            stackWithPromo = !samePromoHit && itemStacksWithMember(order, it.getId(), schemePromoId);
+        }
+        return calcItemMemberOffWithCard(it, promoOff, prof.useMemberPrice(), effectiveRate, stackWithPromo);
+    }
+
+    private static boolean isSamePromoInCandidates(Map<Long, List<Long>> candidatePromoItemIds, Long itemId, Long schemePromoId) {
+        if (schemePromoId == null || candidatePromoItemIds == null || !candidatePromoItemIds.containsKey(schemePromoId)) {
+            return false;
+        }
+        List<Long> hitIds = candidatePromoItemIds.get(schemePromoId);
+        return hitIds == null || (itemId != null && hitIds.contains(itemId));
+    }
+
     /**
      * 3A 纯重算：在已锁订单事务内，根据 order.memberPriceCardId 重算全部单点明细的 memberPriceOff 及整单 memberPriceOff。
      * 严禁增量加减防漂移；不修改原 unitPrice/amount/promoOff。
+     * 1.6.0 #14：支持等级固定折扣率与等级方案折扣（严格按方案所选商品/分类与周期时段参与，未选不参与）。
      */
     public int recalcMemberPrice(BarOrderDO order) {
         if (order == null || order.getId() == null) {
@@ -113,19 +394,16 @@ public class BarMemberPricingService {
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, order.getId())
                 .orderByAsc(BarOrderItemDO::getId));
-        boolean enabled = order.getMemberPriceCardId() != null;
-        BarMemberCardDO card = enabled ? memberCardMapper.selectById(order.getMemberPriceCardId()) : null;
-        // Helium P1-10：停用卡不再享受会员价/等级折扣
-        if (enabled && (card == null || !Integer.valueOf(BarMemberCardDO.STATUS_ON).equals(card.getStatus()))) {
-            enabled = false;
-        }
-        // 1.0.6 #9/#10：支持卡价格类型（null/1=会员价, 0=零售价）与等级折扣（100=无折），按 Boss 2A 默认不与限时折扣叠加（仅 promo.stackWithMember=true 同享）
-        boolean useMemberPrice = card == null || card.getPriceType() == null || card.getPriceType() == 1;
-        int cardDiscountRate = card != null && card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
+        BarMemberCardDO card = order.getMemberPriceCardId() != null
+                ? memberCardMapper.selectById(order.getMemberPriceCardId()) : null;
+        CardDiscountProfile prof = resolveCardDiscountProfile(card, orderBizDateOf(order));
+        Map<Long, Long> catMap = loadItemCategories(items, prof);
+        Map<Long, BarOrderBatchDO> batchMap = loadItemBatches(items, prof);
         int totalOff = 0;
         for (BarOrderItemDO it : items) {
-            boolean stackWithPromo = itemStacksWithMember(order, it.getId());
-            int wantOff = enabled ? calcItemMemberOffWithCard(it, Math.max(0, nz(it.getPromoOff())), useMemberPrice, cardDiscountRate, stackWithPromo) : 0;
+            int wantOff = prof.activeCard()
+                    ? calcItemOffForProfile(order, it, Math.max(0, nz(it.getPromoOff())), prof, catMap, batchMap, null, null)
+                    : 0;
             if (nz(it.getMemberPriceOff()) != wantOff) {
                 itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getId, it.getId())
@@ -143,7 +421,7 @@ public class BarMemberPricingService {
         return totalOff;
     }
 
-    /** 只读预览：若此刻绑定会员卡，整单会员价可多省多少分（不改库） */
+    /** 只读预览：未指定具体会员卡时，按默认会员价估算整单可省金额（不改库） */
     public int previewPotentialMemberPriceOff(BarOrderDO order) {
         if (order == null || order.getId() == null) {
             return 0;
@@ -158,53 +436,129 @@ public class BarMemberPricingService {
         return sum;
     }
 
+    /** 1.6.0 #14 只读预览：针对指定会员卡计算等级方案折扣/固定折扣/会员价可省金额及命中商品数（不改库） */
+    public CardDiscountPreview previewCardDiscount(BarOrderDO order, Long cardId) {
+        if (order == null || order.getId() == null || cardId == null) {
+            return new CardDiscountPreview(CardDiscountProfile.inactive(), 0, 0);
+        }
+        BarMemberCardDO card = memberCardMapper.selectById(cardId);
+        LocalDate effOrderDate = orderBizDateOf(order);
+        CardDiscountProfile prof = resolveCardDiscountProfile(card, effOrderDate);
+        if (!prof.activeCard()) {
+            return new CardDiscountPreview(prof, 0, 0);
+        }
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId())
+                .orderByAsc(BarOrderItemDO::getId));
+        Map<Long, Long> catMap = loadItemCategories(items, prof);
+        Map<Long, BarOrderBatchDO> batchMap = loadItemBatches(items, prof);
+        int sum = 0;
+        int matched = 0;
+        int scopeMatched = 0;
+        for (BarOrderItemDO it : items) {
+            if (prof.discountMode() == BarMemberLevelDO.DISCOUNT_MODE_PROMO) {
+                if (prof.schemePromoAvailable() && itemMatchesSchemeScope(it, prof.schemeScope(), catMap)) {
+                    scopeMatched++;
+                    if (itemMatchesSchemeTime(it, prof, batchMap, effOrderDate)) {
+                        matched++;
+                    }
+                }
+            } else if (itemMatchesSchemeScope(it, null, Map.of())) {
+                matched++;
+            }
+            sum = Math.addExact(sum, calcItemOffForProfile(order, it, Math.max(0, nz(it.getPromoOff())), prof, catMap, batchMap, null, null));
+        }
+        CardDiscountProfile effProf = prof;
+        if (prof.discountMode() == BarMemberLevelDO.DISCOUNT_MODE_PROMO
+                && prof.schemePromoAvailable() && prof.hasSchemeTimeWindow()
+                && scopeMatched > 0 && matched == 0) {
+            effProf = new CardDiscountProfile(prof.activeCard(), prof.useMemberPrice(), prof.levelCode(), prof.levelName(),
+                    prof.discountMode(), prof.fixedDiscountRate(), prof.schemePromoId(), prof.schemePromoName(),
+                    prof.schemePromoRate(), false, "本单商品下单时间不在方案折扣时段内",
+                    prof.schemeScope(), prof.schemeDays(), prof.schemeStartTime(), prof.schemeEndTime());
+        }
+        return new CardDiscountPreview(effProf, sum, matched);
+    }
+
     /**
      * v1.1.2 #3 按商品行精确判定是否与会员价同享：
      * 仅当某条与会员互斥的活动确实命中了该行（或老数据未记 itemIds）时才按互斥算，
      * 杜绝“另一分类叠互斥活动导致本行无关商品会员价被连坐清零”的倒挂 Bug。
      */
     public static boolean itemStacksWithMember(BarOrderDO order, Long itemId) {
+        return itemStacksWithMember(order, itemId, null);
+    }
+
+    /** 1.6.0 #14 防自我叠加红线：若订单已直接挂了同一条 bar_promo，禁止方案折扣与自身再折上折 */
+    public static boolean itemStacksWithMember(BarOrderDO order, Long itemId, Long schemePromoId) {
         List<BarOrderDO.AppliedPromo> list = BarPromoService.effectiveAppliedPromos(order);
         if (list.isEmpty()) {
             return false;
         }
         for (BarOrderDO.AppliedPromo ap : list) {
+            boolean hitsItem = ap.getItemIds() == null || (itemId != null && ap.getItemIds().contains(itemId));
+            if (schemePromoId != null && schemePromoId.equals(ap.getPromoId()) && hitsItem) {
+                return false;
+            }
             if (ap.getRule() != null && Boolean.TRUE.equals(ap.getRule().getStackWithMember())) {
                 continue;
             }
-            if (ap.getItemIds() == null || (itemId != null && ap.getItemIds().contains(itemId))) {
+            if (hitsItem) {
                 return false;
             }
         }
         return true;
     }
 
+    private static boolean isSamePromoAlreadyApplied(BarOrderDO order, Long itemId, Long schemePromoId) {
+        if (schemePromoId == null || order == null) {
+            return false;
+        }
+        for (BarOrderDO.AppliedPromo ap : BarPromoService.effectiveAppliedPromos(order)) {
+            if (schemePromoId.equals(ap.getPromoId())
+                    && (ap.getItemIds() == null || (itemId != null && ap.getItemIds().contains(itemId)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public int previewMemberPriceOffWithPromo(Long orderId, boolean enabled, Map<Long, Integer> itemPromoMap, Set<Long> memberExclItemIds) {
+        return previewMemberPriceOffWithPromo(orderId, enabled, itemPromoMap, memberExclItemIds, null);
+    }
+
+    /**
+     * Helium P1-4 + Carbon P0-3：支持传入候选叠加活动命中行映射 candidatePromoItemIds，
+     * 精准拦截“未落库候选活动与会员等级方案折扣同源自我折上折”虚报，同时支持替换旧活动时正确释放原同源互斥。
+     */
+    public int previewMemberPriceOffWithPromo(Long orderId, boolean enabled, Map<Long, Integer> itemPromoMap,
+                                              Set<Long> memberExclItemIds, Map<Long, List<Long>> candidatePromoItemIds) {
         if (!enabled || orderId == null) {
             return 0;
         }
         BarOrderDO order = orderMapper.selectById(orderId);
         BarMemberCardDO card = order != null && order.getMemberPriceCardId() != null
                 ? memberCardMapper.selectById(order.getMemberPriceCardId()) : null;
-        if (card != null && !Integer.valueOf(BarMemberCardDO.STATUS_ON).equals(card.getStatus())) {
+        CardDiscountProfile prof = resolveCardDiscountProfile(card, orderBizDateOf(order));
+        if (!prof.activeCard()) {
             return 0;
         }
-        boolean useMemberPrice = card == null || card.getPriceType() == null || card.getPriceType() == 1;
-        int cardDiscountRate = card != null && card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, orderId));
+        Map<Long, Long> catMap = loadItemCategories(items, prof);
+        Map<Long, BarOrderBatchDO> batchMap = loadItemBatches(items, prof);
         int sum = 0;
         for (BarOrderItemDO it : items) {
             int pOff = itemPromoMap == null ? 0 : Math.max(0, nz(itemPromoMap.get(it.getId())));
             boolean stackWithPromo = pOff > 0 && (memberExclItemIds == null || !memberExclItemIds.contains(it.getId()));
-            sum = Math.addExact(sum, calcItemMemberOffWithCard(it, pOff, useMemberPrice, cardDiscountRate, stackWithPromo));
+            sum = Math.addExact(sum, calcItemOffForProfile(order, it, pOff, prof, catMap, batchMap, stackWithPromo, candidatePromoItemIds));
         }
         return sum;
     }
 
     /**
      * 只读投影：在假定各明细 promoOff = itemPromoMap（null/缺项按 0）且启用状态为 enabled 时的整单 memberPriceOff。
-     * Helium P0-6：同步适配卡价格类型、等级折扣与同享口径，杜绝校验与落库重算不一致。
+     * Helium P0-6：同步适配卡价格类型、等级折扣/方案折扣与同享口径，杜绝校验与落库重算不一致。
      */
     public int previewMemberPriceOffWithPromo(Long orderId, boolean enabled, Map<Long, Integer> itemPromoMap) {
         return previewMemberPriceOffWithPromo(orderId, enabled, itemPromoMap, false);
@@ -217,17 +571,18 @@ public class BarMemberPricingService {
         BarOrderDO order = orderMapper.selectById(orderId);
         BarMemberCardDO card = order != null && order.getMemberPriceCardId() != null
                 ? memberCardMapper.selectById(order.getMemberPriceCardId()) : null;
-        if (card != null && !Integer.valueOf(BarMemberCardDO.STATUS_ON).equals(card.getStatus())) {
+        CardDiscountProfile prof = resolveCardDiscountProfile(card, orderBizDateOf(order));
+        if (!prof.activeCard()) {
             return 0;
         }
-        boolean useMemberPrice = card == null || card.getPriceType() == null || card.getPriceType() == 1;
-        int cardDiscountRate = card != null && card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, orderId));
+        Map<Long, Long> catMap = loadItemCategories(items, prof);
+        Map<Long, BarOrderBatchDO> batchMap = loadItemBatches(items, prof);
         int sum = 0;
         for (BarOrderItemDO it : items) {
             int pOff = itemPromoMap == null ? 0 : Math.max(0, nz(itemPromoMap.get(it.getId())));
-            sum = Math.addExact(sum, calcItemMemberOffWithCard(it, pOff, useMemberPrice, cardDiscountRate, stackWithPromo));
+            sum = Math.addExact(sum, calcItemOffForProfile(order, it, pOff, prof, catMap, batchMap, stackWithPromo, null));
         }
         return sum;
     }

@@ -119,6 +119,14 @@ public class BarStaffController {
         return success(true);
     }
 
+    @GetMapping("/position-register-qr")
+    @PreAuthorize("@barPermService.canModule('role_mgr')")
+    @Operation(summary = "1.6.0 #19 获取职位专属员工注册码（仅 role_mgr 可调；含防篡改 HMAC 签名与小程序码，非店主不可生成高于自身权限的职位码）")
+    public CommonResult<BarStaffApplyService.PositionRegisterQrVO> positionRegisterQr(
+            @RequestParam("positionId") Long positionId) {
+        return success(staffApplyService.getPositionRegisterQr(positionId));
+    }
+
     /** 只抄要存的那几栏（排序、几个人、能不能改都不是存的） */
     private static BarPositionDO toPosition(PositionVO reqVO) {
         BarPositionDO p = new BarPositionDO();

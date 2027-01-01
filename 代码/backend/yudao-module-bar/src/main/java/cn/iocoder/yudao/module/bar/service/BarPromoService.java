@@ -123,6 +123,8 @@ public class BarPromoService implements BarTotalChangedHook {
     @Resource
     private BarPromoMapper promoMapper;
     @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarMemberLevelMapper memberLevelMapper;
+    @Resource
     private BarOrderMapper orderMapper;
     @Resource
     private BarOrderItemMapper itemMapper;
@@ -190,10 +192,26 @@ public class BarPromoService implements BarTotalChangedHook {
      * 建优惠的人（不是店主）：原来那条得不超过他，改出来的也不能超过他。启用、停用不在这里改（见 setEnabled）。
      * 回自动去掉的那几项的名字（范围里原来就有、现在酒单上删掉的），没有是空列表
      */
+    /** Carbon P0-2：判断该活动是否正被门店会员等级「方案折扣」引用 */
+    private boolean isLinkedByMemberLevel(Long promoId) {
+        if (promoId == null) {
+            return false;
+        }
+        Long cnt = memberLevelMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO::getDiscountMode,
+                        cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO.DISCOUNT_MODE_PROMO)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO::getDiscountPromoId, promoId));
+        return cnt != null && cnt > 0;
+    }
+
     public List<String> update(PromoInput input) {
         BarPromoDO old = require(input.getId());
         BarPermService.Perms me = permService.current();
         permService.requirePromoWithin(me, old, true);
+        boolean linkedByLevel = isLinkedByMemberLevel(old.getId());
+        if (linkedByLevel && !me.isOwner()) {
+            throw exception(OWNER_ONLY, "修改会员等级已关联的活动折扣");
+        }
         // Helium P0-5：编辑时若前端未传 days/startTime/endTime，保留原值不置空，防止破坏已有周期时段限制
         if (input.getDays() == null && input.getStartTime() == null && input.getEndTime() == null) {
             input.setDays(old.getDays());
@@ -202,6 +220,9 @@ public class BarPromoService implements BarTotalChangedHook {
         }
         Cleaned cleaned = clean(input, old);
         BarPromoDO row = cleaned.row();
+        if (linkedByLevel && !Integer.valueOf(BarPromoDO.TYPE_DISCOUNT).equals(row.getType())) {
+            throw exception(PROMO_INVALID, "该活动正被会员等级方案折扣关联，不能改为非打折类型");
+        }
         permService.requirePromoWithin(me, row, false);
         LambdaUpdateWrapper<BarPromoDO> update = new LambdaUpdateWrapper<BarPromoDO>().eq(BarPromoDO::getId, old.getId())
                 .set(BarPromoDO::getName, row.getName()).set(BarPromoDO::getType, row.getType())
@@ -220,15 +241,23 @@ public class BarPromoService implements BarTotalChangedHook {
             update.set(BarPromoDO::getPositionIds, toJson(row.getPositionIds()));
         }
         promoMapper.update(null, update);
-        // 1.0.13 #1：Tx1 提交后按 orderId ASC 逐单小事务同步未收款自动参与单（不阻塞保存，不误伤已收款/扫码中/人工点选单）
+        // 1.0.13 #1 + Carbon P0-2：Tx1 提交后按 orderId ASC 逐单小事务同步未收款自动参与单及已预绑会员方案折扣单
         reconcileAutoOrdersAfterPromoChange(old.getId());
+        if (linkedByLevel) {
+            reconcileMemberPriceOrdersAfterPromoChange(old.getId());
+        }
         return cleaned.dropped();
     }
 
-    /** 启用或停用。建优惠的人（不是店主）动不了超过自己的那条 */
+    /** 启用或停用。建优惠的人（不是店主）动不了超过自己的那条；会员等级已关联活动仅店主可启停 */
     public void setEnabled(Long id, boolean enabled) {
         BarPromoDO old = require(id);
-        permService.requirePromoWithin(permService.current(), old, true);
+        BarPermService.Perms me = permService.current();
+        permService.requirePromoWithin(me, old, true);
+        boolean linkedByLevel = isLinkedByMemberLevel(old.getId());
+        if (linkedByLevel && !me.isOwner()) {
+            throw exception(OWNER_ONLY, "启停会员等级已关联的活动折扣");
+        }
         BarPromoDO update = new BarPromoDO();
         update.setId(old.getId());
         update.setEnabled(enabled);
@@ -236,12 +265,22 @@ public class BarPromoService implements BarTotalChangedHook {
         if (!enabled) {
             reconcileAutoOrdersAfterPromoChange(old.getId());
         }
+        if (linkedByLevel) {
+            reconcileMemberPriceOrdersAfterPromoChange(old.getId());
+        }
     }
 
-    /** 删一条。建优惠的人（不是店主）删不了超过自己的那条。人工已用单照旧，自动参与未收款单自动撤回 */
+    /** 删一条。建优惠的人（不是店主）删不了超过自己的那条；正被会员等级方案引用的活动须先解绑 */
     public void delete(Long id) {
         BarPromoDO old = require(id);
-        permService.requirePromoWithin(permService.current(), old, true);
+        BarPermService.Perms me = permService.current();
+        permService.requirePromoWithin(me, old, true);
+        if (isLinkedByMemberLevel(old.getId())) {
+            if (!me.isOwner()) {
+                throw exception(OWNER_ONLY, "删除会员等级已关联的活动折扣");
+            }
+            throw exception(PROMO_INVALID, "该活动折扣正被会员等级方案折扣使用，请先在会员等级设置中解绑后再删除");
+        }
         promoMapper.deleteById(old.getId());
         reconcileAutoOrdersAfterPromoChange(old.getId());
     }
@@ -893,7 +932,7 @@ public class BarPromoService implements BarTotalChangedHook {
                 if (!confirmReplace) {
                     String text = BarDiscountLogService.manualText(order.getDiscountRate(), order.getReduceAmount());
                     throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text),
-                            yuan(payableAfter(order, stacked.totalPerItem, stacked.totalOff, stacked.memberExclItemIds)));
+                            yuan(payableAfter(order, stacked.totalPerItem, stacked.totalOff, stacked.memberExclItemIds, stacked.perPromoItemIds)));
                 }
                 payService.clearManual(order, myId, joinedEntryNames(nextList));
             }
@@ -1134,6 +1173,48 @@ public class BarPromoService implements BarTotalChangedHook {
         }
     }
 
+    /** Carbon P0-2：会员等级关联的活动折扣被改价或停用后，按 orderId ASC 独立小事务重算在桌未收款且已预绑会员卡的订单，防旧方案额残留 */
+    private void reconcileMemberPriceOrdersAfterPromoChange(Long promoId) {
+        if (promoId == null) {
+            return;
+        }
+        List<BarOrderDO> candidates = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .isNotNull(BarOrderDO::getMemberPriceCardId)
+                .orderByAsc(BarOrderDO::getId));
+        for (BarOrderDO cand : candidates) {
+            if (cand == null || cand.getId() == null) {
+                continue;
+            }
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                try {
+                    transactionTemplate.executeWithoutResult(tx -> {
+                        BarOrderDO locked = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                                .eq(BarOrderDO::getId, cand.getId()).last("FOR UPDATE"));
+                        if (locked == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(locked.getStatus())
+                                || locked.getMemberPriceCardId() == null) {
+                            return;
+                        }
+                        if (BarSettleService.inReopen(locked) || normalPaid(locked) > 0 || hasPending(locked.getId())) {
+                            return;
+                        }
+                        payService.afterTotalChanged(locked);
+                    });
+                    break;
+                } catch (org.springframework.dao.PessimisticLockingFailureException lockEx) {
+                    if (attempt >= 3) {
+                        log.warn("[reconcileMemberPriceOrdersAfterPromoChange] 锁冲突重试耗尽 promoId={} orderId={}",
+                                promoId, cand.getId());
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("[reconcileMemberPriceOrdersAfterPromoChange] 单桌重算跳过 promoId={} orderId={} err={}",
+                            promoId, cand.getId(), ex.getMessage());
+                    break;
+                }
+            }
+        }
+    }
+
     /** 1.0.13-rc2 P2-1 + v1.1.2 #3：复跑全部生效自动活动比优（保留手工叠加活动，尊重单条 revokedPromoIds 黑名单） */
     private void reconcileBestAutoPromoInTx(BarOrderDO order) {
         if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
@@ -1357,10 +1438,12 @@ public class BarPromoService implements BarTotalChangedHook {
         return names.isEmpty() ? "手动" : names;
     }
 
-    /** 换完以后的应收：手动折扣清掉、预设优惠让 totalOff，并按行级 memberExclItemIds 精准投影 memberPriceOff */
-    private int payableAfter(BarOrderDO order, Map<Long, Integer> perItem, int totalOff, Set<Long> memberExclItemIds) {
+    /** 换完以后的应收：手动折扣清掉、预设优惠让 totalOff，并按行级 memberExclItemIds + candidatePromoItemIds 精准投影 memberPriceOff */
+    private int payableAfter(BarOrderDO order, Map<Long, Integer> perItem, int totalOff,
+                             Set<Long> memberExclItemIds, Map<Long, List<Long>> candidatePromoItemIds) {
         int projMemberOff = memberPricingService.previewMemberPriceOffWithPromo(
-                order.getId(), order.getMemberPriceCardId() != null, perItem == null ? Map.of() : perItem, memberExclItemIds);
+                order.getId(), order.getMemberPriceCardId() != null,
+                perItem == null ? Map.of() : perItem, memberExclItemIds, candidatePromoItemIds);
         int base = BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0,
                 totalOff, projMemberOff,
                 Boolean.TRUE.equals(order.getWipeZero()), nz(order.getGrouponOff()));
@@ -1791,7 +1874,8 @@ public class BarPromoService implements BarTotalChangedHook {
                     o.no(tryStacked.strictError);
                 } else {
                     int tryMemberOff = hasMemberCard
-                            ? memberPricingService.previewMemberPriceOffWithPromo(orderId, true, tryStacked.totalPerItem, tryStacked.memberExclItemIds)
+                            ? memberPricingService.previewMemberPriceOffWithPromo(
+                                    orderId, true, tryStacked.totalPerItem, tryStacked.memberExclItemIds, tryStacked.perPromoItemIds)
                             : 0;
                     int netGain = (tryStacked.totalOff + tryMemberOff) - (curStacked.totalOff + curMemberOff);
                     if (hasMemberCard && netGain < 0) {

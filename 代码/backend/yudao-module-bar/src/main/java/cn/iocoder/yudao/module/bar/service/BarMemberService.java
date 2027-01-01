@@ -1435,7 +1435,8 @@ public class BarMemberService implements BarMemberHook {
                     uw.set(BarMemberCardDO::getPriceType, lockedLv.priceType());
                 }
                 if (discountRate == null) {
-                    uw.set(BarMemberCardDO::getDiscountRate, lockedLv.discountRate());
+                    int lvRate = lockedLv.discountMode() == cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO.DISCOUNT_MODE_PROMO ? 100 : lockedLv.discountRate();
+                    uw.set(BarMemberCardDO::getDiscountRate, lvRate);
                 }
             }
         }
@@ -1531,7 +1532,8 @@ public class BarMemberService implements BarMemberHook {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级 " + lc + " 不存在或已被删除");
         }
         int pt = priceType != null ? (priceType == 1 ? 1 : 0) : (lv != null ? lv.priceType() : 0);
-        int dr = discountRate != null ? discountRate : (lv != null ? lv.discountRate() : 100);
+        int lvDefaultRate = (lv != null && lv.discountMode() != cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO.DISCOUNT_MODE_PROMO) ? lv.discountRate() : 100;
+        int dr = discountRate != null ? discountRate : lvDefaultRate;
         if (dr < 10 || dr > 100) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("折扣须填 10~100（如 8.5 折请填 85）");
         }

@@ -150,6 +150,20 @@ export interface MemberPayPreview {
   memberPriceCardId: number | null
   currentMemberPriceOff: number
   potentialMemberPriceOff: number
+  /** 1.6.0 #14 会员等级折扣 / 方案折扣联动预览 */
+  levelCode?: string | null
+  levelName?: string | null
+  levelDiscountMode?: number
+  levelDiscountRate?: number
+  levelPromoId?: number | null
+  levelPromoName?: string | null
+  levelPromoAvailable?: boolean
+  levelPromoReason?: string | null
+  levelPromoMatchedCount?: number
+  canToggleMemberDiscount?: boolean
+  memberDiscountLockedReason?: string | null
+  /** Helium P1-5：若应用该卡会员折扣是否会导致已核销门店满减代金券失格被摘除 */
+  wouldDropVoucher?: boolean
   rejectReason: string | null
 }
 export const memberPayPreview = (orderId: number, cardId?: number | null, itemIds?: number[], amount?: number | null) =>
@@ -281,6 +295,13 @@ export interface MemberLevel {
   priceType: number
   /** 100 不打折 90 九折 */
   discountRate: number
+  /** 1.6.0 #14 折扣模式：0=固定会员折扣率 1=方案折扣(关联bar_promo) */
+  discountMode?: number
+  /** 1.6.0 #14 discountMode=1 时关联的活动折扣 ID */
+  discountPromoId?: number | null
+  discountPromoName?: string | null
+  discountPromoRate?: number | null
+  discountPromoEnabled?: boolean | null
   /** 1.5.0 #3 消费扣款优先顺序：1=优先本金 2=优先赠金 3=按实时余额比例 */
   deductMode?: number
   enabled?: boolean
