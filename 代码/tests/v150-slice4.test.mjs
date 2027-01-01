@@ -570,6 +570,7 @@ test('5. L3 红队回归：P0-1 纯撤充(TYPE_UNDO=4)活跃日快照 + P1-1 末
   // 在 D-4 开班并制造 1 笔「跨日仅撤充(TYPE_UNDO=4, principal_delta=-5000)」落在纯无收款日 D-2，
   // 同时制造 1 条待日结兜底出库（删除实时 XS 单触发 onShiftClosedInTx 补生 XS 单，验证 Carbon P1-2 库存单 biz_date 归属 D-4！）
   sql(`UPDATE bar_product SET manage_stock = 1 WHERE tenant_id = ${C.tenantId} AND id = ${drinkC}`)
+  ok(await post(C, '/bar/shop-setting/params', { autoStockDocOnDailyClose: true }), 'C开启日结自动生成库存单据开关')
   const shiftC = ok(await post(C, '/bar/shift/open', { floatAmount: 0 }), 'C开班')
   // P0-1 下新开班对齐自然今日，手工将班次置回 D-4 模拟历史滞留开放班
   sql(`UPDATE bar_shift SET biz_date = '${dayM4}' WHERE tenant_id = ${C.tenantId} AND id = ${shiftC}`)
@@ -623,9 +624,9 @@ test('5. L3 红队回归：P0-1 纯撤充(TYPE_UNDO=4)活跃日快照 + P1-1 末
   const bizD2 = ok(await get(C, '/bar/report/biz', { fromDate: dayM2, toDate: dayM2 }), '查D-2营业报表核对0分误差')
   assert.equal(Number(bizD2.totalReceived), -5000)
 
-  // 断言 Carbon P1-2：日结关班补生成的 XS 库存单 biz_date 必须归属当班 D-4（绝不可因先置 STATUS_CLOSED 而漂移到 naturalDay 或 D）
-  const xsRows = sql(`SELECT biz_date, doc_no FROM bar_stock_doc WHERE tenant_id = ${C.tenantId} AND doc_type = 'XS' AND shift_id = ${shiftC} AND deleted = 0`)
-  assert.equal(xsRows.length, 1, 'onShiftClosedInTx 应为滞留班次补生成 1 张 XS 单')
+  // 断言 Carbon P1-2 + v1.6.0 #16：一键补日结统一生成的 EOD:XS 库存单 biz_date 必须归属当班业务日 D-4（绝不可漂移到 naturalDay）
+  const xsRows = sql(`SELECT biz_date, doc_no FROM bar_stock_doc WHERE tenant_id = ${C.tenantId} AND doc_type = 'XS' AND request_id = 'EOD:XS:${dayM4}' AND deleted = 0`)
+  assert.equal(xsRows.length, 1, 'eod-catchup 应为滞留营业日 D-4 统一生成 1 张 EOD:XS 单')
   const [xsBizDate, xsDocNo] = xsRows[0].split('\t')
   assert.equal(xsBizDate, dayM4, `Carbon P1-2：日结库存单 biz_date 必须归属班次营业日 ${dayM4}，实得 ${xsBizDate}`)
   assert.ok(xsDocNo.startsWith('XS' + dayM4.replace(/-/g, '')), `XS 单号日期前缀应为 ${dayM4}，实得 ${xsDocNo}`)

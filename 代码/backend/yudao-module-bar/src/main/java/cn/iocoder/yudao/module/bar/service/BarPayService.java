@@ -254,6 +254,8 @@ public class BarPayService {
     @Resource
     private BarSettleService settleService;
     @Resource
+    private BarBizDayService bizDayService;
+    @Resource
     @org.springframework.context.annotation.Lazy
     private BarPrinterService printerService;
     @Resource
@@ -1755,6 +1757,13 @@ public class BarPayService {
                 Map<Long, Integer> parts = c.parts();
                 // 钱真的退出去了：按住班次（没班自动开一班），记下属于哪一班、哪个营业日
                 BarShiftLock.Held held = shiftLock.hold("退款");
+                // 1.6.0 L3 Carbon P1-1：若为结清后退款且非外部通道已退落账，拿班次锁后二次校验防并发日结 Write Skew
+                if (settled && channelTicket == null && !Boolean.TRUE.equals(SKIP_WINE_CHECK_AFTER_CHANNEL.get())) {
+                    LocalDate orderBiz = orderService.orderConsumptionBizDate(order, settleService.listByOrder(orderId));
+                    if (orderBiz != null && held.bizDate() != null && orderBiz.isBefore(held.bizDate())) {
+                        throw exception(ORDER_HISTORY_REFUND_FORBIDDEN);
+                    }
+                }
                 // 这一笔记上退了多少；团购券同时标成"不再有效"，同一个码以后能再记（改成空要用 set，updateById 不写空值）
                 paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
                         .eq(BarPaymentDO::getId, paymentId)
@@ -1957,6 +1966,10 @@ public class BarPayService {
         // 外部真钱已退（channelAlreadyRefunded=true 或 refundAllLocal 设置的 SKIP_WINE_CHECK_AFTER_CHANNEL）严禁回滚本地入账
         boolean skipRefundSwitch = channelAlreadyRefunded || Boolean.TRUE.equals(SKIP_WINE_CHECK_AFTER_CHANNEL.get());
         if (!skipRefundSwitch) {
+            // 1.6.0 L3 Helium P0-4 / Carbon P0-2 & Helium P1-A：此处做无锁快速拦截（事务内权威校验位于 shiftLock.hold 之后的 held.bizDate()，彻底杜绝无班 Gap S ↔ EOD Lock 死锁）
+            if (settled && orderService.isHistoricalOrder(order, null)) {
+                throw exception(ORDER_HISTORY_REFUND_FORBIDDEN);
+            }
             payMethodService.requireRefundAllowed(payment);
             if (isScan(payment.getMethod()) && !shopSettingService.allowChannelRefund()) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭微信/支付宝原路退款");
@@ -3236,6 +3249,8 @@ public class BarPayService {
         if (peek.getStatus() != BarOrderDO.STATUS_PAID) {
             throw exception(INPLACE_NOT_SETTLED);
         }
+        // 1.6.0 #17：当前营业日之前日期的历史订单严禁整单退款（调通道退款前前置硬拦截）
+        checkNotHistoricalOrderForRefund(peek);
         if (why.length() > REASON_MAX) {
             throw exception(PAY_CHANNEL_REFUND_REASON);
         }
@@ -3274,6 +3289,7 @@ public class BarPayService {
             if (order.getStatus() != BarOrderDO.STATUS_PAID) {
                 throw exception(INPLACE_NOT_SETTLED);
             }
+            checkNotHistoricalOrderForRefund(order);
             checkWholeOrderRefundHooks(order);
             for (BarPaymentDO p : channelPays) {
                 int left = p.getAmount() - nz(p.getRefundedAmount());
@@ -3332,11 +3348,24 @@ public class BarPayService {
                             .last("FOR UPDATE"))
                     : List.of();
             List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                    .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                    .eq(BarPaymentDO::getOrderId, orderId)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                     .orderByAsc(BarPaymentDO::getId));
+            boolean hasPaymentRefund = list.stream().anyMatch(p -> p.getAmount() - nz(p.getRefundedAmount()) > 0);
+            // 1.6.0 L3 Helium P1-A：有收款退款时交由内部 refund() 先拿 shiftLock.hold 再按 held.bizDate() 权威硬校（严禁先加 FOR SHARE 与 EOD Lock 互锁）；
+            // 0 收款纯签单/纯代金券不调 shiftLock.hold，使用 requireMutableBizDayForOrder 封闭 RR 写偏斜且无 EOD Lock 死锁环
+            if (!channelAlreadyRefunded) {
+                if (hasPaymentRefund) {
+                    if (orderService.isHistoricalOrder(order, null)) {
+                        throw exception(ORDER_HISTORY_REFUND_FORBIDDEN);
+                    }
+                } else {
+                    orderService.requireMutableBizDayForOrder(order, ORDER_HISTORY_REFUND_FORBIDDEN);
+                }
+            }
             boolean hasWork = nz(order.getCreditAmount()) > 0
                     || nz(order.getVoucherDiscountAmount()) > 0
-                    || list.stream().anyMatch(p -> p.getAmount() - nz(p.getRefundedAmount()) > 0);
+                    || hasPaymentRefund;
             if (hasWork) {
                 if (channelAlreadyRefunded) {
                     // 1.0.2 Round2-P1：微信/支付宝通道真钱已原路退回，严禁因窗口期并发存酒回滚本地退款账导致账实不符，改为告警留痕人工核销存酒
@@ -3390,6 +3419,16 @@ public class BarPayService {
             return sum;
         }));
         return total == null ? 0 : total;
+    }
+
+    /** 1.6.0 #17（L3 Carbon P0-1 / Helium P1-A）：通道退款前事务外无锁只读校验（防外部渠道先出款，不持有任何锁） */
+    private void checkNotHistoricalOrderForRefund(BarOrderDO order) {
+        if (order == null || order.getId() == null) {
+            return;
+        }
+        if (orderService.isHistoricalOrder(order, null)) {
+            throw exception(ORDER_HISTORY_REFUND_FORBIDDEN);
+        }
     }
 
     /** 1.0.2 #5/#6 原位全退冲回整单前核对所有在柜/待审存酒，杜绝全退钱后客人仍可凭柜中/待审存酒白喝 */
@@ -4801,8 +4840,13 @@ public class BarPayService {
         if (settle == null || !Boolean.TRUE.equals(settle.getCreditPending())) {
             throw exception(CREDIT_NOT_UNPAID);
         }
+        // 1.6.0 L3 Helium P0-4 / Carbon P0-2 & Helium P1-A：严格先拿 shiftLock.hold 再比对 held.bizDate()（杜绝无班 Gap S ↔ EOD Lock 死锁）
+        LocalDate orderBiz = orderService.orderConsumptionBizDate(order, settleService.listByOrder(targetOrderId));
         // 3. 锁 bar_shift 并校验反结账/撤销权限（本班 owner || canRefund，跨班 owner）
         BarShiftLock.Held held = shiftLock.hold("撤销签单");
+        if (orderBiz != null && held.bizDate() != null && orderBiz.isBefore(held.bizDate())) {
+            throw exception(ORDER_HISTORY_REOPEN_FORBIDDEN);
+        }
         permService.requireReopen(settle.getShiftId() != null && settle.getShiftId().equals(held.id()));
         // 4. 锁 bar_staff(ASC) 释放额度、置 STATUS_REVOKED(3)、清 credit_amount、复位 settled_mark=0
         String cleanReason = (reason == null || reason.isBlank()) ? "收银台撤销签单" : reason.trim();

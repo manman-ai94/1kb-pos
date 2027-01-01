@@ -166,6 +166,9 @@ export const state = reactive({
     { id: 'o1', table: 'B2', time: '22:48', total: 340, pay: '微信支付', channel: 'wx', staff: '林夕', tag: '', reversed: false, lines: [{ name: '桂花尼格罗尼', qty: 2, price: 88 }, { name: '烟熏教父', qty: 1, price: 98 }, { name: '白桃乌龙费兹', qty: 1, price: 68 }] },
     { id: 'o2', table: 'T1', time: '22:15', total: 196, pay: '支付宝', channel: 'ali', staff: '阿杰', tag: '', reversed: false, lines: [{ name: '烟熏教父', qty: 2, price: 98 }] }
   ],
+  histOrders: [],
+  histOrdersBizDate: '',
+  histOrdersLoading: false,
 
   lockers: [
     { slot: 'A01', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '麦卡伦 12 年双桶', remain: 6, expireDays: 42, code: '1KB-8842', cardNo: 'JK884201', takeCode: '668842', pref: '偏爱少糖老冰' },

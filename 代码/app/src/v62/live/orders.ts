@@ -6,7 +6,8 @@ import { ridKeeper } from '@/utils/rid'
 import { state, tmp, ui, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, onLeaveLive, ord, quickCheckoutHooks, yuan } from './shared'
 import { refreshMenu, refreshTables, itemsOf, markedPaid, loadQrDue, applyQrPayInfo } from './tables'
-import { refreshBoard, refreshCredit } from './board'
+import { refreshBoard, refreshBossBooks, refreshCredit } from './board'
+import { refreshMore } from './more'
 import { submitOverGiftOrder } from './approval'
 
 // ---------- 点单 ----------
@@ -1154,13 +1155,9 @@ export async function afterMoney(tid: string, label: string, amount: number) {
 }
 // ---------- 订单页 ----------
 export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'group', 5: 'member', 6: 'credit', 90: 'custom' }
-let ordersSeq = 0
-export async function refreshOrders() {
-  const seq = ++ordersSeq
-  const gen = sessionGen()
-  const list = await Api.getClosedOrders()
-  if (seq !== ordersSeq || gen !== sessionGen() || !live.on) return
-  state.orders = list.filter((r) => r.kind === 'settle' && !r.reopened).map((r) => {
+
+function mapClosedOrders(list: any[], fallbackBizDate = '') {
+  return (list || []).filter((r) => r.kind === 'settle' && !r.reopened).map((r) => {
     const ms = [...(r.methods || [])]
     const voided = r.voidedCredit || 0
     const reversed = Boolean((r as any).fullReversed) || (r.payAmount > 0 && (r.refundAmount + voided) >= r.payAmount)
@@ -1169,7 +1166,7 @@ export async function refreshOrders() {
     const forfeit = r.reserveKind === 2
     const mNames = Array.isArray(r.methodNames) ? r.methodNames.filter(Boolean) : []
     const hasVoucher = (r.voucherOff || 0) > 0 || mNames.includes('代金券')
-    const realMethodNames = mNames.filter((n) => n !== '代金券')
+    const realMethodNames = mNames.filter((n: any) => n !== '代金券')
     const payLabel = (() => {
       if (hasVoucher && mNames.length > 0) return mNames.join('+')
       if (hasVoucher) return '代金券'
@@ -1208,9 +1205,16 @@ export async function refreshOrders() {
       payDetails: Array.isArray(r.payDetails) ? r.payDetails : [],
       canReopenTable: !!r.canReopenTable,
       reopenBlockReason: r.reopenBlockReason || '',
+      canRefundAll: r.canRefundAll !== false,
+      refundBlockReason: r.refundBlockReason || '',
+      canEditAttribution: !!r.canEditAttribution,
+      bizDate: r.bizDate || fallbackBizDate || '',
+      isCurrentBizDay: r.isCurrentBizDay !== false,
+      staffId: r.staffId != null ? Number(r.staffId) : null,
+      openedBy: r.openedBy != null ? Number(r.openedBy) : null,
       hasActiveWine: !!r.hasActiveWine,
       methodBreakdown: Array.isArray(r.methodBreakdown)
-        ? r.methodBreakdown.map((b) => ({
+        ? r.methodBreakdown.map((b: any) => ({
             ...b,
             paidYuan: yuan(b.paidAmount || 0),
             refundedYuan: yuan(b.refundedAmount || 0),
@@ -1219,7 +1223,7 @@ export async function refreshOrders() {
         : [],
       lines: forfeit
         ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount), recipeText: '', unitName: '笔', skuName: '', isCombo: false, isGroupPkg: false }]
-        : (r.lines || []).filter((l) => l.quantity > 0).map((l: any) => ({
+        : (r.lines || []).filter((l: any) => l.quantity > 0).map((l: any) => ({
             name: l.name,
             qty: l.quantity,
             price: yuan(l.amount) / l.quantity,
@@ -1230,13 +1234,54 @@ export async function refreshOrders() {
             isGroupPkg: !!l.isGroupPkg,
           })),
       // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
-      _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),
+      _gap: forfeit ? 0 : yuan((r.lines || []).filter((l: any) => l.quantity > 0).reduce((s: number, l: any) => s + l.amount, 0) - r.payAmount),
       _refunded: reversed ? 0 : yuan(r.refundAmount || 0),
       // 0.9.3 #13 订单列表直接带回来的充值、赠送（老后端没有就是空，点开详情时再按单取一遍）
       _topups: Array.isArray((r as any).topups) ? (r as any).topups.map(topupRowOf) : null,
       _gifts: Array.isArray((r as any).gifts) ? (r as any).gifts.map(giftRowOf) : null,
     }
   })
+}
+
+function findClosedOrderById(oid: string): any {
+  const cur = (state.orders || []).find((x: any) => x.id === oid)
+  if (cur) return cur
+  return (((state as any).histOrders || []) as any[]).find((x: any) => x.id === oid)
+}
+
+let ordersSeq = 0
+/** 1.6.0 L3 Carbon P1-3：当前营业日实时已结单恒定写入 state.orders，严禁被订单页历史查询污染工作台与桌台翻台详情 */
+export async function refreshOrders() {
+  const seq = ++ordersSeq
+  const gen = sessionGen()
+  const list = await Api.getClosedOrders(undefined)
+  if (seq !== ordersSeq || gen !== sessionGen() || !live.on) return
+  state.orders = mapClosedOrders(list, '')
+}
+
+let histOrdersSeq = 0
+/** 1.6.0 L3 Carbon P1-3 / Helium P2-5：历史营业日查询独立写入 state.histOrders，带异步乱序序号保护与 loading 态 */
+export async function refreshOrdersForDate(date: string) {
+  const clean = String(date || '').trim()
+  if (!clean) {
+    ;(state as any).histOrdersBizDate = ''
+    ;(state as any).histOrders = []
+    ;(state as any).histOrdersLoading = false
+    return refreshOrders()
+  }
+  const seq = ++histOrdersSeq
+  const gen = sessionGen()
+  ;(state as any).histOrdersBizDate = clean
+  ;(state as any).histOrdersLoading = true
+  try {
+    const list = await Api.getClosedOrders(clean)
+    if (seq !== histOrdersSeq || gen !== sessionGen() || !live.on) return
+    ;(state as any).histOrders = mapClosedOrders(list, clean)
+  } finally {
+    if (seq === histOrdersSeq) {
+      ;(state as any).histOrdersLoading = false
+    }
+  }
 }
 
 // ---------- 0.9.3 #13 订单详情的「消费 / 充值 / 赠送」三栏 ----------
@@ -1349,11 +1394,14 @@ export function batchesOfDetail(d: any, orderNo5: string) {
         if (voidQty > 0) items.push({ ...row, qty: voidQty, amount: yuan((it.unitPrice || 0) * voidQty), gifted: false, voided: true })
       })
       return {
+        id: Number(b.id || 0),
         batchNo: b.batchNo || 0,
         time: b.orderedAt ? hhmm(b.orderedAt) : '',
         orderNo5,
+        orderedById: b.orderedBy != null ? Number(b.orderedBy) : null,
         orderedBy: b.selfOrder ? '客人扫码' : (b.orderedByName || ''),
         staff: b.selfOrder ? '客人扫码' : (b.orderedByName || ''),
+        selfOrder: !!b.selfOrder,
         items,
       }
     })
@@ -1364,7 +1412,7 @@ let extraSeq = 0
  * 0.9.5 #1 同时带出这张单的营销（staff）和开台到清台的每一轮下单（batches）；没取到时 batches 是空数组，界面退回原来的 lines
  */
 export async function loadOrderDetailExtra(oid: string) {
-  const o: any = state.orders.find((x: any) => x.id === oid)
+  const o: any = findClosedOrderById(oid)
   if (!o) return
   const seq = ++extraSeq
   const orderNo5 = String(o.orderNo || o._orderId || '').replace(/\D/g, '').slice(-5).padStart(5, '0')
@@ -1394,6 +1442,35 @@ export async function loadOrderDetailExtra(oid: string) {
   } catch (e) {
     if (seq !== extraSeq) return
     ;(state as any).orderExtra = { ...box, loading: false }
+  }
+}
+
+export async function updateOrderAttributionNow(
+  oid: string,
+  payload: { updateStaff?: boolean; staffId?: number | null; updateOrderedBy?: boolean; orderedBy?: number | null; batchId?: number | null },
+): Promise<boolean> {
+  const o: any = findClosedOrderById(oid)
+  if (!o || !o._orderId || live.busy) return false
+  live.busy = true
+  try {
+    await Api.updateOrderAttribution({ orderId: Number(o._orderId), ...payload })
+    const histDate = String((state as any).histOrdersBizDate || '').trim()
+    await Promise.all([
+      refreshOrders(),
+      histDate ? refreshOrdersForDate(histDate) : Promise.resolve(),
+    ])
+    await loadOrderDetailExtra(oid)
+    refreshBoard().catch(() => {})
+    refreshMore().catch(() => {})
+    if (state.role === 'boss') refreshBossBooks().catch(() => {})
+    markStale()
+    showToast('已更新订单归属，相关业绩已同步重算')
+    return true
+  } catch (e: any) {
+    fail(e)
+    return false
+  } finally {
+    live.busy = false
   }
 }
 
@@ -1646,3 +1723,10 @@ export async function verifyGroupVouchersNow() {
     else showToast(`已记团购券 ${fmt(sum)} · 记得去平台后台核销`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) couponRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }
+
+onLeaveLive(() => {
+  ;(state as any).ordersBizDate = ''
+  ;(state as any).histOrdersBizDate = ''
+  ;(state as any).histOrders = []
+  ;(state as any).histOrdersLoading = false
+})

@@ -206,9 +206,7 @@ public class BarSettleService {
         s.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
         s.setOperatedAt(at);
         settleMapper.insert(s);
-        if (snapshotStock) {
-            stockService.recordSaleSettleInTx(s);
-        }
+        // 1.6.0 #16：结账不再实时生成 XS 库存单，保留 stockSnapshotJson 快照，由当日日结按门店参数统一汇总生成
         return s;
     }
 
@@ -251,14 +249,12 @@ public class BarSettleService {
         v.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
         v.setOperatedAt(now);
         settleMapper.insert(v);
-        if (postStockNow) {
-            stockService.recordSaleReopenInTx(v, settle);
-        }
+        // 1.6.0 #16：反结账不再实时生成 TL 冲回单，由当日日结按门店参数统一净额汇总生成
         return v;
     }
 
     public void postReopenStockBatch(List<BarStockService.ReopenPair> pairs) {
-        stockService.recordSaleReopensBatchInTx(pairs);
+        // 1.6.0 #16：反结账/转单反结不再实时生成库存单，统一于日结净额汇总
     }
 
     /**

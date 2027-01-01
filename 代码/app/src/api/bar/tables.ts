@@ -19,6 +19,15 @@ export const updateOpenInfo = (b: { orderId: number; updateStaff?: boolean; staf
 /** 1.5.0 #7 修改单轮消费/赠送批次下单人（仅改 bar_order_batch.ordered_by，绝不碰营销归属与 item.ordered_by） */
 export const updateBatchOrderedBy = (batchId: number, orderedBy: number) =>
   request<boolean>('POST', '/bar/order/batch/update-ordered-by', { batchId, orderedBy })
+/** 1.6.0 #17 修改已结订单的营销归属与下单人（同步重算相应员工业绩与提成） */
+export const updateOrderAttribution = (body: {
+  orderId: number
+  updateStaff?: boolean
+  staffId?: number | null
+  updateOrderedBy?: boolean
+  orderedBy?: number | null
+  batchId?: number | null
+}) => request<boolean>('POST', '/bar/order/update-attribution', body)
 /** 6.2 开台时能选的负责员工：这家店的人 */
 export const getStaffOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/staff-options')
 /** 1.1.2 #10 点促销品可选促销员名单（本店全部在职员工） */

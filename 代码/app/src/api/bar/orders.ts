@@ -72,6 +72,14 @@ export interface ClosedOrder {
   payDetails?: PayDetailLine[] | null
   fullReversed?: boolean
   amountMasked?: boolean
+  /** 1.6.0 #16/#17：订单所属营业日、是否当前营业日、营销/下单人ID、整单退款权与修改归属权 */
+  bizDate?: string | null
+  isCurrentBizDay?: boolean | null
+  staffId?: number | null
+  openedBy?: number | null
+  canRefundAll?: boolean | null
+  refundBlockReason?: string | null
+  canEditAttribution?: boolean | null
 }
 /** 0.9.3 #13 订单详情「充值」栏的一行 */
 export interface OrderTopupRow { id?: number; cardName?: string | null; phoneTail?: string | null; principal?: number | null; gift?: number | null; amount?: number | null; payMethod?: number | null; staffName?: string | null; at?: number | null; undone?: boolean | null }

@@ -160,6 +160,7 @@ const params = reactive<ShopParamsDTO>({
   autoDailyCloseEnabled: false,
   autoDailyCloseTime: '06:00',
   wineAutoStockIn: false,
+  autoStockDocOnDailyClose: false,
 })
 const floatYuanInput = ref('0')
 const unpaidMinInput = ref('10')
@@ -1128,9 +1129,12 @@ onMounted(async () => {
               <view class="ss-sw-info"><text class="ss-sw-title">长按桌台直入点单 / 赠送（门店默认）</text><text class="ss-sw-desc">单机亦可在「我的」页按设备微调动作</text></view>
               <view class="ss-tog" :class="params.longPressEnterTable ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
-            <view class="ss-sw-row" @click="params.wineAutoStockIn = !params.wineAutoStockIn">
-              <view class="ss-sw-info"><text class="ss-sw-title">日结存酒自动入库（CJ 单）</text><text class="ss-sw-desc">交班日结时自动将本班整支存酒计入库存</text></view>
-              <view class="ss-tog" :class="params.wineAutoStockIn ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
+            <view class="ss-sw-row" :class="!isOwner ? 'ss-row-dim' : ''" data-qa="ss-auto-stock-eod" @click="isOwner ? (params.autoStockDocOnDailyClose = !params.autoStockDocOnDailyClose) : toast('日结自动生成库存单据仅店主可配置')">
+              <view class="ss-sw-info">
+                <text class="ss-sw-title">日结自动生成库存单据{{ isOwner ? '' : '（仅店主）' }}</text>
+                <text class="ss-sw-desc">默认关闭；打开后当日执行日结时统一汇总生成销售出库(XS)、反结冲回(TL)、整支存取酒(CJ/QJ)与回收酒水(HS)单据；营业中结账/反结账/存取酒不再实时生单</text>
+              </view>
+              <view class="ss-tog" :class="params.autoStockDocOnDailyClose ? 'ss-tog-on' : ''"><view class="ss-knob"></view></view>
             </view>
           </view>
         </view>

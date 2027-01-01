@@ -254,28 +254,22 @@ test('结清后退过款的单不能反结账', async () => {
   assert.equal((await info(jie, id)).status, 1)
 })
 
-test('方案里那个例子：周五结的单周六改，周五原样，差额落在周六那一班；工作台、交班单、提成表对得上', async () => {
+test('同营业日跨班反结账（班 1 结、班 2 改）：班 1 原样，差额落在班 2；工作台、交班单、提成表对得上；历史营业日硬拦截', async () => {
   const { jie } = s.d
   const t = s.d.tables
-  // 1. 周五（班 1）：阿杰点两杯金汤力 136 元，打 9 折，应收 122.40，现金收齐
+  // 1. 班 1（当前营业日早班）：阿杰点两杯金汤力 136 元，打 9 折，应收 122.40，现金收齐
   const id = await open(jie, t[0])
   ok(await place(jie, id, [{ productId: s.d.gt, quantity: 2 }]), '点单')
   ok(await discount(D, id, 90), '9 折')
   const cashId = ok(await pay(D, id, 12240), '现金收齐')
   const s1 = await settleIdOf(D, id)
   const shift1 = await closeShift(D, 12240)
-  const report1 = ok(await get(D, '/bar/shift/get', { id: shift1 }), '取周五的交班单').report
+  const report1 = ok(await get(D, '/bar/shift/get', { id: shift1 }), '取班1的交班单').report
   assert.deepEqual([report1.received, report1.orderCount, report1.rateAmount, report1.discountAmount], [12240, 1, 1360, 1360])
   assert.deepEqual(report1.staff.map((x) => [x.name, x.amount, x.orderCount]), [['阿杰', 12240, 1]])
-  // 周五是昨天：把那一班、那次结清、那笔收款都挪到昨天
-  const today = bizToday()
-  const friday = addDays(today, -1)
-  setShiftBizDate(D, shift1, friday)
-  setSettleBizDate(D, s1, friday)
-  setPaymentBizDate(D, id, friday)
 
-  // 2. 周六（班 2）店主发现 9 折打错了，应该 8 折：反结账（没班，自动开一班）
-  ok(await reopen(D, id), '反结账')
+  // 2. 班 2（同营业日晚班）店主发现 9 折打错了，应该 8 折：跨班反结账（没班，自动开班 2）
+  ok(await reopen(D, id), '同营业日跨班反结账')
   const shift2 = await currentShiftId(D)
   assert.notEqual(shift2, shift1)
   // 3. 改成 8 折，应收 108.80，已收 122.40，多收 13.60：退现金 13.60，点结清
@@ -284,40 +278,42 @@ test('方案里那个例子：周五结的单周六改，周五原样，差额�
   ok(await refund(D, cashId, 1360), '退多收的 13.60')
   ok(await settle(D, id), '结清')
 
-  // 4. 周五的交班单原样；后来被反结账的看得到
-  const again1 = ok(await get(D, '/bar/shift/get', { id: shift1 }), '再取周五的交班单')
+  // 4. 班 1 交班单原样；后来被反结账的看得到
+  const again1 = ok(await get(D, '/bar/shift/get', { id: shift1 }), '再取班1的交班单')
   assert.deepEqual(again1.report, report1, '交了的交班单一个数都不变')
-  assert.deepEqual(again1.laterReopens.map((x) => [x.orderId, x.beforeAmount]), [[id, 12240]], '周五那一班结的单后来被反结账了')
-  // 周六那一班：业绩 −13.60、单数 0、打折 +13.60、实收 −13.60；有一条反结账 122.40 → 108.80
-  const now2 = ok(await get(D, '/bar/shift/current'), '取周六这一班')
+  assert.deepEqual(again1.laterReopens.map((x) => [x.orderId, x.beforeAmount]), [[id, 12240]], '班1结的单后来被反结账了')
+  // 班 2：业绩 −13.60、单数 0、打折 +13.60、实收 −13.60；有一条反结账 122.40 → 108.80
+  const now2 = ok(await get(D, '/bar/shift/current'), '取班2')
   assert.equal(now2.id, shift2)
   const r2 = now2.report
   assert.deepEqual([r2.received, r2.cash, r2.refundAmount, r2.orderCount, r2.rateAmount, r2.reopenCount], [-1360, -1360, 1360, 0, 1360, 1])
   assert.deepEqual(r2.staff.map((x) => [x.name, x.amount, x.orderCount]), [['阿杰', -1360, 0]])
   assert.deepEqual(r2.reopens.map((x) => [x.orderId, x.tableNo, x.beforeAmount, x.afterAmount]), [[id, 'A1', 12240, 10880]])
-  // 工作台：今天（周六）−13.60，单数 0；阿杰本班 −13.60
+  // 工作台：今日两班合计 108.80，单数 1；阿杰本班 −13.60
   const boss = ok(await get(D, '/bar/work/boss'), '老板工作台')
-  assert.deepEqual([boss.today, boss.orderCount], [-1360, 0])
-  assert.deepEqual(boss.staff.map((x) => [x.name, x.amount, x.orderCount]), [['阿杰', -1360, 0]])
+  assert.deepEqual([boss.today, boss.orderCount], [10880, 1])
+  assert.deepEqual(boss.staff.map((x) => [x.name, x.amount, x.orderCount]), [['阿杰', 10880, 1]])
   const mine = ok(await get(jie, '/bar/work/mine'), '阿杰本班的业绩')
   assert.deepEqual([mine.amount, mine.orderCount], [-1360, 0])
-  // 提成：本班 −13.60 的 5% 是 −0.68；今天一样；两天合起来 108.80、5.44
+  // 提成：本班 −13.60 的 5% 是 −0.68；今日合并为 108.80 / 5.44
   const perf = ok(await get(jie, '/bar/perf/mine'), '阿杰的提成')
   assert.deepEqual([perf.shift.amount, perf.shift.orderCount, perf.shift.commission], [-1360, 0, -68])
-  assert.deepEqual([perf.today.amount, perf.today.orderCount, perf.today.commission], [-1360, 0, -68])
+  assert.deepEqual([perf.today.amount, perf.today.orderCount, perf.today.commission], [10880, 1, 544])
   const board = ok(await get(D, '/bar/perf/board', { range: 'today' }), '今天的业绩排行')
-  assert.deepEqual(board.list.map((x) => [x.name, x.amount, x.commission]), [['阿杰', -1360, -68]])
-  if (friday.slice(0, 7) === today.slice(0, 7)) {
-    const l = lineOf(await perfMonth(D), '阿杰')
-    assert.deepEqual([l.amount, l.orderCount, l.commission], [10880, 1, 544], '这个月合起来就是改对之后的数')
-    assert.deepEqual([l.reopenCount, l.reopenAmount, l.reopenCommission], [1, 12240, 612])
-  } else {
-    // 今天是 1 号：周五在上个月，上个月那张表不变
-    const last = lineOf(await perfMonth(D, friday.slice(0, 7)), '阿杰')
-    assert.deepEqual([last.amount, last.orderCount, last.commission], [12240, 1, 612])
-    const cur = lineOf(await perfMonth(D), '阿杰')
-    assert.deepEqual([cur.amount, cur.orderCount, cur.commission], [-1360, 0, -68])
-  }
+  assert.deepEqual(board.list.map((x) => [x.name, x.amount, x.commission]), [['阿杰', 10880, 544]])
+  const l = lineOf(await perfMonth(D), '阿杰')
+  assert.deepEqual([l.amount, l.orderCount, l.commission], [10880, 1, 544], '这个月合起来就是改对之后的数')
+  assert.deepEqual([l.reopenCount, l.reopenAmount, l.reopenCommission], [1, 12240, 612])
+
+  // 5. v1.6.0 #17：挪到历史营业日（昨天）后，严禁反结账（1100059078）
+  const friday = addDays(bizToday(), -1)
+  const s2 = await settleIdOf(D, id)
+  setShiftBizDate(D, shift1, friday)
+  setSettleBizDate(D, s1, friday)
+  setSettleBizDate(D, s2, friday)
+  setPaymentBizDate(D, id, friday)
+  const histBlocked = await reopen(D, id)
+  assert.equal(histBlocked.code, 1100059078, 'v1.6.0 #17 历史营业日订单必须拦截反结账 1100059078')
 })
 
 test('提成表各列：反结账、什么都不改、再结清，单数、指定酒款份数、本月份数、提成都跟原来一样；冲回的在新的两栏里，明细里有一行', async () => {
@@ -376,7 +372,7 @@ test('优惠用量：用了预设优惠的单反结账再结清，用量只算�
   assert.deepEqual(await usage(), [1, 680], '只算一次')
 })
 
-test('跨月：上个月最后一天结的单这个月反结账，上个月那张提成表不变，这个月的表里有冲回和新结清', async () => {
+test('跨月历史营业日硬拦截（v1.6.0 #17）：上个月最后一天结的单这个月严禁反结账，上个月那张提成表绝对不变', async () => {
   const { jie } = s.m
   const [id] = await settledOrder(jie, s.m.tables[0], [{ productId: s.m.gt, quantity: 1 }], M)
   const s1 = await settleIdOf(M, id)
@@ -389,35 +385,29 @@ test('跨月：上个月最后一天结的单这个月反结账，上个月那�
   const lastMonth = lastDay.slice(0, 7)
   const before = lineOf(await perfMonth(M, lastMonth), '阿杰')
   assert.deepEqual([before.amount, before.orderCount, before.commission], [6800, 1, 340])
-  ok(await reopen(M, id), '这个月反结账')
-  ok(await settle(M, id), '再结清')
+  const blocked = await reopen(M, id)
+  assert.equal(blocked.code, 1100059078, 'v1.6.0 #17 上月历史单严禁反结账 1100059078')
   const after = lineOf(await perfMonth(M, lastMonth), '阿杰')
-  assert.deepEqual([after.amount, after.orderCount, after.commission, after.reopenCount], [6800, 1, 340, 0], '上个月那张表不变')
-  const cur = lineOf(await perfMonth(M), '阿杰')
-  assert.deepEqual([cur.amount, cur.orderCount, cur.commission], [0, 0, 0], '这个月一冲一结，净数是 0')
-  assert.deepEqual([cur.grossAmount, cur.reopenCount, cur.reopenAmount, cur.reopenCommission], [6800, 1, 6800, 340])
+  assert.deepEqual([after.amount, after.orderCount, after.commission, after.reopenCount], [6800, 1, 340, 0], '上个月那张表纹丝不动')
 })
 
-test('今日订单：原来那天一行（标已反结账）；反结账那天两行，一负一正，顶上单数、金额对得上', async () => {
+test('今日订单：同营业日反结账后三行（新结清 + 冲回 + 原结清标已反结账），顶上单数、金额与退款明细对得上', async () => {
   const { jie } = s.l
   const [id, cashId] = await settledOrder(jie, s.l.tables[0], [{ productId: s.l.gt, quantity: 1 }], L)
-  const s1 = await settleIdOf(L, id)
-  const shift1 = await closeShift(L, 6800)
-  const yesterday = addDays(bizToday(), -1)
-  setShiftBizDate(L, shift1, yesterday)
-  setSettleBizDate(L, s1, yesterday)
-  setPaymentBizDate(L, id, yesterday)
-  ok(await reopen(L, id), '今天反结账')
+  await closeShift(L, 6800)
+  ok(await reopen(L, id), '同日跨班反结账')
   ok(await discount(L, id, 90), '9 折')
   ok(await refund(L, cashId, 680), '退多收的 6.80')
   ok(await settle(L, id), '结清')
-  const old = await closedList(jie, yesterday)
-  assert.deepEqual(old.map((x) => [x.id, x.kind, x.payAmount, x.refundAmount, x.amount, x.reopened]), [[id, 'settle', 6800, 0, 6800, true]], '昨天一行，标已反结账')
   const now = await closedList(jie)
-  assert.deepEqual(now.map((x) => [x.id, x.kind, x.payAmount, x.amount, x.reopened]), [[id, 'settle', 6120, 6120, false], [id, 'reopen', 6800, -6800, false]], '今天两行，晚的在前')
+  assert.deepEqual(now.map((x) => [x.id, x.kind, x.payAmount, x.amount, x.reopened]), [
+    [id, 'settle', 6120, 6120, false],
+    [id, 'reopen', 6800, -6800, false],
+    [id, 'settle', 6800, 6800, true],
+  ], '今天三行：新结清、冲回、原结清(reopened=true)，晚的在前')
   assert.ok(now.every((x) => x.operatorName === '自动测试'), '记着是谁结清、谁反结账的')
   const count = now.filter((x) => x.kind === 'settle').length - now.filter((x) => x.kind === 'reopen').length
-  assert.deepEqual([count, now.reduce((sum, x) => sum + x.amount, 0)], [0, -680], '顶上：单数 0，金额 −6.80')
+  assert.deepEqual([count, now.reduce((sum, x) => sum + x.amount, 0)], [1, 6120], '顶上：单数 1，净金额 61.20')
   // 反结账中退的那 6.80 是结清前退的，在今天的退款明细里。
   // 退送、退款明细要有交班权限或者能看营业数（整改 B），阿杰两样都没有，改由店主取
   const log = ok(await get(L, '/bar/order/day-log'), '取今天的明细')

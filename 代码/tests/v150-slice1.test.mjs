@@ -349,8 +349,11 @@ test('4) #10a K2+P0-5+P0-7：唯一共享清台判定覆盖 4 类死角（全代
     const d = ok(await get(A, '/bar/order/get', { id: oid }), `查结清态 ${oid}`)
     assert.equal(d.status, 1, `分支A订单 ${oid} 必须为 STATUS_PAID`)
     assert.equal(d.onTable, false)
+    // v1.6.0 #16：结清写入精确库存快照（日结时统一生 XS），营业中绝不提前扣减库存
+    const snap = sql(`select stock_snapshot_json from bar_order_settle where tenant_id = ${Number(A.tenantId)} and order_id = ${Number(oid)} and type = 1 and deleted = 0`)[0]
+    assert.equal(JSON.parse(snap)[String(prodStock)], 1, `分支A订单 ${oid} 必须固化 1 支库存快照供日结 XS 扣减`)
   }
-  assert.equal(getStockQty(prodStock), stk0 - 4, '分支A 4 桌（含纯手赠与纯商品券）必须精准扣减 4 支库存 XS')
+  assert.equal(getStockQty(prodStock), stk0, 'v1.6.0 #16 营业中结清不提前扣库存，待日结统一生 XS')
 
   for (const oid of [oVoidPaid, oVoidUnpaid]) {
     const d = ok(await get(A, '/bar/order/get', { id: oid }), `查撤台态 ${oid}`)
@@ -384,15 +387,16 @@ test('5) #10b P0-6：无开放班次下清理纯赠品 / 纯优惠 0 现金流�
   assert.equal(res.clearedTables, 1)
   ok(await post(A, '/bar/order/clear', { orderId: oG2 }), '无班单桌清纯全减免桌')
 
-  // 核心断言：绝未自动开新班！库存 XS 照扣！eod-check 无开放班！
+  // 核心断言：绝未自动开新班！v1.6.0 #16 下结清行保留库存快照供日结统一生 XS，营业中不提前扣库存！
   assert.equal(await currentShiftId(A), null, 'P0-6 硬锁：0 现金流清台严禁自动开班！')
-  assert.equal(getStockQty(prodStock), stk0 - 2, '0 现金流正式结清仍须正常扣减 2 支库存 XS')
-  const sRows = sql(`select shift_id, biz_date from bar_order_settle where tenant_id = ${Number(A.tenantId)} and order_id in (${Number(oG1)}, ${Number(oG2)}) and deleted = 0`)
+  assert.equal(getStockQty(prodStock), stk0, 'v1.6.0 #16 营业中0现金流清台不提前扣库存，留待日结统一生XS')
+  const sRows = sql(`select shift_id, biz_date, stock_snapshot_json from bar_order_settle where tenant_id = ${Number(A.tenantId)} and order_id in (${Number(oG1)}, ${Number(oG2)}) and deleted = 0`)
   assert.equal(sRows.length, 2, '应写入 2 条 bar_order_settle')
   for (const row of sRows) {
-    const [sid, bdate] = row.split('\t')
+    const [sid, bdate, snap] = row.split('\t')
     assert.equal(sid, 'NULL', '无班 0 现金流结清 shift_id 应为 NULL')
     assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(bdate), `biz_date 应由 bizDayService.today() 填充，实得 ${bdate}`)
+    assert.equal(JSON.parse(snap)[String(prodStock)], 1, '0现金流结清行必须固化 1 支库存快照')
   }
   const eod = ok(await get(A, '/bar/shift/eod-check'), '无班清完查eodCheck')
   assert.equal(eod.hasOpenShift, false, 'eod-check 确认未凭空开出空班')
@@ -714,6 +718,10 @@ test('8) L3 红队回归 #10：VIP 未免低消全退拦截 + 无参 clear-all �
   const splitClr = ok(await post(A, '/bar/order/clear-batch', { tableIds: [tSplit.id] }), '无班批量清同桌双SETTLE拼台')
   assert.equal(splitClr.clearedTables, 1)
   assert.equal(splitClr.clearedOrders, 2)
-  assert.equal(getStockQty(prodStockHigh), stkHigh0 - 1, 'O1 高ID库存酒须扣减1支')
-  assert.equal(getStockQty(prodStock), stkLow0 - 1, 'O2 低ID库存酒须扣减1支')
+  // v1.6.0 #16：开启日结生单开关后执行当日日结，一次性校验 Test 4(4) + Test 5(2) + Test 8 直点(1) + Test 8 拼台O2(1) = 8 支低ID 与 O1(1) 支高ID 精准统一扣减！
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: true }), '开启日结自动生成库存单据')
+  const curS3 = await currentShiftId(A)
+  ok(await post(A, '/bar/shift/eod-close', curS3 ? { expectedShiftId: curS3, cashCountedFen: 0, requestId: rid('eods1') } : { requestId: rid('eods1') }), '执行日结统一生XS单')
+  assert.equal(getStockQty(prodStockHigh), stkHigh0 - 1, '日结统一 XS：O1 高ID库存酒须精准扣减1支')
+  assert.equal(getStockQty(prodStock), stkLow0 - 8, '日结统一 XS：全天 8 支低ID库存酒（4+2+1+1）须一次性精准扣减')
 })

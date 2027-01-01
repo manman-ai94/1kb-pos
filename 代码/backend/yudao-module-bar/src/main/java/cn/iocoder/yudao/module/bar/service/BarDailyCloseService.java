@@ -153,6 +153,8 @@ public class BarDailyCloseService {
     @Resource
     private BarStockDocMapper stockDocMapper;
     @Resource
+    private BarStockService stockService;
+    @Resource
     private BarOrderMapper orderMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -699,6 +701,10 @@ public class BarDailyCloseService {
                 logRow.setRequestId(rid);
                 logRow.setCloseSource(closeSource);
                 dailyCloseMapper.insert(logRow);
+                // 1.6.0 #16（Helium P1-2 修复：在 EOD 互斥锁内读取最新开关，杜绝锁前读旧值 TOCTOU）
+                if (shopSettingService.autoStockDocOnDailyClose()) {
+                    stockService.onDailyCloseInTx(bizDate);
+                }
                 return toCloseResult(logRow, isOwner, canSeeBizReport, false);
             }, result -> {
                 if (result != null && result.getId() != null && !result.isAlreadyDone() && StrUtil.isNotBlank(result.getBizDate())) {
@@ -975,6 +981,13 @@ public class BarDailyCloseService {
                     if (isAnchor) {
                         anchorRow = row;
                     }
+                }
+
+                // 1.6.0 #16（Helium P0-2 & P1-2 修复：在 EOD 锁内读最新开关；锚点日 anchorDate 始终一并参与未落账 UQJ 冲回，不受 lastCloseDate 已日结过滤）
+                if (shopSettingService.autoStockDocOnDailyClose()) {
+                    Set<LocalDate> stockActive = stockService.findStockActiveBizDates(currentBizDate, lastCloseDate);
+                    List<LocalDate> stockDays = pendingDays.stream().filter(stockActive::contains).toList();
+                    stockService.onDailyCloseRangeInTx(stockDays, anchorDate);
                 }
 
                 Long endRowId = (anchorRow != null && lastCloseDate.equals(anchorDate))

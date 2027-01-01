@@ -6,7 +6,7 @@
 //     通过 /bar/perf/rule-save 初始化全店 0% 规则后 -> 商品页与批量设单品固定提成立即放行。
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, setModules, rid } from './lib.mjs'
+import { call, createShops, setModules, rid, sql, bizToday, addDays } from './lib.mjs'
 
 let ctx, A, B
 const ok = (r, what) => { assert.equal(r.code, 0, `${what}失败：${r.code} ${r.msg}`); return r.data }
@@ -54,12 +54,17 @@ before(async () => {
     approveImmediately: true,
     items: [{ productId: prodBeerId, skuId: skuBottleId, qty: 100, unitPriceFen: 800 }],
   }), '采购入库100支')
+
+  // v1.6.0 #16：开启日结自动生成库存单据开关
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: true }), '开启日结自动生成库存单据开关')
 })
 
 after(async () => { if (ctx) await ctx.cleanup() })
 
-test('1) #1 点 1 打啤酒：订单明细返回 unitRatio=12 + 存酒可存 12 支 + 超存拦下 + 存 1 支即拦退 1 打 + 结账实时 XS 扣 12 支', async () => {
+test('1) #1 点 1 打啤酒：订单明细返回 unitRatio=12 + 存酒可存 12 支 + 超存拦下 + 存 1 支即拦退 1 打 + v1.6.0 日结统一生成 XS(12) 与 CJ(12)', async () => {
+  const dayM2 = addDays(bizToday(), -2)
   const shiftId = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开班S1')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM2}' WHERE tenant_id = ${A.tenantId} AND id = ${shiftId}`)
 
   const ordId = ok(await post(A, '/bar/order/open', { tableId: t1, guests: 4 }), '开台T1')
   ok(await post(A, '/bar/order/place', {
@@ -118,7 +123,7 @@ test('1) #1 点 1 打啤酒：订单明细返回 unitRatio=12 + 存酒可存 12 
   }), '已存酒的1打啤酒禁止退单')
   assert.ok(String(voidBlocked.msg || '').includes('存着酒'), `应提示存着酒，实得：${voidBlocked.msg}`)
 
-  // 1.5 结账前库存仍为 100；结账瞬间立即触发 XS 扣减 12 支 -> 实时变成 88 支（不等交班！）
+  // 1.5 v1.6.0 #16：结账与普通交班均不提前扣库存，日结时一次性生成 XS(-12) 与 CJ(+12)
   const beforePayQty = ok(await get(A, '/bar/stock/overview'), '结账前查库存').items.find((x) => x.productId === prodBeerId).qty
   assert.equal(beforePayQty, 100)
 
@@ -127,12 +132,21 @@ test('1) #1 点 1 打啤酒：订单明细返回 unitRatio=12 + 存酒可存 12 
   await post(A, '/bar/order/clear', { orderId: ordId })
 
   const afterPayQty = ok(await get(A, '/bar/stock/overview'), '结账后立刻查库存').items.find((x) => x.productId === prodBeerId).qty
-  assert.equal(afterPayQty, 88, '点 1 打结账瞬间库存必须实时扣减 12 支（100 -> 88）')
+  assert.equal(afterPayQty, 100, 'v1.6.0 #16 结账瞬间不提前生 XS 单，库存保持 100')
 
-  // 1.6 交班日结绝不可二次扣减 XS（余额仍严格保持 88）
-  ok(await post(A, '/bar/shift/close', { shiftId, cashCounted: payInfo.remaining }), 'S1交班日结')
-  const afterCloseQty = ok(await get(A, '/bar/stock/overview'), '交班日结后查库存').items.find((x) => x.productId === prodBeerId).qty
-  assert.equal(afterCloseQty, 88, '交班日结对已实时扣减的 XS 必须幂等跳过，严禁双扣')
+  // 1.6 普通交班不提前生单，D-2 执行日结后统一生成 XS(-12) + CJ(+12) -> 物理库存净额仍为 100（客买12支全存回店）
+  ok(await post(A, '/bar/shift/close', { shiftId, cashCounted: payInfo.remaining }), 'S1普通交班')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '普通交班后查库存').items.find((x) => x.productId === prodBeerId).qty, 100)
+  const s1Eod = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开D-2日结收口班')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM2}' WHERE tenant_id = ${A.tenantId} AND id = ${s1Eod}`)
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: s1Eod, cashCountedFen: 0, requestId: rid('eod1') }), 'D-2执行日结统一生XS与CJ')
+  const xsD2 = ok(await get(A, '/bar/stock/doc/page', { docType: 'XS', pageNo: 1, pageSize: 20 }), '查D-2 XS').list
+  const cjD2 = ok(await get(A, '/bar/stock/doc/page', { docType: 'CJ', pageNo: 1, pageSize: 20 }), '查D-2 CJ').list
+  assert.equal(xsD2.length, 1)
+  assert.equal(xsD2[0].items[0].baseQty, 12, '1打啤酒日结 XS 必须按 unitRatio=12 折算扣 12 支')
+  assert.equal(cjD2.length, 1)
+  assert.equal(cjD2[0].items[0].baseQty, 12, '12支整支存酒日结 CJ 精确入库 12 支')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '日结后查库存').items.find((x) => x.productId === prodBeerId).qty, 100)
 
   // 多租户隔离：B 店看不到 A 店库存与 XS 单据
   const bOv = ok(await get(B, '/bar/stock/overview'), 'B店查库存')
@@ -141,10 +155,12 @@ test('1) #1 点 1 打啤酒：订单明细返回 unitRatio=12 + 存酒可存 12 
   assert.equal(bDocs.total, 0)
 })
 
-test('2) #1 点 2 打（24 支）一次全存突破原 20 瓶上限 + 跨班反结账即时 TL(RXS) 冲回 +24 支 + 退 1 打重结净扣 12 支', async () => {
+test('2) #1 点 2 打（24 支）一次全存突破原 20 瓶上限 + 同营业日跨班反结账退 1 打重结 -> 日结统一净扣 12 支（零实时 TL 噪声）', async () => {
+  const dayM1 = addDays(bizToday(), -1)
   const shift2 = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开班S2')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM1}' WHERE tenant_id = ${A.tenantId} AND id = ${shift2}`)
   const qtyStart = ok(await get(A, '/bar/stock/overview'), 'S2前库存').items.find((x) => x.productId === prodBeerId).qty
-  assert.equal(qtyStart, 88)
+  assert.equal(qtyStart, 100)
 
   const ord2 = ok(await post(A, '/bar/order/open', { tableId: t2, guests: 6 }), '开台T2')
   ok(await post(A, '/bar/order/place', {
@@ -167,7 +183,7 @@ test('2) #1 点 2 打（24 支）一次全存突破原 20 瓶上限 + 跨班反�
   }), '2打啤酒一次存入24支')
   assert.equal(stored24.length, 24)
 
-  // 先作废全部 24 支以便后面测退 1 打反结账
+  // 先作废全部 24 支以便后面测退 1 打反结账（作废的存酒不入日结 CJ）
   for (const wid of stored24) {
     ok(await post(A, '/bar/wine/void', { id: wid, reason: '测试退单前作废' }), `作废存酒#${wid}`)
   }
@@ -175,26 +191,16 @@ test('2) #1 点 2 打（24 支）一次全存突破原 20 瓶上限 + 跨班反�
   const pay2 = ok(await get(A, '/bar/pay/info', { orderId: ord2 }), '查T2待付')
   const payId2 = ok(await post(A, '/bar/pay/pay', { orderId: ord2, method: 3, amount: pay2.remaining, requestId: rid() }), 'T2现金结清2打')
   await post(A, '/bar/order/clear', { orderId: ord2 })
-
-  // 结清 2 打瞬间实时扣 24 支：88 - 24 = 64
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '结清2打后实时库存').items.find((x) => x.productId === prodBeerId).qty, 64)
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '营业中不提前扣库存').items.find((x) => x.productId === prodBeerId).qty, 100)
 
   ok(await post(A, '/bar/shift/close', { shiftId: shift2, cashCounted: pay2.remaining }), '关班S2')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), 'S2关班后不双扣').items.find((x) => x.productId === prodBeerId).qty, 64)
 
-  // S3 跨班反结账 -> 瞬间触发 RXS TL 单冲回 +24（64 -> 88）
+  // S3 同营业日跨班反结账 -> 退 1 打 -> 退差价 -> 重新结清（全程不实时生 TL/XS）
   const shift3 = ok(await post(A, '/bar/shift/open', { openingCash: 100000 }), '开班S3')
-  ok(await post(A, '/bar/order/reopen', { orderId: ord2 }), 'S3跨班反结账')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '反结账瞬间实时冲回+24').items.find((x) => x.productId === prodBeerId).qty, 88)
+  sql(`UPDATE bar_shift SET biz_date = '${dayM1}' WHERE tenant_id = ${A.tenantId} AND id = ${shift3}`)
+  ok(await post(A, '/bar/order/reopen', { orderId: ord2 }), 'S3同营业日跨班反结账')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '反结账期间不立即生单').items.find((x) => x.productId === prodBeerId).qty, 100)
 
-  // 确认生成的 RXS TL 单标为 systemAuto=true 且严禁手工反审
-  const tlPage = ok(await get(A, '/bar/stock/doc/page', { docType: 'TL', pageNo: 1, pageSize: 20 }), '查TL单')
-  const rxsDoc = tlPage.list.find((d) => String(d.remark || '').includes('反结账销售冲回'))
-  assert.ok(rxsDoc, '应存在反结账实时冲回 TL 单')
-  assert.equal(rxsDoc.systemAuto, true, '反结账冲回 TL 必须标记 systemAuto=true')
-  fail(await post(A, '/bar/stock/doc/unapprove', { id: rxsDoc.id }), '系统自动 RXS TL 单严禁手工反审')
-
-  // 退 1 打 -> 退差价 -> 重新结清 -> 瞬间实时扣 12 支（88 -> 76）-> 关班 S3 仍精确为 76
   ok(await post(A, '/bar/order/void-item', { itemId: line2.id, quantity: 1, reason: '少喝1打', requestId: rid() }), '反结后退1打')
   const infoAfterVoid = ok(await get(A, '/bar/pay/info', { orderId: ord2 }), '查退1打后账单')
   const overpaid = Math.max(0, (infoAfterVoid.paid || 0) - (infoAfterVoid.payable || 0))
@@ -202,10 +208,17 @@ test('2) #1 点 2 打（24 支）一次全存突破原 20 瓶上限 + 跨班反�
     ok(await post(A, '/bar/pay/refund', { paymentId: payId2, amount: overpaid, reason: '退1打差价', requestId: rid() }), '退1打差价')
   }
   ok(await post(A, '/bar/pay/settle', { orderId: ord2 }), '重新结清剩余1打')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '重结剩余1打后实时库存').items.find((x) => x.productId === prodBeerId).qty, 76)
-
   ok(await post(A, '/bar/shift/close', { shiftId: shift3, cashCounted: Math.max(0, 100000 - overpaid) }), '关班S3')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), 'S3关班后最终库存精确76').items.find((x) => x.productId === prodBeerId).qty, 76)
+
+  // D-1 执行日结 -> 统一汇总净扣 12 支（100 -> 88），生成的 EOD:XS 单必须 systemAuto=true 且禁止手工反审！
+  const s3Eod = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开D-1日结收口班')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM1}' WHERE tenant_id = ${A.tenantId} AND id = ${s3Eod}`)
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: s3Eod, cashCountedFen: 0, requestId: rid('eod2') }), 'D-1执行日结')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), 'D-1日结后最终库存精确88').items.find((x) => x.productId === prodBeerId).qty, 88)
+  const xsPage = ok(await get(A, '/bar/stock/doc/page', { docType: 'XS', pageNo: 1, pageSize: 20 }), '查XS单')
+  const eodXs = xsPage.list.find((d) => d.bizDate === dayM1)
+  assert.ok(eodXs && eodXs.systemAuto === true && eodXs.items[0].baseQty === 12, 'D-1日结XS应净扣12支且标systemAuto=true')
+  fail(await post(A, '/bar/stock/doc/unapprove', { id: eodXs.id }), '系统自动 EOD:XS 单严禁手工反审')
 })
 
 test('3) #9 新店提成规则未初始化识别 + 初始化全店规则后商品单品固定提成畅通', async () => {
@@ -247,8 +260,8 @@ test('3) #9 新店提成规则未初始化识别 + 初始化全店规则后商�
 })
 
 test('4) Helium L3 红队回归：P0-1 并发结账零死锁 + P0-2 签单回款后再反结账绝不双扣 + P2-1 整批存酒总量≤99 + P2-2 禁手工占用系统前缀', async () => {
-  // P2-2：手工建单严禁使用 XS:/RXS:/UQJ:/CJW:/HS: 保留前缀
-  for (const badRid of ['XS:999999', 'RXS:999999', 'UQJ:999999', 'CJW:999999']) {
+  // P2-2：手工建单严禁使用 XS:/RXS:/UQJ:/CJW:/HS:/EOD: 保留前缀
+  for (const badRid of ['XS:999999', 'RXS:999999', 'UQJ:999999', 'CJW:999999', 'EOD:XS:2099-01-01']) {
     fail(await post(A, '/bar/stock/doc/create', {
       docType: 'TL',
       requestId: badRid,
@@ -267,7 +280,7 @@ test('4) Helium L3 红队回归：P0-1 并发结账零死锁 + P0-2 签单回款
     ],
   }), '批量存酒总瓶数超过99必须拦截')
 
-  // P0-1：3 桌并发结账实时 XS，严禁 uk_bsd_no/uk_bsd_req 间隙锁 1213 死锁，且库存精准扣 3×12=36 支
+  // P0-1：3 桌并发结账零死锁 + P0-2：签单挂账(12) -> 回款(不双扣) -> 反结账(精确回溯冲回-12) -> 重结(12) -> 日结统一净扣 36+12=48（绝不是 60！）
   const shift4 = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开班S4测并发结账与签单回款反结')
   const extraTids = ok(await post(A, '/bar/table/batch-create', { areaId: areaA, prefix: 'P', start: 1, count: 3, seats: 4 }), '建3张并发测试桌')
   const qtyBeforeConc = ok(await get(A, '/bar/stock/overview'), '并发前库存').items.find((x) => x.productId === prodBeerId).qty
@@ -289,11 +302,7 @@ test('4) Helium L3 红队回归：P0-1 并发结账零死锁 + P0-2 签单回款
   for (const pr of payResults) {
     assert.equal(pr.code, 0, `并发结账不得死锁报错：${pr.code} ${pr.msg}`)
   }
-  const qtyAfterConc = ok(await get(A, '/bar/stock/overview'), '3桌并发结账后库存').items.find((x) => x.productId === prodBeerId).qty
-  assert.equal(qtyAfterConc, qtyBeforeConc - 36, '3 桌并发各结 1 打必须精准扣减 36 支且零死锁')
 
-  // P0-2：签单挂账结清(-12) -> 回款结清(不双扣) -> 反结账(必须精准回溯签单原始 XS 冲回 +12) -> 再结清(-12) -> 累计净扣严格 -12（绝不是 -24！）
-  const qtyBeforeCredit = qtyAfterConc
   const cOrd = ok(await post(A, '/bar/order/open', { tableId: extraTids[0], guests: 2 }), '开台测签单回款反结')
   ok(await post(A, '/bar/order/place', {
     orderId: cOrd,
@@ -309,35 +318,19 @@ test('4) Helium L3 红队回归：P0-1 并发结账零死锁 + P0-2 签单回款
     requestId: rid(),
   }), '全额签单结清')
   assert.ok(tabId > 0, '签单应返回签单编号')
-  assert.equal(
-    ok(await get(A, '/bar/stock/overview'), '签单结清后实时XS-12').items.find((x) => x.productId === prodBeerId).qty,
-    qtyBeforeCredit - 12,
-  )
-
   ok(await post(A, '/bar/pay/credit-repay', { id: tabId, method: 3, requestId: rid() }), '签单现金回款')
-  assert.equal(
-    ok(await get(A, '/bar/stock/overview'), '签单回款绝不重复扣XS').items.find((x) => x.productId === prodBeerId).qty,
-    qtyBeforeCredit - 12,
-  )
-
-  // 反结账已回款订单 -> 必须精准冲回原签单扣掉的 +12！
   ok(await post(A, '/bar/order/reopen', { orderId: cOrd }), '已回款签单反结账')
-  assert.equal(
-    ok(await get(A, '/bar/stock/overview'), '已回款签单反结账必须精准冲回+12').items.find((x) => x.productId === prodBeerId).qty,
-    qtyBeforeCredit,
-    'P0-2 签单回款后反结账必须回溯原 creditPending 结清行冲回库存，严禁漏冲！',
-  )
-
-  // 重新结清 -> 净扣 -12；关班后仍精准维持 -12（绝不是 -24！）
   ok(await post(A, '/bar/pay/settle', { orderId: cOrd }), '反结后重结')
-  assert.equal(
-    ok(await get(A, '/bar/stock/overview'), '重结后净扣12支').items.find((x) => x.productId === prodBeerId).qty,
-    qtyBeforeCredit - 12,
-  )
+
   const concCash = concOrders.reduce((s, c) => s + c.amt, 0) + cInfo.remaining
   ok(await post(A, '/bar/shift/close', { shiftId: shift4, cashCounted: concCash }), '关班S4')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '普通关班不提前生单').items.find((x) => x.productId === prodBeerId).qty, qtyBeforeConc)
+
+  // 执行当日日结：3 桌并发(36) + 签单回款反结重结(净12，回溯签单原始快照零双扣) = 净扣 48 支！
+  ok(await post(A, '/bar/shift/eod-close', { requestId: rid('eod4') }), '当日日结统一核销XS')
   assert.equal(
-    ok(await get(A, '/bar/stock/overview'), '关班后最终库存严禁双扣').items.find((x) => x.productId === prodBeerId).qty,
-    qtyBeforeCredit - 12,
+    ok(await get(A, '/bar/stock/overview'), '日结后最终库存严禁签单回款反结双扣').items.find((x) => x.productId === prodBeerId).qty,
+    qtyBeforeConc - 48,
+    'P0-2 签单回款后反结账重结必须精准净扣 12 支（合计 36+12=48），绝不可双扣成 60 支！',
   )
 })

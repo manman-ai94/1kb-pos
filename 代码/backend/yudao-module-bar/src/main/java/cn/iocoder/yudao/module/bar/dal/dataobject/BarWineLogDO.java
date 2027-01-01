@@ -53,5 +53,11 @@ public class BarWineLogDO extends BaseDO {
     private Integer remainBefore;
     /** 取酒记录：前端带的操作编号（防重复，同一家店里一个编号只落下一条）。别的记录、没带编号的取酒是空 */
     private String requestId;
+    /** 1.6.0 #16：日结自动生成库存单据 ID（CJ/QJ/UQJ 精确落账追踪；0 表示已核验无需生单） */
+    private Long stockDocId;
+    /** 1.6.0 #16：撤销取酒关联的原取酒 bar_wine_log.id */
+    private Long refTakeLogId;
+    /** 1.6.0 #16：日志发生时的商品 ID 快照（防撤取后改酒款导致日结错冲） */
+    private Long productIdSnap;
 
 }

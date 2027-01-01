@@ -130,6 +130,11 @@ public class BarShopSettingService {
         return Boolean.TRUE.equals(get().getWineAutoStockIn());
     }
 
+    /** 1.6.0 #16：日结自动生成库存单据总开关（含销售出库XS、反结冲回TL、整支存取酒CJ/QJ、回收HS；默认关闭） */
+    public boolean autoStockDocOnDailyClose() {
+        return Boolean.TRUE.equals(get().getAutoStockDocOnDailyClose());
+    }
+
     public boolean isFrozen() {
         return Boolean.TRUE.equals(get().getFrozen());
     }
@@ -304,6 +309,7 @@ public class BarShopSettingService {
         pm.setAutoDailyCloseEnabled(Boolean.TRUE.equals(st.getAutoDailyCloseEnabled()));
         pm.setAutoDailyCloseTime(StrUtil.blankToDefault(st.getAutoDailyCloseTime(), "06:00"));
         pm.setWineAutoStockIn(Boolean.TRUE.equals(st.getWineAutoStockIn()));
+        pm.setAutoStockDocOnDailyClose(Boolean.TRUE.equals(st.getAutoStockDocOnDailyClose()));
         out.setParams(pm);
 
         out.setSmsConfig(parseSmsConfig(st.getSmsConfigJson()));
@@ -435,6 +441,9 @@ public class BarShopSettingService {
         }
         if (req.getWineAutoStockIn() != null && isOwner) {
             uw.set(BarShopSettingDO::getWineAutoStockIn, req.getWineAutoStockIn());
+        }
+        if (req.getAutoStockDocOnDailyClose() != null && isOwner) {
+            uw.set(BarShopSettingDO::getAutoStockDocOnDailyClose, req.getAutoStockDocOnDailyClose());
         }
         if (StrUtil.isNotBlank(uw.getSqlSet())) {
             settingMapper.update(null, uw);
@@ -971,6 +980,7 @@ public class BarShopSettingService {
         private Boolean autoDailyCloseEnabled;
         private String autoDailyCloseTime;
         private Boolean wineAutoStockIn;
+        private Boolean autoStockDocOnDailyClose;
     }
 
     @Data

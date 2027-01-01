@@ -99,6 +99,8 @@ public class BarOrderController {
     private cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper productMapper;
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper productSkuMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarDeptService deptService;
 
     private static final java.util.Set<String> UNIT_WHITELIST = java.util.Set.of(
             "杯", "瓶", "支", "扎", "桶", "听", "罐", "壶", "打", "套", "份",
@@ -194,6 +196,19 @@ public class BarOrderController {
     @Operation(summary = "1.5.0 #7 / L3+ P1-2 修改单轮消费/赠送批次下单人（会改点单业绩与单品固定提成归属；普通员工仅可改本人 STATUS_OPEN 未日结批次，已结单/他人批次仅 owner||canAdmin）")
     public CommonResult<Boolean> updateBatchOrderedBy(@Valid @RequestBody UpdateBatchOrderedByReqVO reqVO) {
         orderService.updateBatchOrderedBy(reqVO.getBatchId(), reqVO.getOrderedBy());
+        return success(true);
+    }
+
+    @PostMapping("/update-attribution")
+    @Operation(summary = "1.6.0 #17 修改已结订单的营销归属与下单人，并同步重算相关员工业绩与提成")
+    public CommonResult<Boolean> updateAttribution(@Valid @RequestBody UpdateOrderAttributionReqVO reqVO) {
+        orderService.updateOrderAttribution(
+                reqVO.getOrderId(),
+                Boolean.TRUE.equals(reqVO.getUpdateStaff()),
+                reqVO.getStaffId(),
+                Boolean.TRUE.equals(reqVO.getUpdateOrderedBy()),
+                reqVO.getOrderedBy(),
+                reqVO.getBatchId());
         return success(true);
     }
 
@@ -653,9 +668,10 @@ public class BarOrderController {
     }
 
     @GetMapping("/closed-list")
-    @Operation(summary = "某个营业日的订单：一行是一次结清或一次反结账，晚的在前。不填日期是今天，最多往前 7 天")
+    @Operation(summary = "某个营业日的订单：一行是一次结清或一次反结账，晚的在前。不填日期是当前营业日，支持回溯最多 90 天")
     public CommonResult<List<ClosedOrderRespVO>> closedList(@RequestParam(value = "date", required = false) String date) {
-        LocalDate day = orderService.requireRecentDay(date);
+        LocalDate day = orderService.requireClosedListDay(date);
+        LocalDate currentBizDate = orderService.currentBizDate();
         // 签单没回款的那一条也要列出来（单子要看得到、找得到）。同一天里签了又回了款的：只留没被反结账冲掉的正常结清那一条，免得一张单两行
         List<BarOrderSettleDO> records = new ArrayList<>(settleService.listByDatesAll(BarBizDayService.day(day)));
         List<Long> allSettleIds = records.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getId).toList();
@@ -707,8 +723,10 @@ public class BarOrderController {
         }
         Map<Long, String> closedUnitByProd = productUnitMap(closedProdIds);
         Map<Long, String> closedUnitBySku = skuUnitMap(closedSkuIds);
+        Map<Long, LocalDate> consumptionBizByOrder = orderService.consumptionBizDateMap(oids);
         Map<Long, String> names = new HashMap<>();
         BarPermService.Perms cpClosed = permService.current();
+        Set<Long> allowedAttrDeptUsers = cpClosed.isOwner() ? null : deptService.allowedDeptUserIds(cpClosed);
         boolean maskClosedAmt = !cpClosed.isOwner() && cpClosed.getExtPerms() != null
                 && Boolean.TRUE.equals(cpClosed.getExtPerms().getHideOrderAmount());
         return success(records.stream().map(r -> {
@@ -757,9 +775,19 @@ public class BarOrderController {
             BarOrderDO ord = orderMap.get(r.getOrderId());
             if (ord != null) {
                 vo.setTableId(ord.getTableId());
+                vo.setStaffId(ord.getStaffId());
                 vo.setStaffName(ord.getStaffId() == null ? "" : userName(ord.getStaffId(), names));
+                vo.setOpenedBy(r.getOpenedBy() != null ? r.getOpenedBy() : ord.getOpenedBy());
                 vo.setOpenedAt(ord.getOpenedAt() != null ? ord.getOpenedAt() : ord.getCreateTime());
+            } else {
+                vo.setOpenedBy(r.getOpenedBy());
             }
+            LocalDate rowBizDate = r.getBizDate() != null ? r.getBizDate() : day;
+            // 1.6.0 L3 Carbon P0-1：历史签单在今日回款生成的 S_repay 行，仍按原始消费营业日判定历史属性，绝不开放反结账/整单退款
+            LocalDate consumptionBiz = consumptionBizByOrder.getOrDefault(r.getOrderId(), rowBizDate);
+            boolean isCurBizDay = currentBizDate == null || consumptionBiz == null || !consumptionBiz.isBefore(currentBizDate);
+            vo.setBizDate(rowBizDate == null ? null : rowBizDate.toString());
+            vo.setIsCurrentBizDay(isCurBizDay);
             vo.setHasActiveWine(wineOrders.contains(r.getOrderId()));
             List<MethodBreakdownVO> mbList = new ArrayList<>();
             for (BarPayService.MethodBreakdown b : breakdowns.getOrDefault(r.getOrderId(), List.of())) {
@@ -811,6 +839,8 @@ public class BarOrderController {
                 blockWhy = "仍在桌上未清台";
             } else if (after > 0) {
                 blockWhy = "已发生退款不可复台";
+            } else if (!isCurBizDay) {
+                blockWhy = "历史营业日订单不可反结账";
             } else if (!reopenable.contains(r.getOrderId())) {
                 blockWhy = "已跨班或无权限复台";
             } else {
@@ -818,6 +848,26 @@ public class BarOrderController {
             }
             vo.setCanReopenTable(canRt);
             vo.setReopenBlockReason(blockWhy);
+            boolean canRef = false;
+            String refWhy = null;
+            if (!settle || isReopened) {
+                refWhy = "已反结账";
+            } else if (fullReversed) {
+                refWhy = "已全退冲回";
+            } else if (!isCurBizDay) {
+                refWhy = "历史营业日订单不可整单退款";
+            } else if (!cpClosed.isOwner() && !cpClosed.isCanRefund()) {
+                refWhy = "无退款权限";
+            } else {
+                canRef = true;
+            }
+            vo.setCanRefundAll(canRef);
+            vo.setRefundBlockReason(refWhy);
+            boolean deptCanAttr = allowedAttrDeptUsers == null
+                    || (ord != null && ord.getStaffId() != null && allowedAttrDeptUsers.contains(ord.getStaffId()))
+                    || (vo.getOpenedBy() != null && allowedAttrDeptUsers.contains(vo.getOpenedBy()));
+            vo.setCanEditAttribution(settle && !isReopened && !fullReversed && rk != 2
+                    && !cpClosed.isReadOnly() && (cpClosed.isOwner() || cpClosed.isCanAdmin()) && deptCanAttr);
             vo.setLines(r.getItems() == null ? List.of() : r.getItems().stream()
                     .filter(i -> i.getKind() == null || i.getKind() != BarOrderItemDO.KIND_IN_SET)
                     .map(i -> {
@@ -2462,6 +2512,25 @@ public class BarOrderController {
         private List<PayDetailLineVO> payDetails;
         /** 1.5.0 Carbon P0-1：是否已整单全退冲回（兼容纯代金券 0 实收结清后原位全退释放代金券场景） */
         private Boolean fullReversed;
+        /** 1.6.0 #16/#17：所属营业日、是否当前营业日、营销/下单人 ID、整单退款权限与修改归属权限 */
+        private String bizDate;
+        private Boolean isCurrentBizDay;
+        private Long staffId;
+        private Long openedBy;
+        private Boolean canRefundAll;
+        private String refundBlockReason;
+        private Boolean canEditAttribution;
+    }
+
+    @Data
+    public static class UpdateOrderAttributionReqVO {
+        @jakarta.validation.constraints.NotNull(message = "订单编号不能为空")
+        private Long orderId;
+        private Boolean updateStaff;
+        private Long staffId;
+        private Boolean updateOrderedBy;
+        private Long orderedBy;
+        private Long batchId;
     }
 
     /** 1.5.0 #1：结构化支付与代金券详情行（金额单位均为整数分） */

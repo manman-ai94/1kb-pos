@@ -53,6 +53,7 @@ export interface ShopParamsDTO {
   autoDailyCloseEnabled: boolean
   autoDailyCloseTime?: string | null
   wineAutoStockIn: boolean
+  autoStockDocOnDailyClose: boolean
 }
 
 export interface SmsConfigDTO {

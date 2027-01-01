@@ -6,7 +6,7 @@ import { live } from '../live'
 import { state, tmp, ui, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
 
 export function openOrderDetailModal(oid) {
-  const o = state.orders.find(x => x.id === oid);
+  const o = (state.orders || []).find(x => x.id === oid) || (state.histOrders || []).find(x => x.id === oid);
   if (!o) return;
   // 1.1.2 #6：记录来源弹层（例如桌台详情/翻台历史账单），左上角返回时恢复前一状态页面
   const prevOverlay = ui.overlay && ui.overlay.name && ui.overlay.name !== 'OrderDetailModal'

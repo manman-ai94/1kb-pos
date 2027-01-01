@@ -107,8 +107,10 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 @Service
 public class BarOrderService {
 
-    /** 今日订单最多往前翻几天 */
+    /** 今日订单/存酒回溯默认窗口天数（存酒关联严格保留 7 天） */
     public static final int DAY_LOG_MAX_DAYS = 7;
+    /** 1.6.0 #16：订单页营业日筛选最大回溯天数（默认当天，最多往前 90 天） */
+    public static final int CLOSED_LIST_MAX_DAYS = 90;
     /** v1.4.0 Slice 1 (#8)：单行商品最大下单数量（支持团建/包场大批量点单） */
     public static final int MAX_ITEM_QUANTITY = 99_999;
     /** v1.4.0 Slice 1 (#8 Helium P2-1)：单行与整单金额上限（分；1000 万元 = 10 亿分，远低于 Integer.MAX_VALUE 防 32 位整型溢出） */
@@ -268,6 +270,9 @@ public class BarOrderService {
     private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper productSkuMapper;
     @Resource
     private BarDailyCloseMapper dailyCloseMapper;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarOrderAttributionService attributionService;
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarStockService stockService;
@@ -1045,6 +1050,20 @@ public class BarOrderService {
                             + " 第" + nz(batch.getBatchNo()) + "轮，影响点单业绩¥" + formatFenYuan(affectedPerfFen)
                             + "）下单人：" + oldName + " → " + newName);
         });
+    }
+
+    /**
+     * 1.6.0 #17（L3 金融与权限红线）：修改已结订单的营销归属与下单人（支持历史营业日与已日结订单，不动现金实收与库存，仅原子重算业绩归属并审计留痕）。
+     * - 权限：仅店主或后台管理员（owner || canAdmin），严禁平台只读访问；软冻结门店拦截；
+     * - 营销归属（updateStaff=true）：原子更新 bar_order.staff_id、本单非邻桌赠/非开台例送 bar_order_item.ordered_by、
+     *   以及全部未冲红有效结清记录 bar_order_settle.items[].orderedBy，立即联动 BarStatsService / BarPerfService / BarTeamRankService / BarReportService；
+     * - 下单人（updateOrderedBy=true）：原子更新非扫码自助/非已取消的 bar_order_batch.ordered_by（支持指定单批或整单全部有效批次），
+     *   同步刷新 bar_order.opened_by 与有效 bar_order_settle.opened_by，立即联动 BarWaiterPerfService 点单业绩与单品提成，绝不污染营销归属；
+     * - 硬拦：未结清/已撤台/已并台/没收定金单/已整单全退冲回订单；跨租户或已停用目标员工。
+     */
+    public void updateOrderAttribution(Long orderId, boolean updateStaff, Long staffId,
+                                       boolean updateOrderedBy, Long orderedBy, Long batchId) {
+        attributionService.updateOrderAttribution(orderId, updateStaff, staffId, updateOrderedBy, orderedBy, batchId);
     }
 
     private static String formatFenYuan(long fen) {
@@ -4671,7 +4690,12 @@ public class BarOrderService {
         if (settle == null) {
             throw exception(ORDER_NOT_SETTLED);
         }
+        // 1.6.0 L3 Helium P1-A：严格先拿 shiftLock.hold 再比对 held.bizDate()（杜绝 FOR SHARE 先于 EOD Lock 产生无班死锁环）
+        LocalDate orderBiz = orderConsumptionBizDate(order, settleService.listByOrder(order.getId()));
         BarShiftLock.Held held = shiftLock.hold("转单");
+        if (orderBiz != null && held.bizDate() != null && orderBiz.isBefore(held.bizDate())) {
+            throw exception(ORDER_HISTORY_REOPEN_FORBIDDEN);
+        }
         boolean sameShift = settle.getShiftId() != null && settle.getShiftId().equals(held.id());
         // P0-5：严格复用 requireReopen 权限（本班需有退款权或店主；跨班仅店主）
         permService.requireReopen(sameShift);
@@ -5385,6 +5409,14 @@ public class BarOrderService {
                     throw exception(CREDIT_NOT_UNPAID);
                 }
                 BarShiftLock.Held held = shiftLock.holdIfOpen();
+                if (held != null) {
+                    LocalDate orderBiz = orderConsumptionBizDate(beforeOrder, settleService.listByOrder(orderId));
+                    if (orderBiz != null && held.bizDate() != null && orderBiz.isBefore(held.bizDate())) {
+                        throw exception(ORDER_HISTORY_REOPEN_FORBIDDEN);
+                    }
+                } else {
+                    requireMutableBizDayForOrder(beforeOrder, ORDER_HISTORY_REOPEN_FORBIDDEN);
+                }
                 boolean sameShift = held != null && settle.getShiftId() != null && settle.getShiftId().equals(held.id());
                 permService.requireReopen(sameShift);
             } else {
@@ -5433,6 +5465,14 @@ public class BarOrderService {
 
         if (isUnpaidCredit) {
             BarShiftLock.Held held = shiftLock.holdIfOpen();
+            if (held != null) {
+                LocalDate creditOrderBiz = orderConsumptionBizDate(beforeOrder, settleService.listByOrder(orderId));
+                if (creditOrderBiz != null && held.bizDate() != null && creditOrderBiz.isBefore(held.bizDate())) {
+                    throw exception(ORDER_HISTORY_REOPEN_FORBIDDEN);
+                }
+            } else {
+                requireMutableBizDayForOrder(beforeOrder, ORDER_HISTORY_REOPEN_FORBIDDEN);
+            }
             boolean sameShift = held != null && creditSettle.getShiftId() != null && creditSettle.getShiftId().equals(held.id());
             permService.requireReopen(sameShift);
         } else {
@@ -5567,6 +5607,8 @@ public class BarOrderService {
         if (settle == null) {
             throw exception(ORDER_NOT_SETTLED);
         }
+        // 1.6.0 L3 Helium P1-A：严禁在 shiftLock.hold 前加 FOR SHARE 锁；先做无锁快速推导，拿到 held 班次锁后以 held.bizDate() 做权威硬判（防 Write Skew 且 0 死锁环）
+        LocalDate orderBiz = orderConsumptionBizDate(order, settleService.listByOrder(id));
         // 1.5.0 Carbon P0-1：纯代金券 0 实收结清后原位全退释放代金券（settle.voucherOff > 0 但 order.voucherDiscountAmount == 0），严禁复台/反结账
         if ((settle.getPayAmount() == null || settle.getPayAmount() <= 0)
                 && settle.getVoucherOff() != null && settle.getVoucherOff() > 0
@@ -5577,8 +5619,11 @@ public class BarOrderService {
         if (hasUnpaidCredit != Boolean.TRUE.equals(settle.getCreditPending())) {
             throw exception(CREDIT_NOT_UNPAID);
         }
-        // 4. 按住班次（没班自动开一班，差额要落在某一班里）
+        // 4. 按住班次（没班自动开一班，差额要落在某一班里；历史单抛错时同事务整笔回滚含新班）
         BarShiftLock.Held held = shiftLock.hold(hasUnpaidCredit ? "复台撤销签单" : "反结账");
+        if (orderBiz != null && held.bizDate() != null && orderBiz.isBefore(held.bizDate())) {
+            throw exception(ORDER_HISTORY_REOPEN_FORBIDDEN);
+        }
         // 5. 查权限：那次结清的那一班就是现在按住的这一班，说明它还开着（交班要等这次做完）；不是就只放行店主。
         //    不够就报错，整个事务回滚，第 4 步顺手开的班也一起撤掉
         permService.requireReopen(settle.getShiftId() != null && settle.getShiftId().equals(held.id()));
@@ -5656,11 +5701,20 @@ public class BarOrderService {
                         .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId, paidIds)
                         .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID))
                 .stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId).collect(Collectors.toSet());
+        Map<Long, BarOrderDO> orderById = orders.stream()
+                .filter(o -> o != null && o.getId() != null)
+                .collect(Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
         Map<Long, BarOrderSettleDO> latest = latestSettles(paidIds);
+        Map<Long, LocalDate> consumptionDates = consumptionBizDateMap(paidIds);
+        LocalDate today = bizDayService.today();
         Set<Long> result = new HashSet<>();
         for (Long id : paidIds) {
             BarOrderSettleDO settle = latest.get(id);
             if (settle == null || refunded.contains(id) || voidedCredit.contains(id)) {
+                continue;
+            }
+            LocalDate orderBiz = consumptionDates.getOrDefault(id, orderBizDateOf(orderById.get(id), settle));
+            if (orderBiz != null && today != null && orderBiz.isBefore(today)) {
                 continue;
             }
             boolean stillOpen = open != null && settle.getShiftId() != null && settle.getShiftId().equals(open.getId());
@@ -5669,6 +5723,41 @@ public class BarOrderService {
             }
         }
         return result;
+    }
+
+    /** 1.6.0 #16/#17：当前营业日 */
+    public LocalDate currentBizDate() {
+        return bizDayService.today();
+    }
+
+    /** 1.6.0 #17：委托 BarOrderAttributionService 推导原始消费营业日与当前读校验 */
+    public LocalDate orderConsumptionBizDate(BarOrderDO order, List<BarOrderSettleDO> allSettles) {
+        return attributionService.orderConsumptionBizDate(order, allSettles);
+    }
+
+    public Map<Long, LocalDate> consumptionBizDateMap(Collection<Long> orderIds) {
+        return attributionService.consumptionBizDateMap(orderIds);
+    }
+
+    public LocalDate orderBizDateOf(BarOrderDO order, BarOrderSettleDO latestSettle) {
+        if (latestSettle != null && latestSettle.getBizDate() != null) {
+            return latestSettle.getBizDate();
+        }
+        if (order != null && order.getClosedAt() != null) {
+            return BarBizDayService.naturalDate(order.getClosedAt());
+        }
+        if (order != null && order.getOpenedAt() != null) {
+            return BarBizDayService.naturalDate(order.getOpenedAt());
+        }
+        return null;
+    }
+
+    public LocalDate requireMutableBizDayForOrder(BarOrderDO order, cn.iocoder.yudao.framework.common.exception.ErrorCode errCode) {
+        return attributionService.requireMutableBizDayForOrder(order, errCode);
+    }
+
+    public boolean isHistoricalOrder(BarOrderDO order, BarOrderSettleDO latestSettle) {
+        return attributionService.isHistoricalOrder(order, latestSettle);
     }
 
     /** 这几张单各自最近一次还没被冲掉的结清记录（同 BarSettleService.latestSettle，一次查完） */
@@ -5764,6 +5853,24 @@ public class BarOrderService {
             throw exception(ORDER_DAY_INVALID);
         }
         if (day.isAfter(today) || day.isBefore(today.minusDays(DAY_LOG_MAX_DAYS))) {
+            throw exception(ORDER_DAY_INVALID);
+        }
+        return day;
+    }
+
+    /** 1.6.0 #16：订单页营业日筛选校验（默认当前营业日，支持回溯最多 90 天） */
+    public LocalDate requireClosedListDay(String date) {
+        LocalDate today = bizDayService.today();
+        if (date == null || date.isBlank()) {
+            return today;
+        }
+        LocalDate day;
+        try {
+            day = LocalDate.parse(date.trim());
+        } catch (DateTimeParseException e) {
+            throw exception(ORDER_DAY_INVALID);
+        }
+        if (day.isAfter(today) || day.isBefore(today.minusDays(CLOSED_LIST_MAX_DAYS))) {
             throw exception(ORDER_DAY_INVALID);
         }
         return day;

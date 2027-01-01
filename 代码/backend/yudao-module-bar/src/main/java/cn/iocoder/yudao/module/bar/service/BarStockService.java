@@ -770,17 +770,21 @@ public class BarStockService {
         approveDocInTx(docId);
     }
 
-    /** Helium 二轮 P1-4：识别所有系统联动单据（XS/CJ/QJ，以及日结跨班反结账退品/撤销取酒自动生成的 TL） */
+    /** Helium 二轮 P1-4 + 1.6.0 L3 P0-3/P1-6：识别所有系统联动单据（忽略大小写，防 MySQL CI 绕过；含日结 EOD:HS） */
     public static boolean isSystemAutoDoc(BarStockDocDO d) {
         if (d == null || d.getDocType() == null) return false;
         String t = d.getDocType();
         if (BarStockDocDO.TYPE_XS.equals(t) || BarStockDocDO.TYPE_CJ.equals(t) || BarStockDocDO.TYPE_QJ.equals(t)) {
             return true;
         }
+        if (BarStockDocDO.TYPE_HS.equals(t)) {
+            return StrUtil.startWithIgnoreCase(d.getRequestId(), "EOD:");
+        }
         if (BarStockDocDO.TYPE_TL.equals(t)) {
             return d.getShiftId() != null
-                    || StrUtil.startWith(d.getRequestId(), "UQJ:")
-                    || StrUtil.startWith(d.getRequestId(), "RXS:");
+                    || StrUtil.startWithIgnoreCase(d.getRequestId(), "UQJ:")
+                    || StrUtil.startWithIgnoreCase(d.getRequestId(), "RXS:")
+                    || StrUtil.startWithIgnoreCase(d.getRequestId(), "EOD:");
         }
         return false;
     }
@@ -1050,44 +1054,7 @@ public class BarStockService {
      * 一次性预锁 bar_stock_balance，彻底消除 Order1(P200) -> Order2(P100) 与并发入库/结账的 AB-BA 死锁。
      */
     public void prelockSaleSettleOrdersInTx(Collection<Long> orderIds) {
-        if (orderIds == null || orderIds.size() <= 1) {
-            return;
-        }
-        List<BarOrderItemDO> rows = orderItemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                .select(BarOrderItemDO::getProductId, BarOrderItemDO::getKind, BarOrderItemDO::getIsCombo,
-                        BarOrderItemDO::getQuantity, BarOrderItemDO::getVoidQuantity)
-                .in(BarOrderItemDO::getOrderId, orderIds));
-        if (rows.isEmpty()) {
-            return;
-        }
-        Set<Long> candPids = new TreeSet<>();
-        for (BarOrderItemDO oi : rows) {
-            if (oi.getProductId() == null || oi.getProductId() <= 0) {
-                continue;
-            }
-            if (BarOrderItemDO.kindOf(oi.getKind()) == BarOrderItemDO.KIND_SET || Boolean.TRUE.equals(oi.getIsCombo())) {
-                continue;
-            }
-            int netQty = Math.max(0, (oi.getQuantity() == null ? 0 : oi.getQuantity())
-                    - (oi.getVoidQuantity() == null ? 0 : oi.getVoidQuantity()));
-            if (netQty > 0) {
-                candPids.add(oi.getProductId());
-            }
-        }
-        if (candPids.isEmpty()) {
-            return;
-        }
-        Set<Long> managedPids = productMapper.selectBatchIds(candPids).stream()
-                .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
-                .map(BarProductDO::getId)
-                .collect(Collectors.toCollection(TreeSet::new));
-        if (managedPids.isEmpty()) {
-            return;
-        }
-        Long whId = resolveWarehouseId(null);
-        if (whId != null) {
-            lockBalancesAscInTx(whId, managedPids);
-        }
+        // 1.6.0 #16：结账不再实时过账库存，保留空操作签名兼容既有调用方
     }
 
     public record ReopenPair(BarOrderSettleDO reopenSettle, BarOrderSettleDO origSettle) {}
@@ -1097,8 +1064,9 @@ public class BarStockService {
 
     private static boolean isReservedAutoRequestId(String rid) {
         if (rid == null) return false;
-        return rid.startsWith("XS:") || rid.startsWith("RXS:") || rid.startsWith("UQJ:")
-                || rid.startsWith("CJW:") || rid.startsWith("HS:");
+        String u = rid.trim().toUpperCase(Locale.ROOT);
+        return u.startsWith("XS:") || u.startsWith("RXS:") || u.startsWith("UQJ:")
+                || u.startsWith("CJW:") || u.startsWith("HS:") || u.startsWith("QJ:") || u.startsWith("EOD:");
     }
 
     /** 1.1.4 P0-2 & P1-2：解析反结账待冲回快照与精确幂等键（兼容签单挂账回款后再反结账，以及历史班次 XS 按明细商品核验防虚增） */
@@ -1206,6 +1174,693 @@ public class BarStockService {
         createAndApproveAutoDocInTx(BarStockDocDO.TYPE_TL, BarStockDocDO.DIR_IN, null, null,
                 Map.of(productId, 1L), Map.of(productId, p),
                 StrUtil.blankToDefault(remark, "撤销整支取酒库存冲回"), "UQJ:" + takeLogId);
+    }
+
+    /** 1.6.0 #16（Carbon P2-1 修复）：下推 SQL GROUP BY biz_date 查询区间内有库存业务的营业日，消除全表对象拉取 */
+    public Set<LocalDate> findStockActiveBizDates(LocalDate from, LocalDate to) {
+        Set<LocalDate> out = new TreeSet<>();
+        if (from == null || to == null || from.isAfter(to)) {
+            return out;
+        }
+        com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<BarOrderSettleDO> sq =
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<>();
+        sq.select("biz_date").ge("biz_date", from).le("biz_date", to).groupBy("biz_date");
+        for (BarOrderSettleDO st : settleMapper.selectList(sq)) {
+            if (st != null && st.getBizDate() != null) {
+                out.add(st.getBizDate());
+            }
+        }
+        com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<BarWineLogDO> wq =
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<>();
+        wq.select("biz_date")
+                .ge("biz_date", from).le("biz_date", to)
+                .in("type", BarWineLogDO.TYPE_STORE, BarWineLogDO.TYPE_TAKE,
+                        BarWineLogDO.TYPE_EDIT, BarWineLogDO.TYPE_UNDO_TAKE)
+                .groupBy("biz_date");
+        for (BarWineLogDO wl : wineLogMapper.selectList(wq)) {
+            if (wl != null && wl.getBizDate() != null) {
+                out.add(wl.getBizDate());
+            }
+        }
+        return out;
+    }
+
+    /** 1.6.0 #16：单日日结统一生成库存单据（HS / XS / TL / CJ / QJ / 跨日撤销取酒 UQJ） */
+    public void onDailyCloseInTx(LocalDate bizDate) {
+        if (bizDate == null) return;
+        onDailyCloseRangeInTx(List.of(bizDate), bizDate);
+    }
+
+    private record DailyCloseDayPlan(LocalDate bizDate, Map<Long, Long> xsOut, Map<Long, Long> tlIn,
+                                     Map<Long, Long> cjQty, Map<Long, Long> qjQty, Map<Long, Long> uqjIn,
+                                     List<Long> cjLogIds, List<Long> qjLogIds, List<Long> uqjLogIds) {}
+
+    /**
+     * 1.6.0 #16（L3 双红队全量加固）：单日日结与多日一键补日结统一入口。
+     * 1. 先锁 bar_wine_recycle(id ASC) -> bar_wine_recycle_item(id ASC) 准备 HS；
+     * 2. 按区间批量预取 bar_order_settle / bar_wine_log / 已存在 EOD 单据（0 按天 N+1），
+     *    锚点日 recycleBizDate 始终独立兜底未落账跨日 UQJ（绝不因 lastCloseDate 已日结被过滤吞单，无 30 天截断）；
+     * 3. 严格证明 CJ 真实入账后才允许对称出库 QJ（杜绝开关切换与旧开关 OR 导致的虚扣），同时覆盖整支破封（100% -> <100%）与回存破封；
+     * 4. 一次性按 product_id ASC 预锁全部 bar_stock_balance，原子建单并回填 bar_wine_log.stock_doc_id（跳过无需生单的撤取标 0L 保持索引常小）。
+     */
+    public void onDailyCloseRangeInTx(List<LocalDate> bizDates, LocalDate recycleBizDate) {
+        List<LocalDate> sortedDays = bizDates == null ? List.of() : bizDates.stream()
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        if (sortedDays.isEmpty() && recycleBizDate == null) {
+            return;
+        }
+
+        // 1) 必须最先准备 HS（锁 bar_wine_recycle -> bar_wine_recycle_item，严格位于 bar_stock_balance 之前）
+        BarWineRecycleService.PreparedRecycleStockIn hsPrep = null;
+        if (recycleBizDate != null && findDocByRequestId("EOD:HS:" + recycleBizDate) == null) {
+            hsPrep = wineRecycleService.prepareRemainingForDailyCloseInTx();
+        }
+
+        // 2) 批量预取区间内业务数据与全量未落账撤取日志（零按天 N+1，零 30 天截断）
+        LocalDate maxUqjDate = recycleBizDate;
+        if (!sortedDays.isEmpty()) {
+            LocalDate lastSorted = sortedDays.get(sortedDays.size() - 1);
+            if (maxUqjDate == null || lastSorted.isAfter(maxUqjDate)) {
+                maxUqjDate = lastSorted;
+            }
+        }
+        List<BarWineLogDO> allUnpostedUndos = maxUqjDate == null ? List.of()
+                : wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                        .eq(BarWineLogDO::getType, BarWineLogDO.TYPE_UNDO_TAKE)
+                        .isNull(BarWineLogDO::getStockDocId)
+                        .le(BarWineLogDO::getBizDate, maxUqjDate)
+                        .orderByAsc(BarWineLogDO::getId));
+
+        Set<LocalDate> planDaysSet = new TreeSet<>(sortedDays);
+        boolean anchorUqjOnly = false;
+        if (recycleBizDate != null && !planDaysSet.contains(recycleBizDate) && !allUnpostedUndos.isEmpty()) {
+            planDaysSet.add(recycleBizDate);
+            anchorUqjOnly = true;
+        }
+        List<LocalDate> effectiveDays = new ArrayList<>(planDaysSet);
+
+        Set<String> existingEodKeys = new HashSet<>();
+        if (!effectiveDays.isEmpty()) {
+            List<String> eodKeyList = new ArrayList<>(effectiveDays.size() * 5);
+            for (LocalDate d : effectiveDays) {
+                eodKeyList.add("EOD:XS:" + d);
+                eodKeyList.add("EOD:TL:" + d);
+                eodKeyList.add("EOD:CJ:" + d);
+                eodKeyList.add("EOD:QJ:" + d);
+                eodKeyList.add("EOD:UQJ:" + d);
+            }
+            for (int fromIdx = 0; fromIdx < eodKeyList.size(); fromIdx += 500) {
+                List<String> chunk = eodKeyList.subList(fromIdx, Math.min(fromIdx + 500, eodKeyList.size()));
+                for (BarStockDocDO doc : docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                        .select(BarStockDocDO::getRequestId)
+                        .in(BarStockDocDO::getRequestId, chunk))) {
+                    if (doc != null && doc.getRequestId() != null) {
+                        existingEodKeys.add(doc.getRequestId().toUpperCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+
+        Map<LocalDate, List<BarOrderSettleDO>> settlesByDay = new HashMap<>();
+        Map<LocalDate, List<BarWineLogDO>> wineLogsByDay = new HashMap<>();
+        if (!sortedDays.isEmpty()) {
+            for (int fromIdx = 0; fromIdx < sortedDays.size(); fromIdx += 200) {
+                List<LocalDate> dayChunk = sortedDays.subList(fromIdx, Math.min(fromIdx + 200, sortedDays.size()));
+                for (BarOrderSettleDO st : settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                        .in(BarOrderSettleDO::getBizDate, dayChunk)
+                        .orderByAsc(BarOrderSettleDO::getId))) {
+                    if (st != null && st.getBizDate() != null) {
+                        settlesByDay.computeIfAbsent(st.getBizDate(), k -> new ArrayList<>()).add(st);
+                    }
+                }
+                for (BarWineLogDO wl : wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                        .in(BarWineLogDO::getBizDate, dayChunk)
+                        .in(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE, BarWineLogDO.TYPE_TAKE, BarWineLogDO.TYPE_EDIT)
+                        .isNull(BarWineLogDO::getStockDocId)
+                        .orderByAsc(BarWineLogDO::getId))) {
+                    if (wl != null && wl.getBizDate() != null) {
+                        wineLogsByDay.computeIfAbsent(wl.getBizDate(), k -> new ArrayList<>()).add(wl);
+                    }
+                }
+            }
+        }
+
+        // 3) 纯查询汇总每个营业日的销售净出库/冲回（XS/TL）与整支存取酒（CJ/QJ/跨日UQJ）
+        List<DailyCloseDayPlan> plans = new ArrayList<>();
+        Set<Long> allPids = new TreeSet<>();
+        if (hsPrep != null) {
+            allPids.addAll(hsPrep.qtyByProd().keySet());
+        }
+        Set<Long> claimedUqjLogIds = new HashSet<>();
+        Set<Long> postedCjWineIdsInRun = new HashSet<>();
+        List<Long> skippedWineLogIds = new ArrayList<>();
+        for (LocalDate d : effectiveDays) {
+            boolean uqjOnlyDay = anchorUqjOnly && d.equals(recycleBizDate);
+            Map<Long, Long> xsOut = new TreeMap<>();
+            Map<Long, Long> tlIn = new TreeMap<>();
+            if (!uqjOnlyDay) {
+                prepareDailyCloseSalesForDay(d, settlesByDay.getOrDefault(d, List.of()), existingEodKeys, xsOut, tlIn);
+            }
+
+            Map<Long, Long> cjQty = new TreeMap<>();
+            Map<Long, Long> qjQty = new TreeMap<>();
+            Map<Long, Long> uqjIn = new TreeMap<>();
+            List<Long> cjLogIds = new ArrayList<>();
+            List<Long> qjLogIds = new ArrayList<>();
+            List<Long> uqjLogIds = new ArrayList<>();
+            List<BarWineLogDO> dayWineLogs = uqjOnlyDay ? List.of() : wineLogsByDay.getOrDefault(d, List.of());
+            List<BarWineLogDO> dayUndos = allUnpostedUndos.stream()
+                    .filter(u -> u.getId() != null && !claimedUqjLogIds.contains(u.getId())
+                            && u.getBizDate() != null && !u.getBizDate().isAfter(d))
+                    .toList();
+            prepareDailyCloseWineForDay(d, dayWineLogs, dayUndos, existingEodKeys, !uqjOnlyDay,
+                    cjQty, qjQty, uqjIn, cjLogIds, qjLogIds, uqjLogIds,
+                    claimedUqjLogIds, postedCjWineIdsInRun, skippedWineLogIds);
+
+            if (!xsOut.isEmpty() || !tlIn.isEmpty() || !cjQty.isEmpty() || !qjQty.isEmpty() || !uqjIn.isEmpty()) {
+                plans.add(new DailyCloseDayPlan(d, xsOut, tlIn, cjQty, qjQty, uqjIn, cjLogIds, qjLogIds, uqjLogIds));
+                allPids.addAll(xsOut.keySet());
+                allPids.addAll(tlIn.keySet());
+                allPids.addAll(cjQty.keySet());
+                allPids.addAll(qjQty.keySet());
+                allPids.addAll(uqjIn.keySet());
+            }
+        }
+        if (hsPrep == null && plans.isEmpty()) {
+            if (!skippedWineLogIds.isEmpty()) {
+                stampWineLogStockDocIdInTx(skippedWineLogIds, 0L);
+            }
+            return;
+        }
+
+        Long whId = resolveWarehouseId(null);
+        if (whId == null) {
+            return;
+        }
+        Map<Long, BarProductDO> prodMap = allPids.isEmpty() ? Map.of()
+                : productMapper.selectBatchIds(allPids).stream()
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+
+        // 4) 跨单据、跨多日一次性按 product_id ASC 预锁全部 bar_stock_balance，彻底杜绝 AB-BA 死锁
+        if (!allPids.isEmpty()) {
+            lockBalancesAscInTx(whId, allPids);
+        }
+
+        // 5) 原子生成并过账各类日结统一库存单
+        if (hsPrep != null && recycleBizDate != null) {
+            AutoDocResult hsRes = createAndApproveAutoDocWithFlagInTx(
+                    BarStockDocDO.TYPE_HS, BarStockDocDO.DIR_IN, whId, null,
+                    hsPrep.qtyByProd(), hsPrep.prodMap(),
+                    "日结统一回收入库（" + recycleBizDate + "）", "EOD:HS:" + recycleBizDate, recycleBizDate);
+            if (hsRes != null && !hsRes.existed()) {
+                wineRecycleService.stampInDocIdInTx(hsPrep.items(), hsRes.doc().getId(), hsRes.doc().getDocNo());
+            }
+        }
+        for (DailyCloseDayPlan plan : plans) {
+            LocalDate d = plan.bizDate();
+            if (!plan.xsOut().isEmpty()) {
+                createAndApproveAutoDocWithFlagInTx(
+                        BarStockDocDO.TYPE_XS, BarStockDocDO.DIR_OUT, whId, null,
+                        plan.xsOut(), prodMap, "日结销售出库（" + d + "）", "EOD:XS:" + d, d);
+            }
+            if (!plan.tlIn().isEmpty()) {
+                createAndApproveAutoDocWithFlagInTx(
+                        BarStockDocDO.TYPE_TL, BarStockDocDO.DIR_IN, whId, null,
+                        plan.tlIn(), prodMap, "日结反结账冲回（" + d + "）", "EOD:TL:" + d, d);
+            }
+            if (!plan.cjQty().isEmpty()) {
+                AutoDocResult cjRes = createAndApproveAutoDocWithFlagInTx(
+                        BarStockDocDO.TYPE_CJ, BarStockDocDO.DIR_IN, whId, null,
+                        plan.cjQty(), prodMap, "日结存酒入库（" + d + "）", "EOD:CJ:" + d, d);
+                if (cjRes != null && !cjRes.existed() && cjRes.doc() != null) {
+                    stampWineLogStockDocIdInTx(plan.cjLogIds(), cjRes.doc().getId());
+                }
+            }
+            if (!plan.qjQty().isEmpty()) {
+                AutoDocResult qjRes = createAndApproveAutoDocWithFlagInTx(
+                        BarStockDocDO.TYPE_QJ, BarStockDocDO.DIR_OUT, whId, null,
+                        plan.qjQty(), prodMap, "日结取酒出库（" + d + "）", "EOD:QJ:" + d, d);
+                if (qjRes != null && !qjRes.existed() && qjRes.doc() != null) {
+                    stampWineLogStockDocIdInTx(plan.qjLogIds(), qjRes.doc().getId());
+                }
+            }
+            if (!plan.uqjIn().isEmpty()) {
+                AutoDocResult uqjRes = createAndApproveAutoDocWithFlagInTx(
+                        BarStockDocDO.TYPE_TL, BarStockDocDO.DIR_IN, whId, null,
+                        plan.uqjIn(), prodMap, "日结跨日撤销取酒冲回（" + d + "）", "EOD:UQJ:" + d, d);
+                if (uqjRes != null && !uqjRes.existed() && uqjRes.doc() != null) {
+                    stampWineLogStockDocIdInTx(plan.uqjLogIds(), uqjRes.doc().getId());
+                }
+            }
+        }
+        if (!skippedWineLogIds.isEmpty()) {
+            stampWineLogStockDocIdInTx(skippedWineLogIds, 0L);
+        }
+    }
+
+    private void stampWineLogStockDocIdInTx(List<Long> logIds, Long docId) {
+        if (logIds == null || logIds.isEmpty() || docId == null) return;
+        List<Long> sorted = logIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (sorted.isEmpty()) return;
+        wineLogMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarWineLogDO>()
+                .in(BarWineLogDO::getId, sorted)
+                .isNull(BarWineLogDO::getStockDocId)
+                .set(BarWineLogDO::getStockDocId, docId));
+    }
+
+    private void prepareDailyCloseSalesForDay(LocalDate bizDate, List<BarOrderSettleDO> settles,
+                                              Set<String> existingEodKeys,
+                                              Map<Long, Long> xsOut, Map<Long, Long> tlIn) {
+        boolean needXs = !existingEodKeys.contains(("EOD:XS:" + bizDate).toUpperCase(Locale.ROOT));
+        boolean needTl = !existingEodKeys.contains(("EOD:TL:" + bizDate).toUpperCase(Locale.ROOT));
+        if ((!needXs && !needTl) || settles == null || settles.isEmpty()) {
+            return;
+        }
+        Set<String> rtKeys = new HashSet<>();
+        Set<Long> shiftIds = new HashSet<>();
+        for (BarOrderSettleDO st : settles) {
+            if (st.getId() != null) {
+                if (BarSettleService.isSettle(st)) rtKeys.add("XS:" + st.getId());
+                else if (BarSettleService.isReopen(st)) rtKeys.add("RXS:" + st.getId());
+            }
+            if (st.getShiftId() != null) {
+                shiftIds.add(st.getShiftId());
+            }
+        }
+        Set<String> postedRtKeys = rtKeys.isEmpty() ? Set.of()
+                : docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                        .select(BarStockDocDO::getRequestId)
+                        .in(BarStockDocDO::getRequestId, rtKeys))
+                .stream().map(BarStockDocDO::getRequestId).filter(Objects::nonNull)
+                .map(s -> s.toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+        Set<Long> postedLegacyShiftXs = shiftIds.isEmpty() ? Set.of()
+                : docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                        .select(BarStockDocDO::getShiftId)
+                        .in(BarStockDocDO::getShiftId, shiftIds)
+                        .eq(BarStockDocDO::getDocType, BarStockDocDO.TYPE_XS))
+                .stream().map(BarStockDocDO::getShiftId).filter(Objects::nonNull).collect(Collectors.toSet());
+
+        Map<Long, Long> netOutByProd = new TreeMap<>();
+        List<BarOrderSettleDO> legacyFallback = new ArrayList<>();
+        for (BarOrderSettleDO st : settles) {
+            boolean isSettle = BarSettleService.isSettle(st);
+            boolean isReopen = BarSettleService.isReopen(st);
+            if (!isSettle && !isReopen) continue;
+            if (isSettle && st.getId() != null && postedRtKeys.contains("XS:" + st.getId())) continue;
+            if (isReopen && st.getId() != null && postedRtKeys.contains("RXS:" + st.getId())) continue;
+            if (st.getShiftId() != null && postedLegacyShiftXs.contains(st.getShiftId())) continue;
+            int sign = isSettle ? 1 : -1;
+            if (st.getStockSnapshotJson() != null) {
+                Map<Long, Long> snap = parseStockSnapshot(st.getStockSnapshotJson());
+                // 兼容签单回款补记结算行（stockSnapshotJson="{}"）被反结账：回溯同一结清周期内最早的签单首结行 S_credit 冲回净额
+                if (isReopen && snap.isEmpty() && st.getRefId() != null) {
+                    snap = resolveCreditRepaidReopenSnapshot(st);
+                }
+                for (Map.Entry<Long, Long> e : snap.entrySet()) {
+                    netOutByProd.merge(e.getKey(), sign * e.getValue(), Long::sum);
+                }
+            } else {
+                legacyFallback.add(st);
+            }
+        }
+        if (!legacyFallback.isEmpty()) {
+            accumulateLegacySettles(legacyFallback, netOutByProd);
+        }
+        if (netOutByProd.isEmpty()) {
+            return;
+        }
+        Set<Long> candPids = netOutByProd.entrySet().stream()
+                .filter(e -> e.getValue() != null && e.getValue() != 0L)
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
+        if (candPids.isEmpty()) {
+            return;
+        }
+        Set<Long> managedIds = productMapper.selectBatchIds(candPids).stream()
+                .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                .map(BarProductDO::getId).collect(Collectors.toSet());
+        for (Map.Entry<Long, Long> e : netOutByProd.entrySet()) {
+            long v = e.getValue() == null ? 0L : e.getValue();
+            if (v == 0L || !managedIds.contains(e.getKey())) continue;
+            if (v > 0 && needXs) {
+                xsOut.put(e.getKey(), v);
+            } else if (v < 0 && needTl) {
+                tlIn.put(e.getKey(), -v);
+            }
+        }
+    }
+
+    private Map<Long, Long> resolveCreditRepaidReopenSnapshot(BarOrderSettleDO reopenSettle) {
+        BarOrderSettleDO origSettle = settleMapper.selectById(reopenSettle.getRefId());
+        if (origSettle == null || origSettle.getOrderId() == null || Boolean.TRUE.equals(origSettle.getCreditPending())) {
+            return Map.of();
+        }
+        BarOrderSettleDO creditOrigin = settleMapper.selectOne(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getOrderId, origSettle.getOrderId())
+                .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                .eq(BarOrderSettleDO::getCreditPending, true)
+                .lt(BarOrderSettleDO::getId, origSettle.getId())
+                .orderByDesc(BarOrderSettleDO::getId)
+                .last("LIMIT 1"));
+        if (creditOrigin == null) {
+            return Map.of();
+        }
+        long reopenedBetween = settleMapper.selectCount(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getOrderId, origSettle.getOrderId())
+                .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_REOPEN)
+                .gt(BarOrderSettleDO::getId, creditOrigin.getId())
+                .lt(BarOrderSettleDO::getId, origSettle.getId()));
+        if (reopenedBetween > 0) {
+            return Map.of();
+        }
+        if (findDocByRequestId("RXS:C:" + creditOrigin.getId()) != null) {
+            return Map.of();
+        }
+        // 1.6.0 L3 Helium P1-3：跨日回溯必须确认原签单首结日已真实产生 XS 扣减（同日则正在本次日结汇总中自然抵消），绝不凭空虚增库存
+        boolean sameDay = Objects.equals(creditOrigin.getBizDate(), reopenSettle.getBizDate());
+        if (!sameDay) {
+            boolean deducted = (creditOrigin.getId() != null && findDocByRequestId("XS:" + creditOrigin.getId()) != null)
+                    || (creditOrigin.getBizDate() != null && findDocByRequestId("EOD:XS:" + creditOrigin.getBizDate()) != null)
+                    || (creditOrigin.getShiftId() != null && docMapper.selectCount(new LambdaQueryWrapperX<BarStockDocDO>()
+                            .eq(BarStockDocDO::getShiftId, creditOrigin.getShiftId())
+                            .eq(BarStockDocDO::getDocType, BarStockDocDO.TYPE_XS)) > 0);
+            if (!deducted) {
+                return Map.of();
+            }
+        }
+        return parseStockSnapshot(creditOrigin.getStockSnapshotJson());
+    }
+
+    private void prepareDailyCloseWineForDay(LocalDate bizDate, List<BarWineLogDO> dayLogs,
+                                             List<BarWineLogDO> undoLogs, Set<String> existingEodKeys,
+                                             boolean includeCjQj,
+                                             Map<Long, Long> cjQty, Map<Long, Long> qjQty, Map<Long, Long> uqjIn,
+                                             List<Long> cjLogIds, List<Long> qjLogIds, List<Long> uqjLogIds,
+                                             Set<Long> claimedUqjLogIds, Set<Long> postedCjWineIdsInRun,
+                                             List<Long> skippedWineLogIds) {
+        boolean needCj = includeCjQj && !existingEodKeys.contains(("EOD:CJ:" + bizDate).toUpperCase(Locale.ROOT));
+        boolean needQj = includeCjQj && !existingEodKeys.contains(("EOD:QJ:" + bizDate).toUpperCase(Locale.ROOT));
+        boolean needUqj = !existingEodKeys.contains(("EOD:UQJ:" + bizDate).toUpperCase(Locale.ROOT));
+        if (!needCj && !needQj && !needUqj) {
+            return;
+        }
+        List<BarWineLogDO> effDayLogs = (needCj || needQj) ? dayLogs : List.of();
+        List<BarWineLogDO> effUndoLogs = needUqj ? undoLogs : List.of();
+        if (effDayLogs.isEmpty() && effUndoLogs.isEmpty()) {
+            return;
+        }
+
+        // 预取可能已存在旧版班次 CJ 单，防升级过渡期双入
+        Set<Long> shiftIds = effDayLogs.stream().map(BarWineLogDO::getShiftId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> postedLegacyShiftCj = shiftIds.isEmpty() ? Set.of()
+                : docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                        .select(BarStockDocDO::getShiftId)
+                        .in(BarStockDocDO::getShiftId, shiftIds)
+                        .eq(BarStockDocDO::getDocType, BarStockDocDO.TYPE_CJ))
+                .stream().map(BarStockDocDO::getShiftId).filter(Objects::nonNull).collect(Collectors.toSet());
+
+        Map<Long, Long> cjLogByWine = new LinkedHashMap<>();
+        List<BarWineLogDO> takeLogs = new ArrayList<>();
+        for (BarWineLogDO lg : effDayLogs) {
+            int t = lg.getType() == null ? 0 : lg.getType();
+            if (needCj && lg.getUndoneAt() == null && lg.getWineId() != null) {
+                boolean isDirectStore = t == BarWineLogDO.TYPE_STORE
+                        && (lg.getNote() == null || !"待入库审核".equals(lg.getNote()));
+                boolean isAuditPass = t == BarWineLogDO.TYPE_EDIT && StrUtil.startWith(lg.getNote(), "入库审核通过");
+                if ((isDirectStore || isAuditPass)
+                        && (lg.getShiftId() == null || !postedLegacyShiftCj.contains(lg.getShiftId()))) {
+                    cjLogByWine.putIfAbsent(lg.getWineId(), lg.getId());
+                }
+            }
+            if (needQj && lg.getUndoneAt() == null && lg.getWineId() != null
+                    && lg.getRemainBefore() != null && lg.getRemainBefore() >= 100
+                    && lg.getRemainAfter() != null && lg.getRemainAfter() < 100) {
+                // 1.6.0 L3 Carbon P0-3：整支取出（100->0）、分次破封取用（100->50）及桌台饮用回存破封均视为整支离开库房（对称出库 QJ-1）
+                boolean isTakeBreak = t == BarWineLogDO.TYPE_TAKE;
+                boolean isReturnBreak = t == BarWineLogDO.TYPE_EDIT && StrUtil.startWith(lg.getNote(), "桌台饮用回存原柜");
+                if (isTakeBreak || isReturnBreak) {
+                    takeLogs.add(lg);
+                }
+            }
+        }
+
+        Set<Long> allWineIds = new LinkedHashSet<>(cjLogByWine.keySet());
+        takeLogs.forEach(l -> allWineIds.add(l.getWineId()));
+        effUndoLogs.forEach(l -> { if (l.getWineId() != null) allWineIds.add(l.getWineId()); });
+        if (allWineIds.isEmpty()) {
+            return;
+        }
+        Map<Long, BarWineDO> wineMap = wineMapper.selectBatchIds(allWineIds).stream()
+                .collect(Collectors.toMap(BarWineDO::getId, w -> w, (a, b) -> a));
+        Set<Long> prodIds = new HashSet<>();
+        wineMap.values().stream().map(BarWineDO::getProductId).filter(Objects::nonNull).forEach(prodIds::add);
+        takeLogs.stream().map(BarWineLogDO::getProductIdSnap).filter(Objects::nonNull).forEach(prodIds::add);
+        effUndoLogs.stream().map(BarWineLogDO::getProductIdSnap).filter(Objects::nonNull).forEach(prodIds::add);
+        Set<Long> managedProdIds = prodIds.isEmpty() ? Set.of()
+                : productMapper.selectBatchIds(prodIds).stream()
+                .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                .map(BarProductDO::getId).collect(Collectors.toSet());
+
+        // A) CJ：排除升级前实时 CJW:<wineId>，成功规划的 wineId 加入 postedCjWineIdsInRun 供同日/后续 QJ 核验对称
+        if (!cjLogByWine.isEmpty() && !managedProdIds.isEmpty()) {
+            List<String> cjwKeys = cjLogByWine.keySet().stream().map(id -> "CJW:" + id).toList();
+            Set<String> postedCjw = docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                            .select(BarStockDocDO::getRequestId)
+                            .in(BarStockDocDO::getRequestId, cjwKeys))
+                    .stream().map(BarStockDocDO::getRequestId).filter(Objects::nonNull)
+                    .map(s -> s.toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+            for (Map.Entry<Long, Long> entry : cjLogByWine.entrySet()) {
+                Long wid = entry.getKey();
+                if (postedCjw.contains("CJW:" + wid)) continue;
+                BarWineDO w = wineMap.get(wid);
+                if (w == null || w.getProductId() == null || !managedProdIds.contains(w.getProductId())) continue;
+                if (!Boolean.TRUE.equals(w.getAutoStockIn())) continue;
+                if (!Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)
+                        && !Objects.equals(w.getStatus(), BarWineDO.STATUS_TAKEN)) {
+                    continue;
+                }
+                cjQty.merge(w.getProductId(), 1L, Long::sum);
+                postedCjWineIdsInRun.add(wid);
+                if (entry.getValue() != null) cjLogIds.add(entry.getValue());
+            }
+        }
+
+        // B) QJ：排除升级前实时 QJ:<rid>，且严格核验该瓶已真实入账 CJ（杜绝开关切换/旧开关 OR 导致的漏入虚扣）
+        if (!takeLogs.isEmpty() && !managedProdIds.isEmpty()) {
+            Set<String> legacyQjKeys = new HashSet<>();
+            Set<Long> takeWineIds = new HashSet<>();
+            for (BarWineLogDO tl : takeLogs) {
+                collectLegacyQjKeys(tl.getRequestId(), legacyQjKeys);
+                if (tl.getWineId() != null) takeWineIds.add(tl.getWineId());
+            }
+            Set<String> postedQj = legacyQjKeys.isEmpty() ? Set.of()
+                    : docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                            .select(BarStockDocDO::getRequestId)
+                            .in(BarStockDocDO::getRequestId, legacyQjKeys))
+                    .stream().map(BarStockDocDO::getRequestId).filter(Objects::nonNull)
+                    .map(s -> s.toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+            Set<Long> cjProvenWineIds = resolveCjProvenWineIds(takeWineIds, postedCjWineIdsInRun);
+            for (BarWineLogDO tl : takeLogs) {
+                if (isLegacyQjPosted(tl.getRequestId(), postedQj)) {
+                    if (tl.getId() != null) skippedWineLogIds.add(tl.getId());
+                    continue;
+                }
+                BarWineDO w = wineMap.get(tl.getWineId());
+                Long pid = tl.getProductIdSnap() != null ? tl.getProductIdSnap() : (w != null ? w.getProductId() : null);
+                if (w == null || pid == null || !managedProdIds.contains(pid)) continue;
+                if (!Boolean.TRUE.equals(w.getAutoStockIn()) || !cjProvenWineIds.contains(tl.getWineId())) {
+                    if (tl.getId() != null) skippedWineLogIds.add(tl.getId());
+                    continue;
+                }
+                qjQty.merge(pid, 1L, Long::sum);
+                if (tl.getId() != null) qjLogIds.add(tl.getId());
+            }
+        }
+
+        // C) 跨日 UQJ：优先按 ref_take_log_id 精确匹配原取酒日志，并以 product_id_snap 还原商品 ID（防改酒款错冲），
+        //    严格以 stock_doc_id > 0 或历史实时 QJ: 证明已真实扣减，未扣减的撤取标 0L 保持索引常小
+        if (!effUndoLogs.isEmpty()) {
+            Set<Long> undoWineIds = effUndoLogs.stream().map(BarWineLogDO::getWineId).filter(Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, List<BarWineLogDO>> undoneTakesByWine = wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                            .in(BarWineLogDO::getWineId, undoWineIds)
+                            .eq(BarWineLogDO::getType, BarWineLogDO.TYPE_TAKE)
+                            .isNotNull(BarWineLogDO::getUndoneAt)
+                            .orderByDesc(BarWineLogDO::getId))
+                    .stream().collect(Collectors.groupingBy(BarWineLogDO::getWineId));
+            Map<Long, BarWineLogDO> undoneTakeById = new HashMap<>();
+            undoneTakesByWine.values().forEach(list -> list.forEach(t -> {
+                if (t.getId() != null) undoneTakeById.put(t.getId(), t);
+            }));
+            // 补充可能来自 matched.productIdSnap 的管控商品判断
+            Set<Long> extraPids = undoneTakeById.values().stream()
+                    .map(BarWineLogDO::getProductIdSnap)
+                    .filter(p -> p != null && !prodIds.contains(p))
+                    .collect(Collectors.toSet());
+            if (!extraPids.isEmpty()) {
+                Set<Long> mergedManaged = new HashSet<>(managedProdIds);
+                productMapper.selectBatchIds(extraPids).stream()
+                        .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                        .map(BarProductDO::getId).forEach(mergedManaged::add);
+                managedProdIds = mergedManaged;
+            }
+
+            Set<Long> matchedTakeIds = new HashSet<>();
+            for (BarWineLogDO ul : effUndoLogs) {
+                BarWineDO w = wineMap.get(ul.getWineId());
+                if (w == null) {
+                    if (ul.getId() != null) { skippedWineLogIds.add(ul.getId()); claimedUqjLogIds.add(ul.getId()); }
+                    continue;
+                }
+                BarWineLogDO matched = null;
+                if (ul.getRefTakeLogId() != null) {
+                    BarWineLogDO exact = undoneTakeById.get(ul.getRefTakeLogId());
+                    if (exact != null && !matchedTakeIds.contains(exact.getId())) {
+                        matched = exact;
+                    }
+                }
+                if (matched == null) {
+                    List<BarWineLogDO> cands = undoneTakesByWine.getOrDefault(ul.getWineId(), List.of());
+                    matched = cands.stream()
+                            .filter(t -> t.getId() != null && !matchedTakeIds.contains(t.getId())
+                                    && ul.getId() != null && t.getId() < ul.getId()
+                                    && Objects.equals(t.getUndoneAt(), ul.getOperatedAt()))
+                            .findFirst()
+                            .orElseGet(() -> cands.stream()
+                                    .filter(t -> t.getId() != null && !matchedTakeIds.contains(t.getId())
+                                            && ul.getId() != null && t.getId() < ul.getId())
+                                    .findFirst().orElse(null));
+                }
+                if (matched == null) {
+                    if (ul.getId() != null) { skippedWineLogIds.add(ul.getId()); claimedUqjLogIds.add(ul.getId()); }
+                    continue;
+                }
+                matchedTakeIds.add(matched.getId());
+                if (matched.getBizDate() == null || matched.getBizDate().isAfter(bizDate)) {
+                    continue;
+                }
+                Long pid = ul.getProductIdSnap() != null ? ul.getProductIdSnap()
+                        : (matched.getProductIdSnap() != null ? matched.getProductIdSnap() : w.getProductId());
+                boolean breakSeal = matched.getRemainBefore() != null && matched.getRemainBefore() >= 100
+                        && matched.getRemainAfter() != null && matched.getRemainAfter() < 100;
+                if (pid == null || !managedProdIds.contains(pid) || !breakSeal
+                        || findDocByRequestId("UQJ:" + matched.getId()) != null) {
+                    if (ul.getId() != null) { skippedWineLogIds.add(ul.getId()); claimedUqjLogIds.add(ul.getId()); }
+                    continue;
+                }
+                boolean prevDeducted = matched.getStockDocId() != null && matched.getStockDocId() > 0L;
+                if (!prevDeducted && StrUtil.isNotBlank(matched.getRequestId())) {
+                    Set<String> ks = new HashSet<>();
+                    collectLegacyQjKeys(matched.getRequestId(), ks);
+                    for (String k : ks) {
+                        if (findDocByRequestId(k) != null) {
+                            prevDeducted = true;
+                            break;
+                        }
+                    }
+                }
+                if (prevDeducted) {
+                    uqjIn.merge(pid, 1L, Long::sum);
+                    if (ul.getId() != null) {
+                        uqjLogIds.add(ul.getId());
+                        claimedUqjLogIds.add(ul.getId());
+                    }
+                } else {
+                    if (ul.getId() != null) {
+                        skippedWineLogIds.add(ul.getId());
+                        claimedUqjLogIds.add(ul.getId());
+                    }
+                }
+            }
+        }
+    }
+
+    /** 1.6.0 L3（Helium P1-1 / Carbon P0-3）：核验指定酒瓶集合是否已真实入账 CJ（本轮规划 / stock_doc_id>0 / 历史 CJW:<id> / 旧班次 CJ） */
+    private Set<Long> resolveCjProvenWineIds(Set<Long> wineIds, Set<Long> postedCjWineIdsInRun) {
+        Set<Long> proven = new HashSet<>();
+        if (wineIds == null || wineIds.isEmpty()) return proven;
+        Set<Long> needCheck = new HashSet<>();
+        for (Long wid : wineIds) {
+            if (postedCjWineIdsInRun.contains(wid)) proven.add(wid);
+            else needCheck.add(wid);
+        }
+        if (needCheck.isEmpty()) return proven;
+
+        // 1) 已通过新版 EOD:CJ 落账（bar_wine_log.stock_doc_id > 0）
+        List<BarWineLogDO> storeOrAuditLogs = wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                .in(BarWineLogDO::getWineId, needCheck)
+                .in(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE, BarWineLogDO.TYPE_EDIT));
+        Set<Long> candShiftIds = new HashSet<>();
+        Map<Long, Set<Long>> shiftIdsByWine = new HashMap<>();
+        for (BarWineLogDO lg : storeOrAuditLogs) {
+            if (lg == null || lg.getWineId() == null) continue;
+            boolean isDirectStore = Objects.equals(lg.getType(), BarWineLogDO.TYPE_STORE)
+                    && (lg.getNote() == null || !"待入库审核".equals(lg.getNote()));
+            boolean isAuditPass = Objects.equals(lg.getType(), BarWineLogDO.TYPE_EDIT)
+                    && StrUtil.startWith(lg.getNote(), "入库审核通过");
+            if (!isDirectStore && !isAuditPass) continue;
+            if (lg.getStockDocId() != null && lg.getStockDocId() > 0L) {
+                proven.add(lg.getWineId());
+            } else if (lg.getShiftId() != null) {
+                candShiftIds.add(lg.getShiftId());
+                shiftIdsByWine.computeIfAbsent(lg.getWineId(), k -> new HashSet<>()).add(lg.getShiftId());
+            }
+        }
+        needCheck.removeAll(proven);
+        if (needCheck.isEmpty()) return proven;
+
+        // 2) 升级前实时 CJW:<wineId>
+        List<String> cjwKeys = needCheck.stream().map(id -> "CJW:" + id).toList();
+        Set<String> foundCjw = docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                        .select(BarStockDocDO::getRequestId)
+                        .in(BarStockDocDO::getRequestId, cjwKeys))
+                .stream().map(BarStockDocDO::getRequestId).filter(Objects::nonNull)
+                .map(s -> s.toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+        for (Long wid : new ArrayList<>(needCheck)) {
+            if (foundCjw.contains("CJW:" + wid)) {
+                proven.add(wid);
+                needCheck.remove(wid);
+            }
+        }
+        if (needCheck.isEmpty() || candShiftIds.isEmpty()) return proven;
+
+        // 3) 升级前旧版班次 CJ
+        Set<Long> shiftWithCj = docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                        .select(BarStockDocDO::getShiftId)
+                        .in(BarStockDocDO::getShiftId, candShiftIds)
+                        .eq(BarStockDocDO::getDocType, BarStockDocDO.TYPE_CJ))
+                .stream().map(BarStockDocDO::getShiftId).filter(Objects::nonNull).collect(Collectors.toSet());
+        for (Long wid : needCheck) {
+            for (Long sid : shiftIdsByWine.getOrDefault(wid, Set.of())) {
+                if (shiftWithCj.contains(sid)) {
+                    proven.add(wid);
+                    break;
+                }
+            }
+        }
+        return proven;
+    }
+
+    private static void collectLegacyQjKeys(String wineLogRid, Set<String> out) {
+        if (StrUtil.isBlank(wineLogRid)) return;
+        String clean = wineLogRid.trim();
+        out.add(legacyQjKeyOf(clean));
+        int lastColon = clean.lastIndexOf(':');
+        if (lastColon > 0 && clean.substring(lastColon + 1).matches("\\d+")) {
+            out.add(legacyQjKeyOf(clean.substring(0, lastColon)));
+        }
+    }
+
+    private static boolean isLegacyQjPosted(String wineLogRid, Set<String> postedQj) {
+        if (postedQj.isEmpty() || StrUtil.isBlank(wineLogRid)) return false;
+        Set<String> ks = new HashSet<>();
+        collectLegacyQjKeys(wineLogRid, ks);
+        for (String k : ks) {
+            if (postedQj.contains(k.toUpperCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    private static String legacyQjKeyOf(String clean) {
+        return "QJ:" + (clean.length() <= 30 ? clean : cn.hutool.crypto.digest.DigestUtil.sha256Hex(clean).substring(0, 24));
     }
 
     /**
@@ -1384,6 +2039,13 @@ public class BarStockService {
     public AutoDocResult createAndApproveAutoDocWithFlagInTx(String docType, int direction, Long warehouseId, Long shiftId,
                                                              Map<Long, Long> qtyByProd, Map<Long, BarProductDO> prodMap,
                                                              String remark, String requestId) {
+        return createAndApproveAutoDocWithFlagInTx(docType, direction, warehouseId, shiftId, qtyByProd, prodMap, remark, requestId, null);
+    }
+
+    /** 1.6.0 #16：支持显式指定归属营业日 overrideBizDate，确保日结/补日结统一单据的 biz_date 与单号前缀精确落在该营业日 */
+    public AutoDocResult createAndApproveAutoDocWithFlagInTx(String docType, int direction, Long warehouseId, Long shiftId,
+                                                             Map<Long, Long> qtyByProd, Map<Long, BarProductDO> prodMap,
+                                                             String remark, String requestId, LocalDate overrideBizDate) {
         if (qtyByProd == null || qtyByProd.isEmpty()) return null;
         if (shiftId != null) {
             BarStockDocDO existed = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
@@ -1406,7 +2068,7 @@ public class BarStockService {
         Long whId = resolveWarehouseId(warehouseId);
         if (whId == null) return null;
         InsertDocRes ins = insertDocWithUniqueNo(docType, direction, whId, null, null, shiftId,
-                0L, remark, normRid, BarStockDocDO.STATUS_APPROVED);
+                0L, remark, normRid, BarStockDocDO.STATUS_APPROVED, null, overrideBizDate);
         if (ins.existed()) {
             // Helium P1-10 & 二轮 P1-1：并发撞唯一键时强校验 docType 一致，防止复用他类单据 requestId 静默误返！
             if (!docType.equals(ins.doc().getDocType())) {
@@ -1644,10 +2306,15 @@ public class BarStockService {
     private InsertDocRes insertDocWithUniqueNo(String docType, int direction, Long whId, Long supplierId, String supplierName,
                                                Long shiftId, long totalAmountFen, String remark, String requestId, int initStatus,
                                                LocalDateTime docTime) {
-        // 1.5.0 Slice 4（Carbon P1-2）：日结关班后生成的关联库存单（XS/CJ/HS/TL）必须归属该班次自身 bizDate，
-        // 避免 closeLockedInTx 先将班次置 STATUS_CLOSED 后 bizDayService.today() 丢失当班营业日
-        LocalDate bizDate = null;
-        if (shiftId != null) {
+        return insertDocWithUniqueNo(docType, direction, whId, supplierId, supplierName, shiftId, totalAmountFen, remark, requestId, initStatus, docTime, null);
+    }
+
+    private InsertDocRes insertDocWithUniqueNo(String docType, int direction, Long whId, Long supplierId, String supplierName,
+                                               Long shiftId, long totalAmountFen, String remark, String requestId, int initStatus,
+                                               LocalDateTime docTime, LocalDate overrideBizDate) {
+        // 1.5.0 Slice 4（Carbon P1-2）+ 1.6.0 #16：优先采用显式 overrideBizDate，其次取班次营业日，最后兜底 today()
+        LocalDate bizDate = overrideBizDate;
+        if (bizDate == null && shiftId != null) {
             BarShiftDO shift = shiftMapper.selectById(shiftId);
             if (shift != null) {
                 bizDate = BarBizDayService.bizDateOf(shift);
@@ -1661,14 +2328,18 @@ public class BarStockService {
         String prefix = docType + datePart;
         Long opId = SecurityFrameworkUtils.getLoginUserId();
 
-        // 1.1.4 P0-1：实时系统联动单据（XS:/RXS:/UQJ:/CJW:）使用含业务主键的确定性唯一单号，彻底避免高并发结账抢号与间隙锁死锁
+        // 1.1.4 P0-1 + 1.6.0 #16：系统联动单据使用确定性唯一单号，彻底避免高并发抢号与间隙锁死锁
         String deterministicDocNo = null;
         if (shiftId == null && requestId != null && isReservedAutoRequestId(requestId)) {
-            String safeSuffix = requestId.replaceAll("[^A-Za-z0-9]", "");
-            if (safeSuffix.length() > 18) {
-                safeSuffix = cn.hutool.crypto.digest.DigestUtil.md5Hex(requestId).substring(0, 14).toUpperCase(Locale.ROOT);
+            if (StrUtil.startWithIgnoreCase(requestId, "EOD:")) {
+                deterministicDocNo = StrUtil.startWithIgnoreCase(requestId, "EOD:UQJ:") ? (prefix + "EODUQJ") : (prefix + "EOD");
+            } else {
+                String safeSuffix = requestId.replaceAll("[^A-Za-z0-9]", "");
+                if (safeSuffix.length() > 18) {
+                    safeSuffix = cn.hutool.crypto.digest.DigestUtil.md5Hex(requestId).substring(0, 14).toUpperCase(Locale.ROOT);
+                }
+                deterministicDocNo = prefix + safeSuffix;
             }
-            deterministicDocNo = prefix + safeSuffix;
         }
         int baseSeq = 1;
         if (deterministicDocNo == null) {

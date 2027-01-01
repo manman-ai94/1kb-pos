@@ -92,19 +92,20 @@ test('① 按优惠送的酒昨天送、今天退：今天不说成"反结账冲
   assert.ok(d.lines.includes('优惠 13.60 元，退单 68 元。'), d.lines.join(' / '))
 })
 
-test('① 真的反结账冲回昨天的预设优惠：照旧写"反结账冲回优惠"', async () => {
+test('① 真的反结账冲回昨天的预设优惠：历史存量反结账照旧写"反结账冲回优惠"（且 v1.6.0 #17 在线拦截新发起历史反结）', async () => {
   await setModules(ctx.root, K, ['digest', 'promo'])
   const nine = ok(await post(K, '/bar/promo/create', { name: '招牌 9 折', type: RATE_PROMO, rate: 90 }), '建 9 折')
   const s1 = ok(await post(K, '/bar/shift/open', {}), '开班')
-  setShiftBizDate(K, s1, Y)
   const o = await order(K, st.K, [[st.K.p.gt, 2]])
   ok(await post(K, '/bar/promo/apply', { orderId: o, promoId: nine }), '用招牌 9 折')
-  ok(await pay(K, o, 12240), '昨天收齐')
+  ok(await pay(K, o, 12240), '收齐')
   ok(await post(K, '/bar/shift/close', { shiftId: s1, cashCounted: 12240 }), '交班')
-  // 今天反结账、取消 9 折、补收 13.60
+  // 先完成反结账、取消 9 折、补收 13.60，再将原班次与首结行移至昨日（模拟升级前存量跨日反结账数据校验简报渲染）
   ok(await post(K, '/bar/order/reopen', { orderId: o }), '反结账')
   ok(await post(K, '/bar/promo/remove', { orderId: o }), '取消 9 折')
   ok(await pay(K, o, 1360), '补收')
+  setShiftBizDate(K, s1, Y)
+  sql(`update bar_order_settle set biz_date = '${Y}' where tenant_id = ${K.tenantId} and order_id = ${o} and shift_id = ${s1}`)
   const d = await digest(K, T)
   const r = await report(K)
   assert.deepEqual([d.offAmount, cells(r)], [-1360, -1360])
@@ -113,15 +114,15 @@ test('① 真的反结账冲回昨天的预设优惠：照旧写"反结账冲回
 
 test('② 实收是负数：不写平均一单、不跟上周比，负号是"−"', async () => {
   await setModules(ctx.root, N, ['digest'])
-  // 昨天卖了一瓶 1,500（收款、结清挪到昨天）；上周同一天、比现在早 2 小时收过 10 元；今天卖了 10 元，又把昨天那瓶整瓶退了
+  // 上周同一天收过 10 元；今日先完成 1,500 退款后再将原收款与首结挪到昨日（模拟历史跨日退款存量数据校验负实收简报渲染）
   const big = await order(N, st.N, [[st.N.p.big, 1]])
   const bigPay = ok(await pay(N, big, 150000), '收 1,500')
-  moveSale(N, big, bigPay, Y, stamp(Date.now() - DAY))
   const lw = await order(N, st.N, [[st.N.p.ten, 1]])
   moveSale(N, lw, ok(await pay(N, lw, 1000), '收 10'), addDays(T, -7), stamp(Date.now() - 7 * DAY - 2 * HOUR))
   const small = await order(N, st.N, [[st.N.p.ten, 1]])
   ok(await pay(N, small, 1000), '今天收 10')
-  ok(await post(N, '/bar/pay/refund', { paymentId: bigPay, amount: 150000, reason: '客人不满意', prorate: true, requestId: rid() }), '今天把昨天那瓶整瓶退了')
+  ok(await post(N, '/bar/pay/refund', { paymentId: bigPay, amount: 150000, reason: '客人不满意', prorate: true, requestId: rid() }), '整瓶退款')
+  moveSale(N, big, bigPay, Y, stamp(Date.now() - DAY))
   const d = await digest(N, T)
   assert.deepEqual([d.income, d.orderCount], [-149000, 1])
   assert.equal(d.lines[0], '收了 −1,490 元，结了 1 单。')

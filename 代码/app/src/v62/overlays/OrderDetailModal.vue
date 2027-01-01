@@ -7,10 +7,11 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
-import { state as coreState, fmt, openOverlay, closeOverlay } from '../core'
+import { state as coreState, fmt, showToast, openOverlay, closeOverlay } from '../core'
 import { itemUnitQty } from '../fmt'
-import { live, fetchPayMethods, loadOrderDetailExtra, reopenClosedOrderFromDetail } from '../live'
+import { live, fetchPayMethods, loadOrderDetailExtra, reopenClosedOrderFromDetail, updateOrderAttributionNow, refreshStaff } from '../live'
 import { changeOrderChannel, reverseOrderInPlace } from '../logic/orders'
+import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
 const props = defineProps<{ oid: string; prevOverlay?: { name: string; props?: any } | null }>()
 const state = coreState as any
@@ -26,9 +27,16 @@ function goBackPrev() {
   closeOverlay()
 }
 
-const o = computed<any>(() => (state.orders || []).find((x: any) => x.id === props.oid))
+const o = computed<any>(() =>
+  (state.orders || []).find((x: any) => x.id === props.oid)
+  || (state.histOrders || []).find((x: any) => x.id === props.oid),
+)
+const isHistoricalOrder = computed<boolean>(() => !!(live.on && o.value && o.value.isCurrentBizDay === false))
+const canEditAttr = computed<boolean>(() =>
+  !!(o.value && !o.value.reversed && o.value.tag !== '没收定金' && (!live.on || o.value.canEditAttribution)),
+)
 const canSwitchChannel = computed(() => {
-  if (!o.value || o.value.reversed || (o.value._refunded > 0)) return false
+  if (!o.value || o.value.reversed || (o.value._refunded > 0) || isHistoricalOrder.value) return false
   if (o.value.tag === '签单' || o.value.tag === '签单已回' || o.value.tag === '签单已作废' || o.value.tag === '没收定金') return false
   if (live.on && !me.owner && !((me.perms as any) && (me.perms as any).canRefund)) return false
   // 1.6.0 #13：允许纯现金单、自定义线下单及多笔全线下单原位改渠道为现金或其他自定义方式（含扫码/会员卡/团购的仍严禁原位改）
@@ -37,7 +45,9 @@ const canSwitchChannel = computed(() => {
   return ms.length > 0 && ms.every((m) => m === 3 || m === 90)
 })
 const canRefundAll = computed(() =>
-  (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
+  !isHistoricalOrder.value
+  && (!live.on || (o.value && o.value.canRefundAll !== false))
+  && (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
   && (!live.on || totalRefundableYuan.value > 0 || hasCreditVoidLine.value || hasVoucherReleaseLine.value),
 )
 const channels = ref<{ k: string; l: string; id?: number }[]>([
@@ -147,10 +157,156 @@ const refundStep = ref<0 | 1 | 2>(0)
 const reopenAsk = ref(false)
 const submitting = ref(false)
 
+// 1.6.0 #17：点击订单修改营销归属与下单人（同步重算对应员工业绩与提成）
+const attrMode = ref<'' | 'staff' | 'orderedBy'>('')
+const attrQuery = ref('')
+const attrPickedId = ref<number | null>(null)
+const attrPickedName = ref('')
+const attrBatchId = ref<number | null>(null)
+const attrSaving = ref(false)
+
+const editableBatches = computed<any[]>(() =>
+  ((extra.value && extra.value.batches) || []).filter((b: any) => b && b.id > 0 && !b.selfOrder),
+)
+const canEditOrderedBy = computed<boolean>(() =>
+  canEditAttr.value && (!live.on || !!extra.value.loading || editableBatches.value.length > 0),
+)
+// 1.6.0 L3（Carbon P1-4 / Helium P2-6）：
+// 1) 改营销仅使用 state.staffOptions（含营销提成部门在职员工 + 自来客）；
+// 2) 改下单人对齐 TableDetailSheet 使用 state.promoterOptions（全店在职员工，含关闭营销提成部门的服务员/吧员）；
+// 3) 真机/live 模式下严禁回退字符串 state.staffList 伪造 idx+1 员工 ID！
+const attrStaffReady = computed<boolean>(() => {
+  if (!live.on) return true
+  if (attrMode.value === 'orderedBy') {
+    return (Array.isArray(state.promoterOptions) && state.promoterOptions.length > 0)
+      || (Array.isArray(state.staffOptions) && state.staffOptions.length > 0)
+  }
+  return Array.isArray(state.staffOptions) && state.staffOptions.length > 0
+})
+const attrChoices = computed<StaffChoice[]>(() => {
+  if (attrMode.value === 'orderedBy') {
+    const codeById: Record<number, string> = {}
+    const baseStaff: any[] = Array.isArray(state.staffOptions) ? state.staffOptions : []
+    baseStaff.forEach((s: any) => {
+      if (s && s.id && s.code) codeById[Number(s.id)] = String(s.code)
+    })
+    const rawPromoters: any[] = Array.isArray(state.promoterOptions) && state.promoterOptions.length
+      ? state.promoterOptions
+      : baseStaff
+    const merged = rawPromoters
+      .filter((s: any) => s && Number(s.id) > 0 && String(s.name || '').trim())
+      .map((s: any, idx: number) => ({
+        id: Number(s.id),
+        name: String(s.name || '').trim(),
+        code: s.code ? String(s.code) : (codeById[Number(s.id)] || String(idx + 1).padStart(3, '0')),
+      }))
+    const fallbackNames = live.on ? [] : (state.staffList || [])
+    const base = buildStaffChoices(merged, fallbackNames).filter((c) => !c.isWalkIn && (!live.on || c.id > 0))
+    return filterStaffChoices(base, attrQuery.value)
+  }
+  const staffRaw: any[] = (Array.isArray(state.staffOptions) ? state.staffOptions : [])
+    .filter((s: any) => s && Number(s.id) > 0 && String(s.name || '').trim())
+  const fallbackNames = live.on ? [] : (state.staffList || [])
+  const base = buildStaffChoices(staffRaw, fallbackNames).filter((c) => c.isWalkIn || !live.on || c.id > 0)
+  return filterStaffChoices(base, attrQuery.value)
+})
+
+function openAttrEditor(mode: 'staff' | 'orderedBy') {
+  if (!canEditAttr.value || !o.value) return
+  if (mode === 'orderedBy' && !canEditOrderedBy.value) return
+  if (live.on && (!(state.staffOptions && state.staffOptions.length) || !(state.promoterOptions && state.promoterOptions.length))) {
+    refreshStaff().catch(() => {})
+  }
+  attrMode.value = mode
+  attrQuery.value = ''
+  attrBatchId.value = null
+  if (mode === 'staff') {
+    attrPickedId.value = o.value.staffId != null ? Number(o.value.staffId) : null
+    attrPickedName.value = marketingName.value || '自来客'
+  } else {
+    if (o.value.openedBy != null) {
+      attrPickedId.value = Number(o.value.openedBy)
+      attrPickedName.value = o.value.staff || ''
+    } else if (editableBatches.value.length === 1 && editableBatches.value[0].orderedById) {
+      attrPickedId.value = Number(editableBatches.value[0].orderedById)
+      attrPickedName.value = editableBatches.value[0].orderedBy || ''
+    } else {
+      attrPickedId.value = null
+      attrPickedName.value = o.value.staff || ''
+    }
+  }
+}
+
+function selectAttrBatch(bid: number | null) {
+  attrBatchId.value = bid
+  if (bid != null) {
+    const hit = editableBatches.value.find((b: any) => Number(b.id) === Number(bid))
+    if (hit && hit.orderedById) {
+      attrPickedId.value = Number(hit.orderedById)
+      attrPickedName.value = hit.orderedBy || ''
+    }
+  } else if (o.value) {
+    attrPickedId.value = o.value.openedBy != null ? Number(o.value.openedBy) : null
+    attrPickedName.value = o.value.staff || ''
+  }
+}
+
+function onAttrSearchInput(e: any) {
+  attrQuery.value = String((e && e.detail && e.detail.value) || '')
+}
+
+function pickAttrChoice(c: StaffChoice) {
+  if (c.isWalkIn) {
+    attrPickedId.value = null
+    attrPickedName.value = '自来客'
+  } else {
+    attrPickedId.value = c.id > 0 ? c.id : null
+    attrPickedName.value = c.name
+  }
+}
+
+function isAttrChoiceSelected(c: StaffChoice): boolean {
+  if (c.isWalkIn) return attrPickedId.value == null
+  if (attrPickedId.value != null && c.id > 0) return Number(c.id) === Number(attrPickedId.value)
+  return !!attrPickedName.value && c.name === attrPickedName.value
+}
+
+async function saveAttrEdit() {
+  if (!o.value || !attrMode.value || attrSaving.value || !attrStaffReady.value) return
+  if (attrMode.value === 'orderedBy') {
+    if (live.on && !(attrPickedId.value && attrPickedId.value > 0)) {
+      return showToast('请选择新的下单人', true)
+    }
+    if (!live.on && !attrPickedName.value) {
+      return showToast('请选择新的下单人', true)
+    }
+  }
+  attrSaving.value = true
+  try {
+    if (live.on) {
+      const ok = await updateOrderAttributionNow(o.value.id, attrMode.value === 'staff'
+        ? { updateStaff: true, staffId: attrPickedId.value }
+        : { updateOrderedBy: true, orderedBy: attrPickedId.value, batchId: attrBatchId.value })
+      if (ok) attrMode.value = ''
+    } else {
+      if (attrMode.value === 'staff') {
+        o.value.marketing = attrPickedName.value === '自来客' ? '' : attrPickedName.value
+      } else {
+        o.value.staff = attrPickedName.value
+      }
+      showToast('演示模式：已更新归属并同步业绩')
+      attrMode.value = ''
+    }
+  } finally {
+    attrSaving.value = false
+  }
+}
+
 watch(() => props.oid, (v) => {
   tab.value = 0
   refundStep.value = 0
   reopenAsk.value = false
+  attrMode.value = ''
   switchPanelOpen.value = false
   pickedPayId.value = 0
   offlinePayments.value = []
@@ -396,12 +552,28 @@ async function confirmRefundAllFinal() {
             <text v-else-if="o.tag" class="od-pill-silver">{{ o.tag }}</text>
           </view>
           <view class="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <text class="od-meta-pill">营销：{{ marketingName }}</text>
+            <view
+              class="od-meta-pill"
+              :class="canEditAttr ? 'od-meta-editable' : ''"
+              data-qa="od-edit-staff-btn"
+              @click="canEditAttr && openAttrEditor('staff')"
+            >
+              <text>营销：{{ marketingName }}</text>
+              <text v-if="canEditAttr" class="od-edit-tag">改</text>
+            </view>
             <text class="od-meta-pill">支付：{{ o.pay }}</text>
-            <text class="od-meta-pill">下单：{{ o.staff || '—' }}</text>
+            <view
+              class="od-meta-pill"
+              :class="canEditOrderedBy ? 'od-meta-editable' : ''"
+              data-qa="od-edit-orderedby-btn"
+              @click="canEditOrderedBy && openAttrEditor('orderedBy')"
+            >
+              <text>下单：{{ o.staff || '—' }}</text>
+              <text v-if="canEditOrderedBy" class="od-edit-tag">改</text>
+            </view>
           </view>
           <view class="text-[10px] text-[#7D8498] font-mono-num">
-            下单 {{ o.openedTime || o.time }} · 结清 {{ o.time }}
+            {{ o.bizDate ? ('营业日 ' + o.bizDate + ' · ') : '' }}下单 {{ o.openedTime || o.time }} · 结清 {{ o.time }}
           </view>
         </view>
       </view>
@@ -537,19 +709,87 @@ async function confirmRefundAllFinal() {
               </view>
             </view>
 
-            <!-- 1.0.2 #6 复台 + 原位全退冲回 -->
+            <!-- 1.0.2 #6 & 1.6.0 #17：复台/反结账 + 整单退款（历史营业日硬禁反结与全退，支持点击上方营销/下单人改归属） -->
             <view v-if="!o.reversed" class="space-y-2" style="padding-top:2px;">
-              <view v-if="live.on && o.canReopenTable" class="as-btn w-full py-2.5 rounded-full od-btn-reopen text-xs font-semibold text-center" data-qa="od-reopen-btn" @click="reopenAsk = true">反结账</view>
-              <view v-else-if="live.on && o.reopenBlockReason" class="text-center text-[10.5px]" style="color:#6E7588;">不可反结账：{{ o.reopenBlockReason }}</view>
+              <view v-if="live.on && o.canReopenTable && !isHistoricalOrder" class="as-btn w-full py-2.5 rounded-full od-btn-reopen text-xs font-semibold text-center" data-qa="od-reopen-btn" @click="reopenAsk = true">反结账</view>
+              <view v-else-if="live.on && (o.reopenBlockReason || isHistoricalOrder)" class="text-center text-[10.5px]" style="color:#6E7588;" data-qa="od-reopen-blocked">不可反结账：{{ o.reopenBlockReason || '历史营业日订单不可反结账' }}</view>
 
               <view v-if="canRefundAll" class="as-btn w-full py-3 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-xs font-medium text-center" data-qa="od-refund-all-btn" @click="refundStep = 1">
                 整单退款
               </view>
+              <view v-else-if="live.on && (o.refundBlockReason || isHistoricalOrder)" class="text-center text-[10.5px]" style="color:#6E7588;" data-qa="od-refund-blocked">不可整单退款：{{ o.refundBlockReason || '历史营业日订单不可整单退款' }}</view>
             </view>
             <view v-else class="text-center text-xs text-[#E06478]">该单已全退，已记入风控日志</view>
           </template>
         </view>
       </scroll-view>
+    </view>
+
+    <!-- 1.6.0 #17：修改营销归属 / 下单人弹层（保存后联动重算员工业绩与提成） -->
+    <view v-if="attrMode" class="od-pop-mask" data-qa="od-attr-modal">
+      <view class="od-pop-bg" @touchmove.stop.prevent @click="attrMode = ''"></view>
+      <view class="od-pop-box">
+        <view class="text-sm font-semibold text-[#F4F6FA]">{{ attrMode === 'staff' ? '修改订单营销归属' : '修改订单下单人' }}</view>
+        <view class="text-[11px] text-[#9DA4B8]">
+          {{ attrMode === 'staff' ? '修改后将同步重算对应员工该营业日及月度的营销业绩与提成，不影响实收金额。' : '修改后将同步重算对应员工的点单业绩与单品提成，不影响整单营销归属与实收。' }}
+        </view>
+        <view v-if="attrMode === 'orderedBy' && editableBatches.length > 1" class="space-y-1">
+          <view class="text-[10.5px] text-[#7D8498]">适用轮次</view>
+          <view class="flex flex-wrap gap-1.5">
+            <view
+              class="px-2.5 py-1 rounded-full text-[10.5px]"
+              :class="attrBatchId == null ? 'od-pill-red' : 'od-pill-silver'"
+              @click="selectAttrBatch(null)"
+            >整单全部批次</view>
+            <view
+              v-for="b in editableBatches"
+              :key="'ab-' + b.id"
+              class="px-2.5 py-1 rounded-full text-[10.5px] font-mono-num"
+              :class="attrBatchId === b.id ? 'od-pill-red' : 'od-pill-silver'"
+              @click="selectAttrBatch(b.id)"
+            >第{{ b.batchNo }}轮 · {{ b.orderedBy || '—' }}</view>
+          </view>
+        </view>
+        <input
+          :value="attrQuery"
+          placeholder="输入工号 / 姓名 / 首拼筛选员工"
+          placeholder-style="color:#6E7588;"
+          class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F4F6FA] font-mono-num"
+          data-qa="od-attr-search"
+          @input="onAttrSearchInput"
+        />
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:210px;">
+          <view class="space-y-1">
+            <view v-if="!attrStaffReady" class="py-4 text-center text-[11px] text-[#8E95A8]">员工列表加载中，请稍候…</view>
+            <view v-else-if="attrChoices.length === 0" class="py-4 text-center text-[11px] text-[#6A6E80]">未匹配到在职员工</view>
+            <view
+              v-for="c in attrChoices"
+              :key="'ac-' + c.code + '-' + c.id + '-' + c.name"
+              class="od-attr-item"
+              :class="isAttrChoiceSelected(c) ? 'od-attr-item-on' : ''"
+              :data-qa="'od-attr-opt-' + (c.isWalkIn ? 'walkin' : c.id)"
+              @click="pickAttrChoice(c)"
+            >
+              <view class="flex items-center gap-2 min-w-0">
+                <text class="font-mono-num text-[10.5px] text-[#8E95A8] shrink-0">{{ c.code }}</text>
+                <text class="text-xs text-[#F4F6FA] truncate">{{ c.isWalkIn ? '自来客（无营销）' : c.name }}</text>
+              </view>
+              <text class="text-[10px] font-mono-num shrink-0" :style="isAttrChoiceSelected(c) ? 'color:#FF8DA3;font-weight:600;' : 'color:#6E7588;'">
+                {{ isAttrChoiceSelected(c) ? '已选' : c.py.toUpperCase() }}
+              </text>
+            </view>
+          </view>
+        </scroll-view>
+        <view class="grid grid-cols-2 gap-2.5 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="attrMode = ''">取消</view>
+          <view
+            class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center"
+            :class="(attrSaving || !attrStaffReady) ? 'opacity-50' : ''"
+            data-qa="od-attr-save"
+            @click="saveAttrEdit()"
+          >{{ attrSaving ? '保存中…' : '保存并重算业绩' }}</view>
+        </view>
+      </view>
     </view>
 
     <!-- 复台确认弹窗 -->
@@ -619,11 +859,40 @@ async function confirmRefundAllFinal() {
 
 <style scoped>
 .od-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   border: 0.5px solid rgba(255, 255, 255, 0.09);
   color: #CFD6E6;
+}
+.od-meta-editable {
+  border-color: rgba(224, 100, 120, 0.36);
+  background: rgba(196, 37, 61, 0.10);
+}
+.od-edit-tag {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(196, 37, 61, 0.28);
+  color: #FF8DA3;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.od-attr-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 0.5px solid rgba(255, 255, 255, 0.06);
+}
+.od-attr-item-on {
+  background: rgba(196, 37, 61, 0.18);
+  border-color: rgba(224, 100, 120, 0.45);
 }
 .od-pill-red {
   padding: 2px 6px;

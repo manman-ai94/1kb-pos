@@ -372,6 +372,48 @@ public class BarWineRecycleService {
         return new BarStockService.DocActionResult(doc.getId(), doc.getDocNo(), doc.getStatus());
     }
 
+    public record PreparedRecycleStockIn(List<BarWineRecycleItemDO> items, Map<Long, Long> qtyByProd,
+                                         Map<Long, BarProductDO> prodMap) {}
+
+    /**
+     * 1.6.0 #16：日结统一入库第一阶段 —— 严格先锁 bar_wine_recycle(id ASC) -> bar_wine_recycle_item(id ASC)
+     * 并汇总剩余已审未入库明细（此时尚未锁 bar_stock_balance，供 BarStockService 合并全单商品一次性 product_id ASC 预锁防 AB-BA 死锁）。
+     */
+    public PreparedRecycleStockIn prepareRemainingForDailyCloseInTx() {
+        List<BarWineRecycleDO> approved = recycleMapper.selectList(
+                new LambdaQueryWrapperX<BarWineRecycleDO>()
+                        .eq(BarWineRecycleDO::getStatus, BarWineRecycleDO.STATUS_APPROVED)
+                        .orderByAsc(BarWineRecycleDO::getId)
+                        .last("FOR UPDATE"));
+        if (approved.isEmpty()) return null;
+        Set<Long> recIds = approved.stream()
+                .filter(r -> Objects.equals(r.getStatus(), BarWineRecycleDO.STATUS_APPROVED))
+                .map(BarWineRecycleDO::getId).collect(Collectors.toCollection(LinkedHashSet::new));
+        if (recIds.isEmpty()) return null;
+        List<BarWineRecycleItemDO> unstocked = recycleItemMapper.selectList(
+                new LambdaQueryWrapperX<BarWineRecycleItemDO>()
+                        .in(BarWineRecycleItemDO::getRecycleId, recIds)
+                        .isNull(BarWineRecycleItemDO::getInDocId)
+                        .orderByAsc(BarWineRecycleItemDO::getId)
+                        .last("FOR UPDATE"));
+        if (unstocked.isEmpty()) return null;
+        Map<Long, Long> qtyByProd = new TreeMap<>();
+        for (BarWineRecycleItemDO it : unstocked) {
+            if (it.getQty() != null && it.getQty() > 0 && it.getProductId() != null) {
+                qtyByProd.merge(it.getProductId(), (long) it.getQty(), Long::sum);
+            }
+        }
+        if (qtyByProd.isEmpty()) return null;
+        Map<Long, BarProductDO> prodMap = productMapper.selectBatchIds(qtyByProd.keySet()).stream()
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        return new PreparedRecycleStockIn(unstocked, qtyByProd, prodMap);
+    }
+
+    /** 1.6.0 #16：日结 HS 入库单新建成功后回填明细 in_doc_id */
+    public void stampInDocIdInTx(List<BarWineRecycleItemDO> items, Long docId, String docNo) {
+        stampInDocId(items, docId, docNo);
+    }
+
     /** 方式②：收银员日结时自动汇总剩余已审未入库回收明细生成 HS 入库单（Helium P0-3/P0-4：当前读 FOR UPDATE 锁父表复核 status==APPROVED） */
     public BarStockDocDO stockInRemainingForShiftInTx(Long shiftId) {
         // FOR UPDATE 当前读穿透 RR ReadView，二次核验仅处理真实仍处于 STATUS_APPROVED 的父单！

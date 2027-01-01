@@ -9,8 +9,8 @@ import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { openOrderDetailModal } from '../logic/orders'
 import { startCheckout } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, pinyinInitials, type StaffChoice } from '../logic/staffSearch'
-import { live as liveMode, refreshOrders, refreshTables, refreshStaff, startQuickCheckout } from '../live'
-import { me } from '@/utils/session'
+import { live as liveMode, refreshOrders, refreshOrdersForDate, refreshTables, refreshStaff, startQuickCheckout } from '../live'
+import { me, bizToday } from '@/utils/session'
 
 const hideOrderAmount = computed(() => !!(liveMode.on && me.perms && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
 const qrOnlyStaff = computed(() => !!(liveMode.on && me.perms && !me.perms.owner && me.perms.extPerms && (me.perms.extPerms.hideOrderAmount || me.perms.extPerms.tableCheckout === false)))
@@ -27,6 +27,57 @@ const marketingQuery = ref('')
 const showMarketingDrop = ref(false)
 /** asc = 按下单顺序正序（先下单在前），desc = 最新下单在前 */
 const sortDir = ref<'asc' | 'desc'>('asc')
+
+// 1.6.0 #16：营业日筛选（默认当前营业日，支持快捷切换与日期选择器回溯 90 天）
+function shiftDateStr(baseStr: string, deltaDays: number): string {
+  const m = String(baseStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return baseStr
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays))
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${dt.getUTCFullYear()}-${p(dt.getUTCMonth() + 1)}-${p(dt.getUTCDate())}`
+}
+const currentBizDate = computed<string>(() => (liveMode.on && me.bizDate ? me.bizDate : bizToday()))
+const yestBizDate = computed<string>(() => shiftDateStr(currentBizDate.value, -1))
+const prev2BizDate = computed<string>(() => shiftDateStr(currentBizDate.value, -2))
+const minBizDate = computed<string>(() => shiftDateStr(currentBizDate.value, -90))
+const fBizDate = ref<string>(currentBizDate.value)
+const isHistoricalDay = computed<boolean>(() => !!fBizDate.value && fBizDate.value !== currentBizDate.value)
+const isCustomBizDate = computed<boolean>(() =>
+  !!fBizDate.value
+  && fBizDate.value !== currentBizDate.value
+  && fBizDate.value !== yestBizDate.value
+  && fBizDate.value !== prev2BizDate.value,
+)
+const histLoading = computed<boolean>(() => !!(isHistoricalDay.value && state.histOrdersLoading))
+watch(currentBizDate, (nextCur, prevCur) => {
+  if (!fBizDate.value || fBizDate.value === prevCur) {
+    fBizDate.value = nextCur
+    state.histOrdersBizDate = ''
+    if (liveMode.on) {
+      refreshOrders().catch(() => {})
+    }
+  }
+})
+function selectBizDate(dateStr: string) {
+  const clean = String(dateStr || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return
+  const clamped = clean > currentBizDate.value ? currentBizDate.value : (clean < minBizDate.value ? minBizDate.value : clean)
+  fBizDate.value = clamped
+  const isToday = clamped === currentBizDate.value
+  if (!isToday && fPay.value === 'unpaid') fPay.value = ''
+  if (liveMode.on) {
+    if (isToday) {
+      state.histOrdersBizDate = ''
+      refreshOrders().catch(() => {})
+    } else {
+      refreshOrdersForDate(clamped).catch(() => {})
+    }
+  }
+}
+function onBizDatePickerChange(ev: any) {
+  const picked = String((ev && ev.detail && ev.detail.value) || '').trim()
+  if (picked) selectBizDate(picked)
+}
 
 const PAY_OPTIONS = [
   { key: '', label: '全部方式' },
@@ -51,7 +102,7 @@ function parseClockOrder(hhmmStr: any): number {
   return hh * 60 + mm
 }
 
-const closedOrders = computed<any[]>(() => state.orders || [])
+const closedOrders = computed<any[]>(() => (isHistoricalDay.value ? (state.histOrders || []) : (state.orders || [])))
 const validOrders = computed(() => closedOrders.value.filter((o: any) => !o.reversed))
 // 红线：顶部大数字始终保持本班实收总计，绝不混入未结待收款金额，也不因筛选乱跳
 const sum = computed(() => validOrders.value.reduce((s: number, o: any) => s + (o._got != null ? o._got : o.tag === '签单' ? 0 : o.total), 0))
@@ -170,7 +221,7 @@ const unpaidOrders = computed<any[]>(() => {
   return out
 })
 
-const allOrders = computed<any[]>(() => [...closedOrders.value, ...unpaidOrders.value])
+const allOrders = computed<any[]>(() => (isHistoricalDay.value ? closedOrders.value : [...closedOrders.value, ...unpaidOrders.value]))
 
 // 1.0.6 #1b：合并门店全部物理桌台 + 订单中出现的桌台，新增桌台无需结过账即可直接筛选
 const tableOptions = computed<string[]>(() => {
@@ -276,6 +327,7 @@ const staffOptions = computed<string[]>(() => {
 
 const activeFilterCount = computed(() => {
   let n = 0
+  if (isHistoricalDay.value) n++
   if (fTable.value) n++
   if (fMarketing.value) n++
   if (fStaff.value) n++
@@ -327,12 +379,18 @@ const filteredOrders = computed<any[]>(() => {
 })
 
 function resetFilters() {
+  const wasHist = isHistoricalDay.value
+  fBizDate.value = currentBizDate.value
+  state.histOrdersBizDate = ''
   fTable.value = ''
   fMarketing.value = ''
   fStaff.value = ''
   fPay.value = ''
   marketingQuery.value = ''
   showMarketingDrop.value = false
+  if (wasHist && liveMode.on) {
+    refreshOrders().catch(() => {})
+  }
 }
 
 function toggleSort() {
@@ -381,6 +439,9 @@ function onTapOrderRow(o: any) {
 }
 
 onMounted(() => {
+  // 1.6.0 L3 Carbon P1-3：每次进入订单页默认回到当前营业日，并保持 state.orders 纯净不污染工作台与桌台翻台详情
+  fBizDate.value = currentBizDate.value
+  state.histOrdersBizDate = ''
   if (liveMode.on) {
     refreshOrders().catch(() => {})
     refreshTables().catch(() => {})
@@ -397,10 +458,10 @@ onMounted(() => {
         <view class="min-w-0">
           <view class="flex items-baseline flex-wrap gap-2">
             <text class="font-mono-num text-[24px] font-medium silver-text">{{ hideOrderAmount ? '--' : fmt(sum) }}</text>
-            <text class="text-[11px] text-[#8E93A4] font-mono-num">{{ activeFilterCount > 0 ? '筛选 ' + filteredOrders.length + ' / ' + allOrders.length + ' 笔' : '本班 ' + validOrders.length + ' 笔实收' }}</text>
-            <text v-if="unpaidOrders.length > 0" class="ord-top-unpaid font-mono-num" data-qa="orders-unpaid-pill" @click="fPay = fPay === 'unpaid' ? '' : 'unpaid'">待收款 {{ unpaidOrders.length }}</text>
+            <text class="text-[11px] text-[#8E93A4] font-mono-num">{{ activeFilterCount > 0 ? '筛选 ' + filteredOrders.length + ' / ' + allOrders.length + ' 笔' : (isHistoricalDay ? fBizDate + ' ' : '本班 ') + validOrders.length + ' 笔实收' }}</text>
+            <text v-if="!isHistoricalDay && unpaidOrders.length > 0" class="ord-top-unpaid font-mono-num" data-qa="orders-unpaid-pill" @click="fPay = fPay === 'unpaid' ? '' : 'unpaid'">待收款 {{ unpaidOrders.length }}</text>
           </view>
-          <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ state.shift.name }} · {{ liveMode.on ? '大数字仅计已结实收，点待收款直进收款页' : '支持点待收款去结账，或已结单改收款方式/反结账/整单退款' }}</view>
+          <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ isHistoricalDay ? ('历史营业日 ' + fBizDate + ' · 不可反结账/整单退款，点击订单可修改营销与下单人') : (state.shift.name + ' · ' + (liveMode.on ? '大数字仅计已结实收，点待收款直进收款页' : '支持点待收款去结账，或已结单改收款方式/反结账/整单退款')) }}</view>
         </view>
       </view>
     </view>
@@ -439,10 +500,48 @@ onMounted(() => {
         </view>
       </scroll-view>
 
-      <!-- 展开多维筛选：桌台 / 支付方式 / 营销（可搜工号姓名首拼下拉） / 下单人 -->
+      <!-- 1.6.0 #16/#17：历史营业日提示条（醒目区分当前营业日，一键回今日） -->
+      <view v-if="isHistoricalDay" class="ord-hist-bar" data-qa="orders-hist-banner">
+        <text class="font-mono-num text-[11px] text-[#F4F6FA]">营业日 {{ fBizDate }}（历史单禁反结/禁全退）</text>
+        <view class="ord-hist-back" data-qa="orders-hist-today" @click="selectBizDate(currentBizDate)">回今日</view>
+      </view>
+
+      <!-- 展开多维筛选：营业日（最上方） / 桌台 / 支付方式 / 营销（可搜工号姓名首拼下拉） / 下单人 -->
       <view v-if="filterOpen" class="ord-filter-panel" data-qa="orders-filter-panel">
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:46vh;">
           <view class="space-y-2.5" style="padding-right:2px;">
+            <!-- 1.6.0 #16：筛选展开最上方加入营业日筛选（默认当前营业日） -->
+            <view class="space-y-1.5" data-qa="orders-filter-bizdate">
+              <view class="ord-flbl">营业日（默认当前营业日 {{ currentBizDate }}）</view>
+              <view class="flex flex-wrap items-center gap-1.5">
+                <view
+                  class="ord-fchip font-mono-num"
+                  :class="fBizDate === currentBizDate ? 'ord-fchip-on' : ''"
+                  data-qa="orders-bizdate-today"
+                  @click="selectBizDate(currentBizDate)"
+                >今日 {{ currentBizDate.slice(5) }}</view>
+                <view
+                  class="ord-fchip font-mono-num"
+                  :class="fBizDate === yestBizDate ? 'ord-fchip-on' : ''"
+                  data-qa="orders-bizdate-yest"
+                  @click="selectBizDate(yestBizDate)"
+                >昨日 {{ yestBizDate.slice(5) }}</view>
+                <view
+                  class="ord-fchip font-mono-num"
+                  :class="fBizDate === prev2BizDate ? 'ord-fchip-on' : ''"
+                  data-qa="orders-bizdate-prev2"
+                  @click="selectBizDate(prev2BizDate)"
+                >前日 {{ prev2BizDate.slice(5) }}</view>
+                <picker mode="date" :value="fBizDate" :start="minBizDate" :end="currentBizDate" @change="onBizDatePickerChange">
+                  <view
+                    class="ord-fchip font-mono-num"
+                    :class="isCustomBizDate ? 'ord-fchip-on' : ''"
+                    data-qa="orders-bizdate-picker"
+                  >{{ isCustomBizDate ? fBizDate : '选营业日' }} ▾</view>
+                </picker>
+              </view>
+            </view>
+
             <view v-if="tableOptions.length" class="space-y-1.5">
               <view class="ord-flbl">桌台</view>
               <view class="flex flex-wrap gap-1.5">
@@ -542,11 +641,12 @@ onMounted(() => {
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-4 py-3 space-y-2.5 pb-6">
-        <view v-if="liveMode.on && liveMode.ready && !allOrders.length" class="text-xs text-[#6A6E80] text-center py-6">这一班还没有订单记录</view>
+        <view v-if="histLoading" class="text-xs text-[#8E95A8] text-center py-6">正在加载 {{ fBizDate }} 营业日订单…</view>
+        <view v-else-if="liveMode.on && liveMode.ready && !allOrders.length" class="text-xs text-[#6A6E80] text-center py-6">{{ isHistoricalDay ? (fBizDate + ' 营业日暂无订单记录') : '这一班还没有订单记录' }}</view>
         <view v-else-if="!filteredOrders.length" class="text-xs text-[#6A6E80] text-center py-6">当前筛选条件下没有匹配订单</view>
 
         <view
-          v-for="o in filteredOrders"
+          v-for="o in (histLoading ? [] : filteredOrders)"
           :key="o.id"
           class="p-3.5 rounded-2xl card-metal flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-transform"
           :class="o.isUnpaid ? 'ord-unpaid-card' : ''"
@@ -812,5 +912,24 @@ onMounted(() => {
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.09);
   color: #CFD6E6;
+}
+.ord-hist-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(196, 37, 61, 0.14);
+  border: 0.5px solid rgba(224, 100, 120, 0.38);
+}
+.ord-hist-back {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFF5F7;
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 </style>

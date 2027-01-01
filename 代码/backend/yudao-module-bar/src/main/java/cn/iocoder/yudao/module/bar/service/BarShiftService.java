@@ -522,8 +522,7 @@ public class BarShiftService {
         update.setId(shift.getId());
         update.setReport(report);
         shiftMapper.updateById(update);
-        // 1.1.0 Batch 3：日结事务内原子生成 XS 销售出库 / CJ 存酒入库（需开开关）/ HS 剩余回收统一入库
-        stockService.onShiftClosedInTx(shift);
+        // 1.6.0 #16：普通交班不再触发自动库存单据生成，统一迁至当日日结（BarDailyCloseService）按门店参数执行
         // 1.3.0 Slice 6A：事务提交后异步打印收银台日结/交班单（盲盘模式严守红线隐藏应有现金与差额）
         printerService.dispatchShiftCloseAfterCommit(shift, report, cashCounted, blind);
         if (mcpWebhookService != null) {

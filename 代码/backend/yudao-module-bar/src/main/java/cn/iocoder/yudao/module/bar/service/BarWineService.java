@@ -482,8 +482,8 @@ public class BarWineService implements BarVoidCheckHook {
         // 1.0.10 今日-8：单笔存多瓶同样共用同一个酒卡号与取酒号
         String orderCardNo = StrUtil.isNotBlank(sharedCardNo) ? sharedCardNo : genCardNo();
         String orderTakeCode = StrUtil.isNotBlank(sharedTakeCode) ? sharedTakeCode : genTakeCode();
-        // 1.1.0 L3 P1-1 & rc3 P2：仅整支(remain>=100)且存入时开启存酒自动入库的酒才记 autoStockIn=true，确保 CJ/QJ/UQJ 严格对称
-        boolean autoStockInSnap = shopSettingService.wineAutoStockIn() && c.remain() >= 100;
+        // 1.6.0 #16（L3 双红队修复）：统一仅以 autoStockDocOnDailyClose 作为唯一开关真相源，消除隐形旧开关 OR 打架
+        boolean autoStockInSnap = shopSettingService.autoStockDocOnDailyClose() && c.remain() >= 100;
         for (int i = 0; i < c.count(); i++) {
             BarWineDO wine = new BarWineDO();
             wine.setCustomerName(customer[0]);
@@ -509,7 +509,7 @@ public class BarWineService implements BarVoidCheckHook {
             wine.setAutoStockIn(autoStockInSnap);
             // 同一个编号同时来了两次：后插的在第一瓶这里撞唯一索引（DuplicateKeyException），整个回滚，见 store
             wineMapper.insert(wine);
-            BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_STORE, c.remain(), null, needAudit ? "待入库审核" : null, held, now);
+            BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_STORE, c.remain(), null, needAudit ? "待入库审核" : null, held, now, null, wine.getProductId(), null);
             if (firstLog == null) {
                 firstLog = log;
             }
@@ -523,11 +523,7 @@ public class BarWineService implements BarVoidCheckHook {
             update.setPhotoUrl(url);
             wineMapper.updateById(update);
         }
-        // 1.1.0 L3 rc3 P2：无进行中班次（held==null）且免审直存整支且开启自动入库时，立即补记幂等 CJ(+1) 避免脱班漏入库
-        if (held == null && !needAudit && autoStockInSnap && c.productId() != null && !ids.isEmpty()) {
-            stockService.recordWineStoreInTx(Map.of(c.productId(), (long) ids.size()),
-                    "无班次存酒自动入库", "CJW:" + ids.get(0));
-        }
+        // 1.6.0 #16：存酒不再实时生成 CJ 入库单，统一于当日日结按门店参数汇总生成
         // Helium P2-6：仅免审直入柜（!needAudit）当场发存酒成功短信；需审核的改在 reviewStoreAudit 审核通过后再发
         if (!needAudit && StrUtil.isNotBlank(customer[1])) {
             boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineStoreShowDetail());
@@ -998,7 +994,7 @@ public class BarWineService implements BarVoidCheckHook {
         String takeNote = inUseTakeTable != null ? ("取出到 " + inUseTakeTable + " 饮用") : null;
         // 同一个编号同时取两瓶：后一个在这里撞唯一索引（DuplicateKeyException），整个回滚，见 take
         BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_TAKE, remainAfter, wine.getRemain(), takeNote, held,
-                LocalDateTime.now(), rid);
+                LocalDateTime.now(), rid, wine.getProductId(), null);
         // 1.0.9 P1-4：使用 LambdaUpdateWrapper 显式置空 in_use_order_id，避免 updateById 默认 NOT_NULL 策略忽略 null 留下幽灵在饮桌号
         LambdaUpdateWrapper<BarWineDO> uw = new LambdaUpdateWrapper<BarWineDO>()
                 .eq(BarWineDO::getId, wine.getId())
@@ -1011,12 +1007,7 @@ public class BarWineService implements BarVoidCheckHook {
             uw.set(BarWineDO::getPhotoUrl, attachPhoto(photoId, log));
         }
         wineMapper.update(null, uw);
-        // 1.1.0 Batch 3 + L3 P1-1：仅存入时已快照开启 autoStockIn 的整支存酒才生成 QJ 出库单，与日结 CJ(+1) 严格对称绝不双扣
-        if (Boolean.TRUE.equals(wine.getAutoStockIn()) && remainAfter == 0
-                && wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
-            stockService.recordWineTakeOutInTx(Map.of(wine.getProductId(), 1L),
-                    "存酒整支取出自动出库", safeQjRid(rid));
-        }
+        // 1.6.0 #16：取酒不再实时生成 QJ 出库单，统一于当日日结按门店参数汇总生成
         // Helium P2-6：单瓶取酒同步发取酒通知短信
         if (StrUtil.isNotBlank(wine.getCustomerPhone())) {
             boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineTakeShowDetail());
@@ -1135,7 +1126,7 @@ public class BarWineService implements BarVoidCheckHook {
                     // Helium P1-3：清空 inUseOrderId 前若存在在饮桌台，将取酒桌台写入日志备注供库存取酒明细精确展示
                     String curTakeTable = w.getInUseOrderId() == null ? null : inUseTableNo(w.getInUseOrderId());
                     String takeNote = curTakeTable != null ? ("取出到 " + curTakeTable + " 饮用") : null;
-                    BarWineLogDO tLog = log(w.getId(), BarWineLogDO.TYPE_TAKE, 0, w.getRemain(), takeNote, held, now, bottleRid);
+                    BarWineLogDO tLog = log(w.getId(), BarWineLogDO.TYPE_TAKE, 0, w.getRemain(), takeNote, held, now, bottleRid, w.getProductId(), null);
                     if (firstTakeLogId == null && tLog != null) {
                         firstTakeLogId = tLog.getId();
                     }
@@ -1149,9 +1140,7 @@ public class BarWineService implements BarVoidCheckHook {
                         qjQty.merge(w.getProductId(), 1L, Long::sum);
                     }
                 }
-                if (!qjQty.isEmpty()) {
-                    stockService.recordWineTakeOutInTx(qjQty, "批量取酒整支自动出库", safeQjRid(normRid));
-                }
+                // 1.6.0 #16：批量取酒不再实时生成 QJ 出库单，统一于当日日结按门店参数汇总生成
                 if (StrUtil.isNotBlank(expectedPhone) && !locked.isEmpty()) {
                     boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineTakeShowDetail());
                     String detail = locked.stream().limit(3).map(w -> StrUtil.nullToEmpty(w.getProductName())).collect(Collectors.joining("、"));
@@ -1459,6 +1448,17 @@ public class BarWineService implements BarVoidCheckHook {
             }
             update.set(BarWineDO::getRemain, c.remain());
             changes.add("余量 " + remainShort(remain) + "→" + remainShort(c.remain()));
+            // 1.6.0 L3 Carbon P0-3：日结尚未生成 CJ 入库前，若店主将误录的 100% 整支纠偏为 <100% 余瓶，同步关闭 autoStockIn 杜绝虚增 CJ(+1)
+            if (remain >= 100 && c.remain() < 100 && Boolean.TRUE.equals(wine.getAutoStockIn())) {
+                boolean alreadyPostedCj = logMapper.selectCount(new LambdaQueryWrapperX<BarWineLogDO>()
+                        .eq(BarWineLogDO::getWineId, wine.getId())
+                        .in(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE, BarWineLogDO.TYPE_EDIT)
+                        .isNotNull(BarWineLogDO::getStockDocId)
+                        .gt(BarWineLogDO::getStockDocId, 0L)) > 0;
+                if (!alreadyPostedCj) {
+                    update.set(BarWineDO::getAutoStockIn, false);
+                }
+            }
             remain = c.remain();
         }
         // Helium Red-Team P1-2：防通过编辑余量或换酒款绕过 #14「仅整支可存」规则
@@ -1485,7 +1485,7 @@ public class BarWineService implements BarVoidCheckHook {
             return;
         }
         BarShiftLock.Held held = shiftLock.holdIfOpen();
-        BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_EDIT, remain, null, noteOf(changes), held, LocalDateTime.now());
+        BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_EDIT, remain, null, noteOf(changes), held, LocalDateTime.now(), null, finalPid, null);
         if (newPhoto) {
             update.set(BarWineDO::getPhotoUrl, attachPhoto(c.photoId(), log));
         }
@@ -1536,6 +1536,8 @@ public class BarWineService implements BarVoidCheckHook {
         }
         BarShiftLock.Held held = shiftLock.holdIfOpen();
         LocalDateTime now = LocalDateTime.now();
+        // 1.6.0 L3 Helium P0-1：先于 bar_wine_log 写锁对齐营业日并加 bar_daily_close FOR SHARE（与 eod-close 严格无死锁防 Write Skew）
+        LocalDate undoBizDate = bizDateOf(held, now);
         int marked = logMapper.update(null, new LambdaUpdateWrapper<BarWineLogDO>()
                 .set(BarWineLogDO::getUndoneBy, SecurityFrameworkUtils.getLoginUserId())
                 .set(BarWineLogDO::getUndoneAt, now)
@@ -1554,14 +1556,11 @@ public class BarWineService implements BarVoidCheckHook {
         }
         wineMapper.update(null, update);
         String who = staffNameService.getNickname(take.getOperatedBy());
-        log(wine.getId(), BarWineLogDO.TYPE_UNDO_TAKE, before, null,
-                "撤销 " + take.getOperatedAt().format(TAKE_AT) + " " + who + "的取酒", held, now);
-        // 1.1.0 Batch 3 + L3 P1-1：仅对存入时 autoStockIn=true 的整支存酒撤销取酒才冲回 QJ 库存
-        if (Boolean.TRUE.equals(wine.getAutoStockIn()) && before >= 100
-                && Objects.equals(take.getRemainAfter(), 0) && wine.getProductId() != null) {
-            stockService.recordWineUndoTakeInTx(wine.getProductId(), take.getId(),
-                    "撤销整支取酒库存冲回（日志#" + take.getId() + "）");
-        }
+        Long takePidSnap = take.getProductIdSnap() != null ? take.getProductIdSnap() : wine.getProductId();
+        logWithBizDate(wine.getId(), BarWineLogDO.TYPE_UNDO_TAKE, before, null,
+                "撤销 " + take.getOperatedAt().format(TAKE_AT) + " " + who + "的取酒",
+                held, now, undoBizDate, null, takePidSnap, take.getId());
+        // 1.6.0 #16：撤销取酒不再实时生成 TL(UQJ) 单：同日撤取自然抵消 QJ，跨日撤取于当日日结按门店参数统一生成冲回单
     }
 
     /** 能不能撤销：这一瓶最新的一条记录（latest）是取酒、而且没撤销过。只有店主能撤，由调用的人管 */
@@ -1839,20 +1838,21 @@ public class BarWineService implements BarVoidCheckHook {
             BarShiftLock.Held held = shiftLock.holdIfOpen();
             LocalDateTime now = LocalDateTime.now();
             int nextStatus = approve ? BarWineDO.STATUS_STORED : BarWineDO.STATUS_REJECTED;
-            wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+            LambdaUpdateWrapper<BarWineDO> revUw = new LambdaUpdateWrapper<BarWineDO>()
                     .eq(BarWineDO::getId, wine.getId())
                     .set(BarWineDO::getStatus, nextStatus)
                     .set(BarWineDO::getReviewerId, userId)
                     .set(BarWineDO::getReviewedAt, now)
-                    .set(BarWineDO::getAuditNote, auditNote));
+                    .set(BarWineDO::getAuditNote, auditNote);
+            if (approve) {
+                revUw.set(BarWineDO::getAutoStockIn, shopSettingService.autoStockDocOnDailyClose()
+                        && wine.getRemain() != null && wine.getRemain() >= 100);
+            }
+            wineMapper.update(null, revUw);
             String logNote = (approve ? "入库审核通过" : "入库审核驳回") + (auditNote != null ? "：" + auditNote : "");
             log(wine.getId(), approve ? BarWineLogDO.TYPE_EDIT : BarWineLogDO.TYPE_VOID,
-                    approve ? wine.getRemain() : 0, null, logNote, held, now);
-            // 1.1.0 L3 rc3 P2：跨班审核通过时，若有进行中班次将由该班日结 CJ 通过「入库审核通过」日志统一补入；若无班次则立即幂等补入 CJ(+1)
-            if (approve && held == null && Boolean.TRUE.equals(wine.getAutoStockIn()) && wine.getProductId() != null) {
-                stockService.recordWineStoreInTx(Map.of(wine.getProductId(), 1L),
-                        "无班次存酒审核入库", "CJW:" + wine.getId());
-            }
+                    approve ? wine.getRemain() : 0, null, logNote, held, now, null, wine.getProductId(), null);
+            // 1.6.0 #16：待审存酒审核通过不再实时生成 CJ 单，统一于当日日结按门店参数汇总生成
             // Helium P2-6：待审存酒仅在审核通过后向客人发出「已成功存酒」短信
             if (approve && StrUtil.isNotBlank(wine.getCustomerPhone())) {
                 boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineStoreShowDetail());
@@ -2044,19 +2044,52 @@ public class BarWineService implements BarVoidCheckHook {
     }
 
     /** 这一次算哪个营业日：按住了班就是那一班的；没班则跟随门店当前营业日 */
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarDailyCloseMapper dailyCloseMapper;
+
     private LocalDate bizDateOf(BarShiftLock.Held held, LocalDateTime now) {
-        return held != null ? held.bizDate() : bizDayService.today();
+        if (held != null && held.bizDate() != null) {
+            return held.bizDate();
+        }
+        // 1.6.0 L3 Helium P0-1 / Carbon P1-1：无开放班次下使用当前读 + bar_daily_close(biz_date) FOR SHARE 锁住 (tenant_id, biz_date) 间隙：
+        // 若先于 eod-close 到达则阻塞其 INSERT 至本事务提交，保证 D 日日结完整看到本笔日志；
+        // 若晚于 eod-close 插入到达则等待其提交后自动读取到 D+1，彻底消除无班存取酒与日结并发 Write Skew 永久漏单
+        for (int i = 0; i < 3; i++) {
+            LocalDate d = bizDayService.todayCurrentRead();
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarDailyCloseDO closed = dailyCloseMapper.selectOne(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarDailyCloseDO>()
+                            .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarDailyCloseDO::getId)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarDailyCloseDO::getBizDate, d)
+                            .last("LIMIT 1 FOR SHARE"));
+            if (closed == null) {
+                return d;
+            }
+        }
+        return bizDayService.todayCurrentRead();
     }
 
     /** 记一条记录。remainBefore 只有取酒记（取之前还剩多少，撤销时照它回） */
     private BarWineLogDO log(Long wineId, int type, int remainAfter, Integer remainBefore, String note,
                              BarShiftLock.Held held, LocalDateTime now) {
-        return log(wineId, type, remainAfter, remainBefore, note, held, now, null);
+        return log(wineId, type, remainAfter, remainBefore, note, held, now, null, null, null);
     }
 
     /** 记一条记录，带上操作编号（只有取酒带：同一家店里一个编号只落下一条） */
     private BarWineLogDO log(Long wineId, int type, int remainAfter, Integer remainBefore, String note,
                              BarShiftLock.Held held, LocalDateTime now, String requestId) {
+        return log(wineId, type, remainAfter, remainBefore, note, held, now, requestId, null, null);
+    }
+
+    private BarWineLogDO log(Long wineId, int type, int remainAfter, Integer remainBefore, String note,
+                             BarShiftLock.Held held, LocalDateTime now, String requestId,
+                             Long productIdSnap, Long refTakeLogId) {
+        return logWithBizDate(wineId, type, remainAfter, remainBefore, note, held, now, bizDateOf(held, now),
+                requestId, productIdSnap, refTakeLogId);
+    }
+
+    private BarWineLogDO logWithBizDate(Long wineId, int type, int remainAfter, Integer remainBefore, String note,
+                                        BarShiftLock.Held held, LocalDateTime now, LocalDate bizDate, String requestId,
+                                        Long productIdSnap, Long refTakeLogId) {
         BarWineLogDO log = new BarWineLogDO();
         log.setRequestId(requestId);
         log.setWineId(wineId);
@@ -2067,7 +2100,9 @@ public class BarWineService implements BarVoidCheckHook {
         log.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
         log.setOperatedAt(now);
         log.setShiftId(held == null ? null : held.id());
-        log.setBizDate(bizDateOf(held, now));
+        log.setBizDate(bizDate);
+        log.setProductIdSnap(productIdSnap);
+        log.setRefTakeLogId(refTakeLogId);
         logMapper.insert(log);
         return log;
     }
@@ -2190,7 +2225,7 @@ public class BarWineService implements BarVoidCheckHook {
                 .set(BarWineDO::getRemain, nextRemain)
                 .set(BarWineDO::getLocker, finalLocker));
         String note = "桌台饮用回存原柜" + (finalLocker != null ? "（" + finalLocker + "）" : "");
-        log(wineId, BarWineLogDO.TYPE_EDIT, nextRemain, curRemain, note, held, now, rid);
+        log(wineId, BarWineLogDO.TYPE_EDIT, nextRemain, curRemain, note, held, now, rid, wine.getProductId(), null);
         return wineId;
     }
 
@@ -2602,7 +2637,7 @@ public class BarWineService implements BarVoidCheckHook {
                 String bottleRid = rid == null ? null : (rid + ":" + (++idx));
                 // Helium Red-Team P1-4：备注严格与入参 tableNo 对齐，避免 orderId==null 对历史在饮瓶重试时触发 REQUEST_ID_REUSED
                 String takeNote = tableNo != null ? (modeNote + " · 取出到 " + tableNo + " 饮用") : modeNote;
-                BarWineLogDO sLog = log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), takeNote, held, now, bottleRid);
+                BarWineLogDO sLog = log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), takeNote, held, now, bottleRid, wine.getProductId(), null);
                 if (firstSmartLogId == null && sLog != null) {
                     firstSmartLogId = sLog.getId();
                 }
@@ -2620,9 +2655,7 @@ public class BarWineService implements BarVoidCheckHook {
                 }
                 wineMapper.update(null, uw);
             }
-            if (!smartQjQty.isEmpty()) {
-                stockService.recordWineTakeOutInTx(smartQjQty, "智能取酒整支自动出库", safeQjRid(rid));
-            }
+            // 1.6.0 #16：智能取酒不再实时生成 QJ 出库单，统一于当日日结按门店参数汇总生成
             if (byCard && StrUtil.isNotBlank(card)) {
                 wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
                         .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)

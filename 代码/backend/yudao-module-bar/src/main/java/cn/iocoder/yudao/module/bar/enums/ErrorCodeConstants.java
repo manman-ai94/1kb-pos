@@ -696,4 +696,8 @@ public interface ErrorCodeConstants {
     ErrorCode WB_MODULE_OWNER_ONLY = new ErrorCode(1_100_059_076, "模块「{}」仅限店主使用，不可授予其他职位");
     ErrorCode STAFF_QR_INVALID = new ErrorCode(1_100_059_077, "职位注册码无效、已过期或已被篡改，请联系店长重新获取");
 
+    // ========== 1.6.0 Slice 3 历史营业日订单锁账 1_100_059_078+ ==========
+    ErrorCode ORDER_HISTORY_REOPEN_FORBIDDEN = new ErrorCode(1_100_059_078, "历史营业日订单不可反结账，仅当前营业日订单支持反结账");
+    ErrorCode ORDER_HISTORY_REFUND_FORBIDDEN = new ErrorCode(1_100_059_079, "历史营业日订单不可整单退款，仅当前营业日订单支持整单退款");
+
 }

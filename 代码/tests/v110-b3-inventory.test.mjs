@@ -1,7 +1,7 @@
 // 1.1.0 Batch 3（酒水进销存五件套全量闭环：库存/采购/出库/盘点/回收酒水 + 日结 XS·CJ·HS 与取酒 QJ）全链路自动化测试
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, setModules, addStaff, rid } from './lib.mjs'
+import { call, createShops, setModules, addStaff, rid, sql, bizToday, addDays } from './lib.mjs'
 
 const ok = (r, what) => { assert.equal(r.code, 0, `${what}失败：${r.code} ${r.msg}`); return r.data }
 const fail = (r, what) => { assert.notEqual(r.code, 0, `${what}应当失败但返回了成功`) }
@@ -203,11 +203,13 @@ test('2) 盘点单 PD 阻塞交班日结硬拦截 + 审核校准 + 盘亏盘盈�
   ok(await post(A, '/bar/shift/close', { shiftId, cashCounted: 10000 }), '审核PD后交班畅通')
 })
 
-test('3) 回收酒水闭环（提成/审核/反审硬防虚增）+ 手动 HS 与日结 HS 零双入 + 日结 XS/CJ 与取酒 QJ + 多租户隔离', async () => {
-  // 打开参数：存酒自动入库 wineAutoStockIn = true
-  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: true }), '开启日结存酒自动入库')
+test('3) 回收酒水闭环（提成/审核/反审硬防虚增）+ 手动 HS 与日结 HS 零双入 + 日结统一 XS/CJ/QJ + 多租户隔离', async () => {
+  // v1.6.0 #16：开启日结自动生成库存单据开关（覆盖 XS/TL/CJ/QJ/HS）
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: true }), '开启日结自动生成库存单据开关')
 
-  const shiftId = ok(await post(A, '/bar/shift/open', { openingCash: 10000 }), '新开班')
+  const dayM5 = addDays(bizToday(), -5)
+  const shiftId = ok(await post(A, '/bar/shift/open', { openingCash: 10000 }), '新开班D-5')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM5}' WHERE tenant_id = ${A.tenantId} AND id = ${shiftId}`)
 
   // A) 回收酒水：普通员工提交 2 瓶山崎(提成 2*500=1000分) + 3 瓶精酿(提成 3*300=900分) -> 状态=0 待审
   const rc1 = ok(await post(staffPlain, '/bar/wine-recycle/submit', {
@@ -267,19 +269,24 @@ test('3) 回收酒水闭环（提成/审核/反审硬防虚增）+ 手动 HS 与
     remain: 100, count: 2, days: 30,
   }), '存2支整支山崎')
   const wineId1 = Array.isArray(storeRes) ? storeRes[0] : storeRes
-  // 整支取出 1 支 -> 立刻触发 QJ 出库 -1（1.1.4 #1 结账已实时扣 XS -3，20 - 3 - 1 = 16）
-  ok(await post(A, '/bar/wine/take', { id: wineId1, customerPhone: '13800138888', remainAfter: 0, requestId: rid() }), '整支取出1支触发QJ')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '取酒QJ后查库存').items.find((x) => x.productId === prodWhiskyId).qty, 16)
+  // 整支取出 1 支 -> v1.6.0 #16 营业中不提前生 XS/QJ/CJ 单，库存仍保持 20
+  ok(await post(A, '/bar/wine/take', { id: wineId1, customerPhone: '13800138888', remainAfter: 0, requestId: rid() }), '整支取出1支')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '营业中不提前扣库存').items.find((x) => x.productId === prodWhiskyId).qty, 20)
 
-  // C) 收银员日结交班 -> 自动生成：
-  //   - XS（已于结账时实时扣减 -3，日结自动幂等跳过绝不双扣！）
-  //   - CJ（本班存入 2 支整支山崎 +2）
+  // C) 先普通交班（不生单），再执行 D-5 日结 -> 统一一次性生成：
+  //   - XS（销售 -3）
+  //   - CJ（本营业日存入 2 支整支山崎 +2）
+  //   - QJ（本营业日取出 1 支整支山崎 -1）
   //   - HS（剩余未入库的精酿回收 3 瓶 +3；绝不再把已手动入库的山崎 2 瓶重入！）
-  //   最终预期：山崎 = 16 + 2 = 18；精酿 = -10 + 3 = -7
-  ok(await post(A, '/bar/shift/close', { shiftId, cashCounted: 10000 + payInfo.remaining }), '交班日结触发CJ/HS（XS已实时过账不双扣）')
+  //   最终预期：山崎 = 20 - 3 + 2 - 1 = 18；精酿 = -10 + 3 = -7
+  ok(await post(A, '/bar/shift/close', { shiftId, cashCounted: 10000 + payInfo.remaining }), '普通交班不提前生单')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '普通交班后库存不变').items.find((x) => x.productId === prodWhiskyId).qty, 20)
+  const s3Eod = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开D-5日结收口班')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM5}' WHERE tenant_id = ${A.tenantId} AND id = ${s3Eod}`)
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: s3Eod, cashCountedFen: 0, requestId: rid('eod3') }), '执行D-5日结统一生成XS/CJ/QJ/HS')
 
   const ovFinal = ok(await get(A, '/bar/stock/overview'), '日结后查最终库存')
-  assert.equal(ovFinal.items.find((x) => x.productId === prodWhiskyId).qty, 18, '山崎应为 20 - 3(实时XS) - 1(QJ) + 2(CJ) = 18（绝无 HS/XS 双扣双入！）')
+  assert.equal(ovFinal.items.find((x) => x.productId === prodWhiskyId).qty, 18, '山崎应为 20 - 3(日结XS) - 1(日结QJ) + 2(日结CJ) = 18（绝无 HS/XS 双扣双入！）')
   assert.equal(ovFinal.items.find((x) => x.productId === prodBeerId).qty, -7, '精酿应为 -10 + 3(日结HS) = -7')
 
   // 确认 XS / CJ / QJ / HS 四种联动单据全部可查且前缀严格独立
@@ -342,28 +349,36 @@ test('4) Helium 回归红线：权限与成本隔离 + HS反审禁重审 + 跨�
   ok(await post(staffApprover, '/bar/wine-recycle/unapprove', { id: rc2.id }), 'HS反审后回收单可反审')
   ok(await post(staffApprover, '/bar/wine-recycle/cancel', { id: rc2.id }), '作废rc2')
 
-  // 4.3 P1-8 + rc3 P2：无班次状态下 wineAutoStockIn=true 存整支酒立即补 CJ(+1) -> 整支取酒(QJ -1)回到原值 -> 撤销取酒(TL +1)回补 -> 再取(QJ -1)净扣严格对称！
+  // 4.3 P1-8 + v1.6.0 #16：无班次存整支(D-4) + 取出 -> D-4 日结统一 CJ(+1)+QJ(-1) 净 0 -> 次日 D-3 跨日撤销取酒 -> D-3 日结 EOD:UQJ(+1) -> D-2 再取 QJ(-1) 严格对称！
+  const dayM4 = addDays(bizToday(), -4)
+  const dayM3 = addDays(bizToday(), -3)
+  const dayM2 = addDays(bizToday(), -2)
   const wBeforeUndo = ok(await get(A, '/bar/stock/overview'), '查取酒前山崎').items.find((x) => x.productId === prodWhiskyId).qty
+  // D-4 无班次存 1 支并取走
   const stIds = ok(await post(A, '/bar/wine/store', {
     productId: prodWhiskyId, customerName: '王总', customerPhone: '13900139999', remain: 100, count: 1, days: 30,
   }), '无班次存1支测对称CJ与撤销取酒')
   const wId = Array.isArray(stIds) ? stIds[0] : stIds
-  const wAfterOffShiftStore = ok(await get(A, '/bar/stock/overview'), '无班次存整支立即CJ+1').items.find((x) => x.productId === prodWhiskyId).qty
-  assert.equal(wAfterOffShiftStore, wBeforeUndo + 1, '无班次存整支开启自动入库须立即入CJ(+1)防脱班漏入库')
   ok(await post(A, '/bar/wine/take', { id: wId, customerPhone: '13900139999', remainAfter: 0, requestId: rid() }), '整支取出')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '取出QJ-1严格归位').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeUndo)
+  sql(`UPDATE bar_wine_log SET biz_date = '${dayM4}' WHERE tenant_id = ${A.tenantId} AND wine_id = ${wId}`)
+  const sD4 = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开D-4空班对齐营业日')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM4}' WHERE tenant_id = ${A.tenantId} AND id = ${sD4}`)
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: sD4, cashCountedFen: 0, requestId: rid('eod4a') }), 'D-4日结统一CJ(+1)+QJ(-1)')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), 'D-4日结后CJ+1/QJ-1严格归位').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeUndo)
+
+  // D-3 跨日撤销取酒 -> D-3 日结生成 EOD:UQJ(+1) 精确回补 +1
+  const sD3 = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开D-3班')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM3}' WHERE tenant_id = ${A.tenantId} AND id = ${sD3}`)
   const wDetail = ok(await get(A, '/bar/wine/get', { id: wId }), '查酒详情拿取酒logId')
   const takeLog = wDetail.logs.find((l) => l.type === 2 || String(l.note || '').includes('取')) || wDetail.logs[0]
-  ok(await post(A, '/bar/wine/undo-take', { id: wId, logId: takeLog.id }), '店主撤销取酒')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '撤销取酒后回补+1').items.find((x) => x.productId === prodWhiskyId).qty, wAfterOffShiftStore)
-  // 再取一次，净扣严格对称回到 wBeforeUndo
-  ok(await post(A, '/bar/wine/take', { id: wId, customerPhone: '13900139999', remainAfter: 0, requestId: rid() }), '二次取出')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '二次取出严格归位').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeUndo)
+  ok(await post(A, '/bar/wine/undo-take', { id: wId, logId: takeLog.id }), '店主跨日撤销取酒')
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: sD3, cashCountedFen: 0, requestId: rid('eod4b') }), 'D-3日结生成EOD:UQJ(+1)')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), 'D-3跨日撤销取酒日结回补+1').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeUndo + 1)
 
-  // 4.4 P0-1：跨班反结账 + 退 1 支 + 再结清 -> 绝不二次扣 XS，反而通过 TL 净回补 +1！
-  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: false }), '关闭存酒自动入库免干扰计数')
-  const s1 = ok(await post(A, '/bar/shift/open', { openingCash: 10000 }), '开班S1')
-  const wBeforeReopen = ok(await get(A, '/bar/stock/overview'), 'S1前山崎').items.find((x) => x.productId === prodWhiskyId).qty
+  // D-2 二次取出 + 4.4 同营业日跨班反结账退 1 支 -> D-2 日结统一 QJ(-1) 与 XS(-1)，净变动 -2（回到 wBeforeUndo - 1）！
+  const s1 = ok(await post(A, '/bar/shift/open', { openingCash: 10000 }), '开班S1(D-2)')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM2}' WHERE tenant_id = ${A.tenantId} AND id = ${s1}`)
+  ok(await post(A, '/bar/wine/take', { id: wId, customerPhone: '13900139999', remainAfter: 0, requestId: rid() }), 'D-2二次取出')
   const ord2 = ok(await post(A, '/bar/order/open', { tableId: tableA1, guests: 2 }), '开台测反结')
   ok(await post(A, '/bar/order/place', {
     orderId: ord2, requestId: rid(), items: [{ productId: prodWhiskyId, quantity: 2 }],
@@ -371,12 +386,12 @@ test('4) Helium 回归红线：权限与成本隔离 + HS反审禁重审 + 跨�
   const pay2 = ok(await get(A, '/bar/pay/info', { orderId: ord2 }), '查待付')
   const payId2 = ok(await post(A, '/bar/pay/pay', { orderId: ord2, method: 3, amount: pay2.remaining, requestId: rid() }), '现金结清')
   await post(A, '/bar/order/clear', { orderId: ord2 })
-  ok(await post(A, '/bar/shift/close', { shiftId: s1, cashCounted: 10000 + pay2.remaining }), 'S1交班触发XS -2')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), 'S1交班后山崎-2').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeReopen - 2)
+  ok(await post(A, '/bar/shift/close', { shiftId: s1, cashCounted: 10000 + pay2.remaining }), 'S1普通交班')
 
-  // S2 跨班反结账：退 1 支山崎 -> 退差价 -> 重新结清 -> S2 交班 -> 净回补 +1（绝不是再扣 1 支！）
-  const s2 = ok(await post(A, '/bar/shift/open', { openingCash: 10000 }), '开班S2')
-  ok(await post(A, '/bar/order/reopen', { orderId: ord2 }), 'S2跨班反结账')
+  // S2 同营业日跨班反结账：退 1 支山崎 -> 退差价 -> 重新结清 -> D-2 日结统一净扣 XS(-1) + QJ(-1)
+  const s2 = ok(await post(A, '/bar/shift/open', { openingCash: 10000 }), '开班S2(D-2)')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM2}' WHERE tenant_id = ${A.tenantId} AND id = ${s2}`)
+  ok(await post(A, '/bar/order/reopen', { orderId: ord2 }), 'S2同营业日跨班反结账')
   const ord2Detail = ok(await get(A, '/bar/order/get', { id: ord2 }), '查反结单明细')
   const allItems = (ord2Detail.batches || []).flatMap((b) => b.items || [])
   const itemWhisky = allItems.find((it) => it.productId === prodWhiskyId)
@@ -387,11 +402,11 @@ test('4) Helium 回归红线：权限与成本隔离 + HS反审禁重审 + 跨�
     ok(await post(A, '/bar/pay/refund', { paymentId: payId2, amount: overpaid, reason: '反结退差价', requestId: rid() }), '退差价')
   }
   ok(await post(A, '/bar/pay/settle', { orderId: ord2 }), '反结重新结清')
-  ok(await post(A, '/bar/shift/close', { shiftId: s2, cashCounted: Math.max(0, 10000 - overpaid) }), 'S2交班净额冲销')
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: s2, cashCountedFen: Math.max(0, 10000 - overpaid), requestId: rid('eod4c') }), 'D-2日结净额统一生单')
   assert.equal(
-    ok(await get(A, '/bar/stock/overview'), 'S2跨班反结退1支应净回补+1').items.find((x) => x.productId === prodWhiskyId).qty,
-    wBeforeReopen - 1,
-    '跨班反结账退1支后最终累计净扣必须严格为 1 支（严禁 XS 双扣！）',
+    ok(await get(A, '/bar/stock/overview'), 'D-2日结跨班反结退1支+二次取酒').items.find((x) => x.productId === prodWhiskyId).qty,
+    wBeforeUndo - 1,
+    '跨班反结账退1支+二次取酒后最终库存严格为 wBeforeUndo - 1（绝无 XS 双扣！）',
   )
 
   // 4.5 P2-15 & 二轮 P1-5：同一采购单 CG 包含同款商品多行时，反审必须逆序还原最初 avgCostFen（而非中间均价）
@@ -419,9 +434,9 @@ test('4) Helium 回归红线：权限与成本隔离 + HS反审禁重审 + 跨�
   assert.equal(wRowRolled.avgCostFen, oldAvg, '多行同品CG反审必须精确恢复最初移动加权均价 5000')
   ok(await post(staffApprover, '/bar/stock/doc/cancel', { id: cgHigh.id }), '作废高价CG')
 
-  // 4.6 二轮 P1-4：系统自动生成的 TL 单据（撤销取酒 UQJ / 跨班反结退品）必须标 systemAuto=true 且禁止手工反审
+  // 4.6 二轮 P1-4：系统自动生成的 TL 单据（日结跨日撤销取酒 EOD:UQJ）必须标 systemAuto=true 且禁止手工反审
   const tlDocs = ok(await get(A, '/bar/stock/doc/page', { docType: 'TL', pageNo: 1, pageSize: 20 }), '查TL单')
-  assert.ok(tlDocs.list.length >= 2, '应存在撤销取酒与跨班反结自动生成的TL单')
+  assert.ok(tlDocs.list.length >= 1, '应存在跨日撤销取酒自动生成的 EOD:UQJ TL单')
   for (const td of tlDocs.list) {
     assert.equal(td.systemAuto, true, `系统自动TL单 ${td.docNo} 必须标 systemAuto=true`)
     fail(await post(staffApprover, '/bar/stock/doc/unapprove', { id: td.id }), `系统自动TL单 ${td.docNo} 严禁手工反审`)
@@ -445,22 +460,26 @@ test('4) Helium 回归红线：权限与成本隔离 + HS反审禁重审 + 跨�
 })
 
 test('5) L3 红队终审回归：P1-1 存酒快照对称防双扣 + P1-3 CG反审LIFO + P1-5 costPrice 脱敏 + P2-3 PD挂起期出入库不丢失', async () => {
-  // 5.1 L3 P1-1：wineAutoStockIn=false 时存整支酒并取出，绝不触发 QJ(-1) 双扣库存（即便取酒前刚打开 wineAutoStockIn 开关也不失配！）
-  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: false }), '确保关闭存酒自动入库')
+  // 5.1 L3 P1-1：关闭开关期间存整支酒并取出，日结绝不触发 QJ(-1) 双扣库存（即便取酒前刚打开开关也不失配！）
+  const dayM1 = addDays(bizToday(), -1)
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: false, wineAutoStockIn: false }), '确保关闭日结自动生单开关')
   const wBeforeOff = ok(await get(A, '/bar/stock/overview'), '关开关前山崎').items.find((x) => x.productId === prodWhiskyId).qty
+  const sD1 = ok(await post(A, '/bar/shift/open', { openingCash: 0 }), '开D-1班')
+  sql(`UPDATE bar_shift SET biz_date = '${dayM1}' WHERE tenant_id = ${A.tenantId} AND id = ${sD1}`)
   const stOffIds = ok(await post(A, '/bar/wine/store', {
     productId: prodWhiskyId, customerName: '赵总', customerPhone: '13700137777', remain: 100, count: 1, days: 30,
   }), '关开关时存1支山崎')
   const wOffId = Array.isArray(stOffIds) ? stOffIds[0] : stOffIds
-  // 模拟切开开关再取酒 -> 该瓶快照 auto_stock_in=false，取酒绝不扣 QJ(-1)
-  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: true }), '取酒前切开开关')
+  // 模拟切开开关再取酒并日结 -> 该瓶快照 auto_stock_in=false，日结绝不扣 QJ(-1)
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: true }), '取酒前切开日结自动生单开关')
   ok(await post(A, '/bar/wine/take', { id: wOffId, customerPhone: '13700137777', remainAfter: 0, requestId: rid() }), '取出关开关期存的酒')
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: sD1, cashCountedFen: 0, requestId: rid('eod5a') }), 'D-1日结验证快照对称')
   assert.equal(
-    ok(await get(A, '/bar/stock/overview'), '关开关期存酒取出后库存不变').items.find((x) => x.productId === prodWhiskyId).qty,
+    ok(await get(A, '/bar/stock/overview'), '关开关期存酒取出并日结后库存不变').items.find((x) => x.productId === prodWhiskyId).qty,
     wBeforeOff,
-    'L3 P1-1 关开关期间存入的酒取出时严禁生成 QJ 双扣库存',
+    'L3 P1-1 关开关期间存入的酒取出后日结严禁生成 QJ 双扣库存',
   )
-  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: false }), '恢复关闭存酒自动入库')
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: false, wineAutoStockIn: false }), '恢复关闭开关')
 
   // 5.2 L3 P1-3：CG1 -> CG2 连续采购同商品 -> 反审 CG1 必被 LIFO 硬拦，先反审 CG2 后再反审 CG1 才放行并精确还原均价
   const oldAvg = ok(await get(A, '/bar/stock/overview'), 'LIFO前均价').items.find((x) => x.productId === prodWhiskyId).avgCostFen
@@ -511,8 +530,8 @@ test('5) L3 红队终审回归：P1-1 存酒快照对称防双扣 + P1-3 CG反�
   ok(await post(staffApprover, '/bar/stock/doc/unapprove', { id: cgMid.id }), '反审cgMid')
   ok(await post(staffApprover, '/bar/stock/doc/cancel', { id: cgMid.id }), '作废cgMid')
 
-  // 5.5 L3 rc3 P2：跨班存酒审批边界——开启存酒审核 + wineAutoStockIn=true，在班次 A 提交待审整支存酒 -> 班次 A 日结不入 CJ -> 班次 B 审核通过 -> 班次 B 日结精准补入 CJ(+1) -> 整支取出 QJ(-1) 净变 0！
-  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: true }), '开启存酒自动入库测跨班审批')
+  // 5.5 L3 rc3 P2 + v1.6.0 #16：跨班存酒审批边界——班次 A 提交待审整支存酒 -> 班次 B 审核通过 -> 当日日结统一补入 CJ(+1)！
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: true }), '开启日结自动生成库存单据测跨班审批')
   ok(await post(A, '/bar/wine/audit-setting', { auditRequired: true }), '开启存酒入库审核')
   const posNeedAudit = ok(await post(A, '/bar/staff/position-create', {
     name: '需审存酒岗',
@@ -533,12 +552,9 @@ test('5) L3 红队终审回归：P1-1 存酒快照对称防双扣 + P1-3 CG反�
 
   const sB = ok(await post(A, '/bar/shift/open', { openingCash: 10000 }), '开班次B')
   ok(await post(A, '/bar/approval/review', { requestId: pendWineId, reqType: 4, approve: true, note: '班次B通过入柜' }), '班次B审核通过存酒')
-  ok(await post(A, '/bar/shift/close', { shiftId: sB, cashCounted: 10000 }), '关班次B（必须补入CJ +1）')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '班次B日结后CJ精准+1').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeCross + 1)
+  ok(await post(A, '/bar/shift/eod-close', { expectedShiftId: sB, cashCountedFen: 10000, requestId: rid('eod5b') }), '当日日结统一补入CJ +1')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '当日日结后CJ精准+1').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeCross + 1)
 
-  // 整支取出该瓶 -> QJ(-1) 后精确回到 wBeforeCross（严格对称，零双扣）
-  ok(await post(A, '/bar/wine/take', { id: pendWineId, customerPhone: '13600136666', remainAfter: 0, requestId: rid() }), '取出跨班审核存酒')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '取出后严格归位').items.find((x) => x.productId === prodWhiskyId).qty, wBeforeCross)
   ok(await post(A, '/bar/wine/audit-setting', { auditRequired: false }), '还原存酒入库审核开关')
-  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: false }), '还原存酒自动入库开关')
+  ok(await post(A, '/bar/shop-setting/params', { autoStockDocOnDailyClose: false, wineAutoStockIn: false }), '还原开关')
 })

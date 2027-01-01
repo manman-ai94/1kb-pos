@@ -82,6 +82,8 @@ public class BarShopSettingDO extends BaseDO {
     private String autoDailyCloseTime;
     /** Batch 3 预留：日结存酒自动入库开关 */
     private Boolean wineAutoStockIn;
+    /** 1.6.0 #16：日结自动生成库存单据总开关（含销售出库XS、反结冲回TL、整支存取酒CJ/QJ、回收HS；默认关闭） */
+    private Boolean autoStockDocOnDailyClose;
     /** 22 项短信开关与到期提醒参数 JSON */
     private String smsConfigJson;
 
