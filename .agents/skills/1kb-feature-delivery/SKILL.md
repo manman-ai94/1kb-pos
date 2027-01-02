@@ -3,7 +3,7 @@ name: 1kb-feature-delivery
 description: >-
   Use in FULL_OWNERSHIP coding mode to implement 1Kb POS backend Java/SQL features,
   frontend uni-app v62/sub-shop views, vertical-slice tickets, and run 0-token
-  silent verification via fast-check.sh and helium-audit.py auto-tiering.
+  silent verification via fast-check.sh and SOP v1.3.0 async core-diff review.
 ---
 
 # 1Kb 极简省流全栈交付 SOP（垂直切片 + 0-Token 驱动）
@@ -20,16 +20,16 @@ description: >-
      bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --build v63-member
      bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe
      ```
-3. **切片提交门禁 & 发版前 L3 并发总审（SOP v1.2.0）**：
+3. **切片提交门禁 & 异步核心审（SOP v1.3.0）**：
    - 每个切片跑 1 次：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all`（分包各 ≤ 2 MB / 总 ≤ 20 MB）；
-   - **日常切片单审**：内置只读 `research` 子代理 `Gemini Helium`（L1 `Medium` / L2 `High`，0 额外 API 费；**日常切片不喊 Carbon**；`helium-audit.py` 仅作命令行备选）；提交后**立即 `/compact` 或开新窗口**防 Token 雪球；
-   - **发版前 L3 并发总审**：整版写完发版前跑 `bash 代码/scripts/core-diff.sh --stat [基准tag]`，若命中后端资金/锁/权限/SQL/状态机核心变更，将裁剪后的精简核心 diff **并行**交由 `Helium (High)` + 零上下文 `Carbon (High)` 各审 1 轮（**仅 P0 增量复验，P1/P2 先红后绿单测闭环**）。
+   - **日常切片一审**：内置只读 `research` 子代理 `Gemini Helium`（L1 `Medium` / L2 `High`，0 额外 API 费）；
+   - **切片异步核心审**：切片核心 diff ≥300 行或动锁/SQL/权限/幂等时，提交后用 `bash 代码/scripts/core-diff.sh --since <上片sha> --chunk 800 --out /tmp/l3-sN` 后台异步派零上下文 `Carbon (High)`（主程不阻塞继续下一片；报 P0 且下片改同块先停修），清零后 `--mark` 推游标并记入 `文档/交接单/<版本>-audit.md`；提交后**立即 `/compact` 或开新窗口**防 Token 雪球（完整发版增量收口协议见 `文档/AI多模型协同开发工作流.md`）。
 
 ## 二、业务 → 源码 → 定向单测直达地图
 | 业务域 | 后端核心 (`.../module/bar/service/`) | 前端核心 (`代码/app/src/`) | 3 秒定向单测 |
 | --- | --- | --- | --- |
 | 开台/点单/搭台/联台 | `BarOrderService`、`BarMinSpendService` | `v62/live/tables.ts`、`v62/views/TablesView.vue` | `bar-order` `v62-sub` `v62-link` `v62-minspend` |
-| 收款/退款/签单/原位 | `BarPayService`、`BarSettleService` | `v62/live/orders.ts`、`v62/views/CheckoutView.vue` | `bar-pay` `v62-credit` `v62-inplace` `v62-split` |
+| 收款/退款/挂账/原位 | `BarPayService`、`BarSettleService` | `v62/live/orders.ts`、`v62/views/CheckoutView.vue` | `bar-pay` `v62-credit` `v62-inplace` `v62-split` |
 | 支付通道/资金安全 | `BarPayChannelService`、`paychannel/*` | `v62/overlays/WhiteQrPaymentModal.vue` | `v68-pay-channel` `v69-pay-safety` |
 | 呼吧台收现 | `BarCashCallService` | `v62/live/tables.ts`、`v62/overlays/PendingCashSheet.vue` | `v63-cash-call` |
 | 会员储值/扣卡/撤回 | `BarMemberService` | `v62/live/member.ts`、`sub-shop/` | `v63-member` |
@@ -41,5 +41,5 @@ description: >-
 | AI 简报/漏水雷达 | `BarAiCopilotService`、`BarDigestService` | `v62/live/risk.ts` | `v67-ai-copilot` `bar-digest` |
 
 ## 三、写时必检硬红线
-- **后端**：金额全用整数「分」；事务首句先锁单/锁行再查 `requestId`；新表带 `tenant_id` 与双店隔离单测；涉外部通道接口加 `@BarNoDeadlockRetry`。
+- **后端**：金额全用整数「分」；事务首句先锁单/锁行再查 `requestId（ridKeeper 校验）`；新表带 `tenant_id` 与双店隔离单测；纯写库单事务才用 `@BarRetryOnDeadlock`，涉外部通道或多段提交方法必加 `@BarNoDeadlockRetry`。
 - **前端**：样式只由 `make_v63_css.py` 生成；组件带 `virtualHost: true`；禁 SVG / `<Transition>` / `uni.showModal`（按钮 >4 字静默失效）；真数据包 `v-if="live.on"`；顶栏接 `--cap-right`、底栏接 `k64-safe-b` / `k64-sheet-pad`。
