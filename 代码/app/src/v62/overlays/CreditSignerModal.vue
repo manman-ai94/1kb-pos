@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 1.4.0 #21（K3）：签单人仅限本店在职且已开「挂账签单」的员工（含店主免限），删除「+ 新增签单人」与「常用签单人」，卡片做高至 75vh
+// 1.4.0 #21 → v1.7.0 #6：挂账人仅限本店在职且已开「挂账」权限的员工（含店主免限），挂账永不清台，卡片做高至 75vh
 import { computed, onMounted, ref } from 'vue'
 import * as Api from '@/api/bar'
 import { fmt, closeOverlay, showToast } from '../core'
@@ -19,7 +19,7 @@ onMounted(async () => {
   try {
     list.value = (await Api.getCreditEligibleStaff()) || []
   } catch (e: any) {
-    showToast((e && e.message) || '加载可签单员工失败', true)
+    showToast((e && e.message) || '加载可挂账员工失败', true)
   } finally {
     loading.value = false
   }
@@ -54,8 +54,8 @@ function onPick(s: Api.EligibleCreditStaff) {
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 k63-credit-sheet k64-safe-b" data-qa="credit-signer-modal">
       <view class="flex items-center justify-between pb-3 border-b border-white/[0.07] shrink-0">
         <view class="min-w-0">
-          <view class="text-sm font-semibold text-[#F4F6FA]">选择挂账签单员工 · <text class="font-mono-num">{{ fmt(due) }}</text></view>
-          <view class="text-[10.5px] text-[#8E93A4] mt-0.5">仅限本店在职且开通挂账签单的员工（含店主免限），不计今日实收</view>
+          <view class="text-sm font-semibold text-[#F4F6FA]">选择挂账员工 · <text class="font-mono-num">{{ fmt(due) }}</text></view>
+          <view class="text-[10.5px] text-[#8E93A4] mt-0.5">仅限本店在职且开通挂账权限的员工（含店主免限），挂账不清台且不计今日实收</view>
         </view>
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="closeOverlay()">✕</view>
       </view>
@@ -63,8 +63,8 @@ function onPick(s: Api.EligibleCreditStaff) {
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar pt-3" style="height:0;min-height:0;">
         <view v-if="loading" class="py-12 text-center text-xs text-[#8E93A4]">正在加载可挂账员工…</view>
         <view v-else-if="!list.length" class="py-12 text-center space-y-1.5">
-          <view class="text-xs text-[#CFD6E6]">暂无可用的挂账签单员工</view>
-          <view class="text-[10.5px] text-[#7D8498]">请店主在「工作台 → 员工管理」为员工开启挂账签单并设置额度</view>
+          <view class="text-xs text-[#CFD6E6]">暂无可用的挂账员工</view>
+          <view class="text-[10.5px] text-[#7D8498]">请店主在「工作台 → 员工管理」为员工开启挂账权限并设置额度</view>
         </view>
         <view v-else class="space-y-2 pb-4">
           <view

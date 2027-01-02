@@ -1410,7 +1410,8 @@ public class BarPromoService implements BarTotalChangedHook {
      */
     private void requireDiscountOpen(BarOrderDO order) {
         payService.requireNoPending(order.getId());
-        if (!BarSettleService.inReopen(order) && normalPaid(order) > 0) {
+        if (!BarSettleService.inReopen(order)
+                && (normalPaid(order) > 0 || nz(order.getCreditAmount()) > 0 || payService.hasActiveCredit(order.getId()))) {
             throw exception(PAY_DISCOUNT_LOCKED);
         }
     }

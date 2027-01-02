@@ -207,11 +207,13 @@ public class BarPayController {
                 .map(a -> BarOrderController.toAdjustLine(a, order, name)).toList());
         vo.setReopens(reopenLines(order, name));
         vo.setSets(BeanUtils.toBean(payService.getSetLines(orderId), SetRespVO.class));
-        // 1.4.0 #20（K3）：附带本单当前未回款签单明细，供结账页/桌台详情展示并触发撤销签单
+        // 1.4.0 #20（K3）+ v1.7.0 #6：附带本单当前未回款挂账明细（含 batchId / markItems，供结账页隔离过滤与桌台单笔撤销）
         vo.setCreditTabs(payService.unpaidCreditTabsOfOrder(orderId).stream().map(t -> {
             CreditTabVO cv = new CreditTabVO();
             cv.setId(t.getId());
             cv.setOrderId(t.getOrderId());
+            cv.setBatchId(t.getBatchId());
+            cv.setMarkItems(t.getMarkItems());
             cv.setTableNo(t.getTableNo());
             cv.setSigner(t.getSigner());
             cv.setCreditStaffId(t.getCreditStaffId());
@@ -593,13 +595,13 @@ public class BarPayController {
     }
 
     @PostMapping({"/credit-sign", "/sign-credit"})
-    @Operation(summary = "6.2 → 1.4.0 #21 签单挂账：必传本店在职已开通挂账员工 creditStaffUserId，扣减挂账员工额度，不计今日实收")
+    @Operation(summary = "6.2 → v1.7.0 #6 挂账（支持按批次/按品或整单余款挂账，永不自动清台）：必传本店在职已开通挂账员工 creditStaffUserId")
     public CommonResult<Long> creditSign(@Valid @RequestBody CreditSignReqVO reqVO) {
-        permService.requireCash("签单挂账");
-        boolean clearTable = reqVO.getClearTable() != null ? reqVO.getClearTable() : shopSettingService.autoClearAfterPay();
+        permService.requireCash("挂账");
+        // v1.7.0 #6：无论门店是否开启「付款后自动清台」或入参为何值，挂账一律强制 clearTable = false
         return success(payService.signCredit(reqVO.getOrderId(), reqVO.getCreditStaffUserId(), reqVO.getSigner(),
                 reqVO.getNote(), BarOrderController.requestId(reqVO.getRequestId()),
-                clearTable));
+                false, reqVO.getBatchId(), reqVO.getItemIds()));
     }
 
     @PostMapping("/revoke-credit")
@@ -742,8 +744,12 @@ public class BarPayController {
         private String signer;
         private String note;
         private String requestId;
-        /** 签完顺手清台。不传是不清（默认遵守 autoClearAfterPay=false） */
+        /** v1.7.0 #6：挂账永不清台（此字段兼容旧入参但后端强制按 false 处理） */
         private Boolean clearTable;
+        /** v1.7.0 #6：可选，按单挂账指定批次 ID */
+        private Long batchId;
+        /** v1.7.0 #6：可选，按品/按单挂账指定明细 ID 列表 */
+        private List<Long> itemIds;
     }
 
     @Data
@@ -782,6 +788,10 @@ public class BarPayController {
     public static class CreditTabVO {
         private Long id;
         private Long orderId;
+        /** v1.7.0 #6：按单挂账关联批次 ID */
+        private Long batchId;
+        /** v1.7.0 #6：按单/按品挂账覆盖的明细 ID 列表（逗号分隔） */
+        private String markItems;
         private String tableNo;
         private String signer;
         private Long creditStaffId;

@@ -74,6 +74,8 @@ public class BarOrderController {
     @Resource
     private BarOrderService orderService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarOrderBatchOpsService batchOpsService;
+    @Resource
     private BarAdjustService adjustService;
     @Resource
     private BarVoidApprovalService voidApprovalService;
@@ -443,6 +445,26 @@ public class BarOrderController {
                 Boolean.TRUE.equals(reqVO.getPrepay())));
     }
 
+    @PostMapping("/append-batch")
+    @Operation(summary = "v1.7.0 #1.2 结账页「继续点单」：向当前未结批次直接追加商品明细（同单号，后结仅打新增出品单）")
+    public CommonResult<Long> appendBatch(@Valid @RequestBody AppendBatchReqVO reqVO) {
+        List<BarOrderService.PlaceItem> items = BeanUtils.toBean(reqVO.getItems(), BarOrderService.PlaceItem.class);
+        return success(batchOpsService.appendItemsToBatch(reqVO.getBatchId(), items, reqVO.getRemark(),
+                requestId(reqVO.getRequestId())));
+    }
+
+    @PostMapping("/cancel-batch")
+    @Operation(summary = "v1.7.0 #1.3 结账页未付明细「取消订单」：未出票直消；已出票后结走整批退品或退品审批；有收款/验券拦截")
+    public CommonResult<CancelBatchRespVO> cancelBatch(@Valid @RequestBody CancelBatchReqVO reqVO) {
+        cn.iocoder.yudao.module.bar.service.BarOrderBatchOpsService.CancelBatchResult r = batchOpsService.cancelUnpaidBatch(
+                reqVO.getBatchId(), reqVO.getReason(), requestId(reqVO.getRequestId()));
+        CancelBatchRespVO vo = new CancelBatchRespVO();
+        vo.setMode(r.mode());
+        vo.setCount(r.count());
+        vo.setRequestIds(r.requestIds());
+        return success(vo);
+    }
+
     @PostMapping("/quick-place")
     @Operation(summary = "1.0.14 仅点单模式（吧台直点）：原子建不占物理桌的直点单并落先付批次，直接返回单号进结账")
     public CommonResult<QuickPlaceRespVO> quickPlace(@Valid @RequestBody QuickPlaceReqVO reqVO) {
@@ -519,19 +541,55 @@ public class BarOrderController {
         return success(BeanUtils.toBean(p, PreviewRespVO.class));
     }
 
+    @GetMapping("/gift-eligible-staff")
+    @Operation(summary = "v1.7.0 #1.4 本店在职具备赠酒权限且剩余赠额 > 0（含店主不限）的员工列表，供结账页选人赠送")
+    public CommonResult<List<EligibleGiftStaffVO>> giftEligibleStaff(
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "amountFen", required = false) Integer amountFen) {
+        return success(adjustService.eligibleGiftStaff(productId, amountFen).stream().map(s -> {
+            EligibleGiftStaffVO vo = new EligibleGiftStaffVO();
+            vo.setUserId(s.userId());
+            vo.setName(s.name());
+            vo.setStaffNo(s.staffNo());
+            vo.setOwner(s.owner());
+            vo.setUnlimited(s.unlimited());
+            vo.setShiftCap(s.shiftCap());
+            vo.setShiftUsed(s.shiftUsed());
+            vo.setShiftLeft(s.shiftLeft());
+            vo.setMonthlyCap(s.monthlyCap());
+            vo.setMonthlyUsed(s.monthlyUsed());
+            vo.setMonthlyLeft(s.monthlyLeft());
+            vo.setEffectiveLeft(s.effectiveLeft());
+            vo.setProductAllowed(s.productAllowed());
+            vo.setQuotaEnough(s.quotaEnough());
+            vo.setQuotaMasked(s.quotaMasked());
+            return vo;
+        }).toList());
+    }
+
     @PostMapping("/gift-item")
-    @Operation(summary = "赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报\"超出本班赠送额度，可赠 X 元\"")
+    @Operation(summary = "赠送：把一样酒里的几份送给客人。v1.7.0 #1.4 支持传 giftStaffUserId 代选有赠额员工赠送")
     public CommonResult<Boolean> giftItem(@Valid @RequestBody AdjustReqVO reqVO) {
-        permService.requireGift();
-        adjustService.giftItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), requestId(reqVO.getRequestId()));
+        if (reqVO.getGiftStaffUserId() != null) {
+            adjustService.giftItemForStaff(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(),
+                    requestId(reqVO.getRequestId()), reqVO.getGiftStaffUserId());
+        } else {
+            permService.requireGift();
+            adjustService.giftItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), requestId(reqVO.getRequestId()));
+        }
         return success(true);
     }
 
     @PostMapping("/gift-items")
-    @Operation(summary = "0.8.0 #2 批量赠送多个商品（单事务原子校验本班赠送额度）")
+    @Operation(summary = "0.8.0 #2 → v1.7.0 #1.4 批量赠送多个商品（支持 giftStaffUserId 代选员工）")
     public CommonResult<Boolean> giftItems(@Valid @RequestBody GiftItemsReqVO reqVO) {
-        permService.requireGift();
-        adjustService.giftItems(reqVO.getItemIds(), reqVO.getReason(), requestId(reqVO.getRequestId()));
+        if (reqVO.getGiftStaffUserId() != null) {
+            adjustService.giftItemsForStaff(reqVO.getItemIds(), reqVO.getReason(),
+                    requestId(reqVO.getRequestId()), reqVO.getGiftStaffUserId());
+        } else {
+            permService.requireGift();
+            adjustService.giftItems(reqVO.getItemIds(), reqVO.getReason(), requestId(reqVO.getRequestId()));
+        }
         return success(true);
     }
 
@@ -771,7 +829,7 @@ public class BarOrderController {
                         }
                         int bp = ob.getPaidAmount() == null ? 0 : Math.max(0, ob.getPaidAmount());
                         int bv = ob.getPayDetails() == null ? 0 : ob.getPayDetails().stream()
-                                .filter(pd -> pd != null && Boolean.TRUE.equals(pd.getVoucher()))
+                                .filter(pd -> pd != null && (Boolean.TRUE.equals(pd.getVoucher()) || Boolean.TRUE.equals(pd.getCredit())))
                                 .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
                         sumDirectPaid += Math.max(0, bp - bv);
                     }
@@ -983,25 +1041,45 @@ public class BarOrderController {
                     int lineSum = extractBatchLines(b, true).stream().mapToInt(l -> l.getAmount() == null ? 0 : Math.max(0, l.getAmount())).sum();
                     allEmitWeights.put(b.getId(), Math.max(1L, lineSum > 0 ? lineSum : (b.getPaidAmount() == null ? 1L : b.getPaidAmount())));
                 }
+                int ordWholeRepaidCredit = payCtx.creditTabsOf(s.getId()).stream()
+                        .filter(ct -> Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(ct.getStatus())
+                                && ct.getBatchId() == null
+                                && (ct.getMarkItems() == null || ct.getMarkItems().isBlank()))
+                        .mapToInt(ct -> ct.getAmount() == null ? 0 : Math.max(0, ct.getAmount())).sum();
                 for (BatchRespVO b : emitBatches) {
                     List<PayDetailLineVO> bDetails = b.getPayDetails() != null ? b.getPayDetails() : List.of();
                     int bPaid = b.getPaidAmount() == null ? 0 : Math.max(0, b.getPaidAmount());
                     int bCredit;
+                    int bRepaidCredit;
                     int bVoucher;
                     int netSettled;
                     if (Boolean.TRUE.equals(b.getWholeOrderPay()) && wholeBatchIds.size() > 1) {
                         bCredit = allocateFenByWeight(ordUnpaidCredit, wholeBatchIds, wholeWeights, b.getId());
+                        // L3 Carbon R2 P1-2：多批整单已回款挂账统一按批次权重守恒分摊，避免共享 bDetails 全额重复累加
+                        bRepaidCredit = ordWholeRepaidCredit > 0
+                                ? allocateFenByWeight(ordWholeRepaidCredit, wholeBatchIds, wholeWeights, b.getId())
+                                : 0;
                         bVoucher = allocateFenByWeight(sharedVoucherTotal, wholeBatchIds, wholeWeights, b.getId());
                         netSettled = allocateFenByWeight(wholeNetPool, wholeBatchIds, wholeWeights, b.getId());
                     } else if (Boolean.TRUE.equals(b.getWholeOrderPay()) && wholeBatchIds.size() == 1) {
                         bCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCredit()))
                                 .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        bRepaidCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCreditRepaid()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        if (bRepaidCredit == 0 && ordWholeRepaidCredit > 0) {
+                            bRepaidCredit = ordWholeRepaidCredit;
+                        }
                         bVoucher = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getVoucher()))
                                 .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
                         netSettled = wholeNetPool;
                     } else {
                         bCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCredit()))
                                 .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        bRepaidCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCreditRepaid()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        if (bRepaidCredit == 0 && ordWholeRepaidCredit > 0 && emitBatches.size() == 1) {
+                            bRepaidCredit = ordWholeRepaidCredit;
+                        }
                         bVoucher = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getVoucher()))
                                 .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
                         netSettled = Math.max(0, bPaid - bVoucher);
@@ -1013,15 +1091,17 @@ public class BarOrderController {
                             ? ordVoidedCredit
                             : allocateFenByWeight(ordVoidedCredit, allEmitIds, allEmitWeights, b.getId());
                     boolean bCreditUnpaid = !isFullRev && bCredit > 0;
-                    boolean bCreditRepaid = !isFullRev && !bCreditUnpaid && ordCreditRepaid
-                            && (emitBatches.size() == 1 || Boolean.TRUE.equals(b.getWholeOrderPay()) || Boolean.TRUE.equals(b.getSettledMark()));
+                    // L3 Helium P1-4 / Carbon P0-5：严格按批次自身挂账回款归属判定，严禁因 settledMark=true 把同桌纯现金/微信批次误标为「挂账已回」
+                    boolean bCreditRepaid = !isFullRev && !bCreditUnpaid
+                            && (Boolean.TRUE.equals(b.getCreditRepaid()) || bRepaidCredit > 0
+                            || (ordCreditRepaid && (emitBatches.size() == 1 || Boolean.TRUE.equals(b.getWholeOrderPay()))));
                     List<ClosedLine> pLines = extractBatchLines(b, true);
                     int revLineSum = pLines.stream().mapToInt(l -> l.getAmount() == null ? 0 : Math.max(0, l.getAmount())).sum();
-                    // L3 Helium P0-2 & Carbon P0-2：门店代金券属纯优惠抵扣，严禁计入实结 amount 与 paidAmount（对齐已清台 ClosedOrderRespVO.amount）
+                    // L3 Helium P0-2 & Carbon P0-2/P0-5：门店代金券不入实结，未回款与已回款挂账均严禁计入营业实收（revenueAmount / countedInRevenue）
                     int displayAmt = isFullRev
                             ? (emitBatches.size() == 1 ? (s.getPayAmount() == null ? revLineSum : s.getPayAmount()) : allocateFenByWeight(s.getPayAmount() == null ? 0 : Math.max(0, s.getPayAmount()), allEmitIds, allEmitWeights, b.getId()))
                             : netSettled;
-                    int cashLikeNet = isFullRev ? 0 : Math.max(0, netSettled - bCredit);
+                    int cashLikeNet = isFullRev ? 0 : Math.max(0, netSettled - bCredit - bRepaidCredit);
                     ReportOrderItemVO row = new ReportOrderItemVO();
                     row.setRowKey("d_s" + s.getSettleId() + "_b" + b.getId());
                     row.setTab("paid");
@@ -1157,7 +1237,8 @@ public class BarOrderController {
             List<BarPaymentDO> orderPays = payCtx.paymentsByOrder().getOrDefault(ord.getId(), List.of());
             String ordNo5 = String.format("%05d", ord.getId() % 100000);
             String staffNm = ord.getStaffId() == null ? "" : userName(ord.getStaffId(), names);
-            boolean wholePaysClaimedBySettledBatch = false;
+            // L3 Carbon R2 P1-2：精准追踪已被具体批次 bDetails 实际承接的 paymentId，避免按单挂账 settledMark=true 误吞同桌整单定金/预收款
+            Set<Long> claimedPayIds = new HashSet<>();
             for (BatchRespVO b : obList) {
                 if (Boolean.TRUE.equals(b.getPrepayCanceled()) || Boolean.TRUE.equals(b.getPrepayPending())) {
                     continue;
@@ -1167,8 +1248,16 @@ public class BarOrderController {
                 if (bPaid <= 0 && bDetails.isEmpty()) {
                     continue;
                 }
-                if (Boolean.TRUE.equals(b.getSettledMark())) {
-                    wholePaysClaimedBySettledBatch = true;
+                Set<Long> bDetailPayIds = new HashSet<>();
+                for (PayDetailLineVO pd : bDetails) {
+                    if (pd != null && pd.getPaymentIds() != null) {
+                        for (Long pid : pd.getPaymentIds()) {
+                            if (pid != null) {
+                                bDetailPayIds.add(pid);
+                                claimedPayIds.add(pid);
+                            }
+                        }
+                    }
                 }
                 // 精准核验该在桌已付批次的收款营业日（防跨日营业日误串）
                 Set<Long> bItemIds = b.getItems() == null ? Set.of()
@@ -1195,7 +1284,7 @@ public class BarOrderController {
                             matched = true;
                             matchedMarkItemIds.add(p.getGrouponItemId());
                         }
-                    } else if (Boolean.TRUE.equals(b.getSettledMark())) {
+                    } else if (p.getId() != null && bDetailPayIds.contains(p.getId())) {
                         matched = true;
                     }
                     if (matched) {
@@ -1204,6 +1293,27 @@ public class BarOrderController {
                         }
                         if (p.getPaidAt() != null && (payAt == null || p.getPaidAt().isAfter(payAt))) {
                             payAt = p.getPaidAt();
+                        }
+                    }
+                }
+                // L3 Carbon P2-5c：在桌挂账批次若无 BarPaymentDO，优先按归属 BarCreditTabDO 的 bizDate / signedAt 归属营业日（防跨日回退旧批次下单日）
+                for (cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO ct : payCtx.creditTabsOf(ord.getId())) {
+                    if (ct == null) continue;
+                    boolean ctMatched = b.getId() != null && b.getId().equals(ct.getBatchId());
+                    if (!ctMatched && ct.getMarkItems() != null && !ct.getMarkItems().isBlank()) {
+                        for (Long mid : BarPayService.parseMarkItemIdList(ct.getMarkItems())) {
+                            if (bItemIds.contains(mid)) {
+                                ctMatched = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (ctMatched) {
+                        if (ct.getBizDate() != null && (payBizDate == null || ct.getBizDate().isAfter(payBizDate))) {
+                            payBizDate = ct.getBizDate();
+                        }
+                        if (ct.getSignedAt() != null && (payAt == null || ct.getSignedAt().isAfter(payAt))) {
+                            payAt = ct.getSignedAt();
                         }
                     }
                 }
@@ -1216,11 +1326,15 @@ public class BarOrderController {
                 }
                 int bCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCredit()))
                         .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                int bRepaidCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCreditRepaid()))
+                        .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
                 int bVoucher = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getVoucher()))
                         .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
                 boolean bCreditUnpaid = bCredit > 0;
+                boolean bCreditRepaid = !bCreditUnpaid && (Boolean.TRUE.equals(b.getCreditRepaid()) || bRepaidCredit > 0);
                 int netSettled = Math.max(0, bPaid - bVoucher);
-                int cashLikeNet = Math.max(0, netSettled - bCredit);
+                // L3 Carbon P0-5：在桌已回款挂账严禁计入营业实收（cashLikeNet 必须同步扣除 bRepaidCredit）
+                int cashLikeNet = Math.max(0, netSettled - bCredit - bRepaidCredit);
                 List<ClosedLine> paidLines = extractBatchLines(b, true);
                 if (paidLines.isEmpty() && !matchedMarkItemIds.isEmpty()) {
                     // L3 Carbon P1-1：按品部分扣款尚未置 paidMark 时，按 markItems 命中项回显明细，绝不出现 0 项幽灵单
@@ -1259,7 +1373,7 @@ public class BarOrderController {
                 row.setCreditAmount(bCredit);
                 row.setVoidedCredit(0);
                 row.setCreditUnpaid(bCreditUnpaid);
-                row.setCreditRepaid(false);
+                row.setCreditRepaid(bCreditRepaid);
                 row.setCountedInRevenue(!bCreditUnpaid && cashLikeNet > 0);
                 row.setVoucherOff(bVoucher);
                 row.setReversed(false);
@@ -1267,7 +1381,7 @@ public class BarOrderController {
                 row.setCashCall(false);
                 row.setPendingVoidCount(0);
                 row.setReserveKind(ord.getReserveKind() == null ? 0 : ord.getReserveKind());
-                row.setTag(bCreditUnpaid ? "挂账" : "在桌已收");
+                row.setTag(bCreditUnpaid ? "挂账" : (bCreditRepaid ? "挂账已回" : "在桌已收"));
                 fillPayMetaFromDetails(row, bDetails, bCreditUnpaid, null, null, b.getPaidMethodSummary());
                 row.setWholeOrderPay(Boolean.TRUE.equals(b.getWholeOrderPay()));
                 row.setCanEditAttribution(false);
@@ -1275,14 +1389,15 @@ public class BarOrderController {
                 row.setAmountMasked(false);
                 paidItems.add(row);
             }
-            // L3 Carbon P1-1 & Helium P1-6：在桌未结单的整单预收款/定金/反结账原已收款（未绑定 markItems 且无 settledMark 批次承接）
-            if (!wholePaysClaimedBySettledBatch && !orderPays.isEmpty()) {
+            // L3 Carbon P1-1 & Helium P1-6 & Carbon R2 P1-2：在桌未结单的整单预收款/定金/反结账原已收款（按 claimedPayIds 精确去重，0 漏算、0 重算）
+            if (!orderPays.isEmpty()) {
                 List<BarPaymentDO> dayWholePays = new ArrayList<>();
                 LocalDateTime lastWpAt = null;
                 int wpNetSum = 0;
                 for (BarPaymentDO p : orderPays) {
                     if (p == null) continue;
                     if (Integer.valueOf(6).equals(p.getMethod())) continue;
+                    if (p.getId() != null && claimedPayIds.contains(p.getId())) continue;
                     int net = Math.max(0, (p.getAmount() == null ? 0 : p.getAmount()) - (p.getRefundedAmount() == null ? 0 : p.getRefundedAmount()));
                     if (net <= 0) continue;
                     List<Long> marks = BarPayService.parseMarkItemIdList(p.getMarkItems());
@@ -2276,6 +2391,33 @@ public class BarOrderController {
                 vo.setWholeOrderPay(bpb.wholeOrderPay());
                 String sumLbl = summarizePayDetails(bpb.details());
                 vo.setPaidMethodSummary(sumLbl != null ? sumLbl : (d.methodLabels().isEmpty() ? null : String.join("+", d.methodLabels())));
+                // v1.7.0 #4 & #6（+ L3 Helium P1-8 / Carbon P1-2）：仅汇总可原位改渠道的线下收款 ID（与全渠道 paymentIds 解耦）
+                List<Long> chPayIds = new ArrayList<>();
+                for (PayDetailLineVO pd : bpb.details()) {
+                    if (pd != null && Boolean.TRUE.equals(pd.getChangeableOffline()) && pd.getChangeablePaymentIds() != null) {
+                        for (Long pid : pd.getChangeablePaymentIds()) {
+                            if (pid != null && !chPayIds.contains(pid)) {
+                                chPayIds.add(pid);
+                            }
+                        }
+                    }
+                }
+                vo.setHasChangeableOffline(!chPayIds.isEmpty());
+                vo.setChangeablePaymentIds(chPayIds);
+                if (bpb.primaryCreditTab() != null) {
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO pct = bpb.primaryCreditTab();
+                    vo.setCreditTabId(pct.getId());
+                    vo.setCreditTabStatus(pct.getStatus());
+                    vo.setCreditStaffName(pct.getSigner());
+                    vo.setCreditTabAmount(pct.getAmount());
+                    vo.setCreditRepaid(Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(pct.getStatus()));
+                } else {
+                    vo.setCreditTabId(null);
+                    vo.setCreditTabStatus(null);
+                    vo.setCreditStaffName(null);
+                    vo.setCreditTabAmount(null);
+                    vo.setCreditRepaid(false);
+                }
                 // 1.6.0 #11（L2 P1-1/P2-2）：已结批次/已付按品批次的 paidAmount 严格对齐对应支付方式的实际付款金额（抹零/折扣/0元减免/直付全退归零/含未核券团购多批合付分摊）
                 int detailTotalFen = sumPayDetailAmounts(bpb.details());
                 if (d.allChargedDirectlyMarked()) {
@@ -2303,6 +2445,9 @@ public class BarOrderController {
             } else {
                 vo.setPayDetails(List.of());
                 vo.setWholeOrderPay(false);
+                vo.setHasChangeableOffline(false);
+                vo.setChangeablePaymentIds(List.of());
+                vo.setCreditRepaid(false);
                 vo.setPaidMethodSummary(d.methodLabels().isEmpty() ? null : String.join("+", d.methodLabels()));
             }
             result.add(vo);
@@ -2310,12 +2455,14 @@ public class BarOrderController {
         return result;
     }
 
-    /** 1.5.0 #1：单次批量预取多张订单的收款流水、会员本赠净拆、已核销门店代金券与未回签单（0 N+1） */
+    /** 1.5.0 #1 + v1.7.0 #4/#6：单次批量预取多张订单的收款流水、会员本赠净拆、已核销门店代金券、挂账明细与当前班次 ID（0 N+1） */
     private record OrderPayContext(
             Map<Long, List<BarPaymentDO>> paymentsByOrder,
             Map<Long, int[]> memberSplitByPayId,
             Map<Long, List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult>> vouchersByOrder,
-            Map<Long, Integer> creditsByOrder) {
+            Map<Long, Integer> creditsByOrder,
+            Map<Long, List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>> activeCreditTabsByOrder,
+            Long currentOpenShiftId) {
         int voucherOffOf(Long orderId) {
             if (orderId == null) return 0;
             int sum = 0;
@@ -2327,6 +2474,13 @@ public class BarOrderController {
         int creditOf(Long orderId) {
             return orderId == null ? 0 : Math.max(0, creditsByOrder.getOrDefault(orderId, 0));
         }
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> creditTabsOf(Long orderId) {
+            return orderId == null ? List.of() : activeCreditTabsByOrder.getOrDefault(orderId, List.of());
+        }
+        boolean hasRepaidCredit(Long orderId) {
+            return creditTabsOf(orderId).stream().anyMatch(t ->
+                    Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(t.getStatus()));
+        }
     }
 
     private record BatchPayBuild(
@@ -2335,7 +2489,8 @@ public class BarOrderController {
             boolean scopedCovered,
             int directPaySum,
             int scopedVoucherSum,
-            Set<Long> scopedBatchUnion
+            Set<Long> scopedBatchUnion,
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO primaryCreditTab
     ) {}
 
     private static int sumPayDetailAmounts(List<PayDetailLineVO> details) {
@@ -2408,7 +2563,7 @@ public class BarOrderController {
 
     private OrderPayContext loadOrderPayContext(Collection<Long> orderIds, Map<Long, Integer> preloadedCredits) {
         if (orderIds == null || orderIds.isEmpty()) {
-            return new OrderPayContext(Map.of(), Map.of(), Map.of(), Map.of());
+            return new OrderPayContext(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null);
         }
         Map<Long, List<BarPaymentDO>> paymentsByOrder = payService.receivedPaymentsByOrderIds(orderIds);
         List<Long> memberPayIds = new ArrayList<>();
@@ -2422,8 +2577,25 @@ public class BarOrderController {
         Map<Long, int[]> memberSplits = memberPayIds.isEmpty() ? Map.of() : payService.memberNetSplitByPaymentIds(memberPayIds);
         Map<Long, List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult>> vouchers =
                 memberCouponService.listUsedVouchersByOrderIds(orderIds);
-        Map<Long, Integer> credits = preloadedCredits != null ? preloadedCredits : payService.creditOf(orderIds);
-        return new OrderPayContext(paymentsByOrder, memberSplits, vouchers, credits);
+        Map<Long, List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>> activeTabs =
+                payService.activeCreditTabsByOrderIds(orderIds);
+        Map<Long, Integer> credits;
+        if (preloadedCredits != null) {
+            credits = preloadedCredits;
+        } else {
+            credits = new HashMap<>();
+            activeTabs.forEach((oid, tabs) -> {
+                int u = tabs.stream()
+                        .filter(t -> Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_UNPAID).equals(t.getStatus()))
+                        .mapToInt(t -> t.getAmount() == null ? 0 : Math.max(0, t.getAmount()))
+                        .sum();
+                if (u > 0) {
+                    credits.put(oid, u);
+                }
+            });
+        }
+        Long curShiftId = payService.currentOpenShiftId();
+        return new OrderPayContext(paymentsByOrder, memberSplits, vouchers, credits, activeTabs, curShiftId);
     }
 
     private List<PayDetailLineVO> buildOrderPayDetails(Long orderId, OrderPayContext ctx, int unpaidCredit) {
@@ -2432,9 +2604,13 @@ public class BarOrderController {
         }
         return aggregatePayDetails(
                 ctx.paymentsByOrder().getOrDefault(orderId, List.of()),
+                Map.of(),
                 ctx.memberSplitByPayId(),
                 ctx.vouchersByOrder().getOrDefault(orderId, List.of()),
-                Math.max(0, unpaidCredit)
+                Math.max(0, unpaidCredit),
+                List.of(),
+                ctx.currentOpenShiftId(),
+                false
         );
     }
 
@@ -2444,6 +2620,8 @@ public class BarOrderController {
                                                Map<Long, Long> itemNetById, Map<Long, Long> batchUnmarkedNormalNetByBatchId,
                                                OrderPayContext ctx) {
         boolean multiWholeBatches = remainingWholeBatchIds != null && remainingWholeBatchIds.size() > 1;
+        boolean blockOfflineChange = order != null && Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus())
+                && ctx.hasRepaidCredit(orderId);
         List<BarPaymentDO> allPays = ctx.paymentsByOrder().getOrDefault(orderId, List.of());
         List<BarPaymentDO> directPays = new ArrayList<>();
         Map<Long, Integer> directAllocByPayId = new HashMap<>();
@@ -2471,17 +2649,58 @@ public class BarOrderController {
                 wholePaysNetSum += net;
             }
         }
-        int directPaySum = directPays.isEmpty() ? 0
-                : sumPayDetailAmounts(aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), List.of(), 0));
-        if (allChargedDirectlyMarked && !directPays.isEmpty()) {
-            List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), List.of(), 0);
-            return new BatchPayBuild(lines, false, false, directPaySum, 0, Set.of());
+        // v1.7.0 #6：将订单有效挂账拆分为「本批按单挂账（directCreditTabs）」与「整单挂账（wholeCreditTabs）」
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> allOrderTabs = ctx.creditTabsOf(orderId);
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> directCreditTabs = new ArrayList<>();
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> wholeCreditTabs = new ArrayList<>();
+        int wholeUnpaidCreditSum = 0;
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO ct : allOrderTabs) {
+            if (ct == null) continue;
+            boolean isScoped = ct.getBatchId() != null || (ct.getMarkItems() != null && !ct.getMarkItems().isBlank());
+            if (isScoped) {
+                boolean hit = batchId != null && batchId.equals(ct.getBatchId());
+                if (!hit && ct.getMarkItems() != null && !ct.getMarkItems().isBlank()) {
+                    for (Long mid : BarPayService.parseMarkItemIdList(ct.getMarkItems())) {
+                        if (batchItemIds.contains(mid)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                if (hit) {
+                    directCreditTabs.add(ct);
+                }
+            } else {
+                wholeCreditTabs.add(ct);
+                if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_UNPAID).equals(ct.getStatus())) {
+                    wholeUnpaidCreditSum += ct.getAmount() == null ? 0 : Math.max(0, ct.getAmount());
+                }
+            }
+        }
+        // L3 Carbon R2 P1-2：整单老挂账在 v1.6.0+ 登记回款时不写 bar_payment（repaidPaymentId == null），必须纳入 wholeActiveCreditSum 防金额归零 ¥0.00
+        int wholeActiveCreditSum = wholeUnpaidCreditSum;
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO wt : wholeCreditTabs) {
+            if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(wt.getStatus())
+                    && wt.getRepaidPaymentId() == null) {
+                wholeActiveCreditSum += wt.getAmount() == null ? 0 : Math.max(0, wt.getAmount());
+            }
+        }
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO primaryDirectTab = directCreditTabs.stream()
+                .filter(t -> Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_UNPAID).equals(t.getStatus()))
+                .findFirst().orElse(directCreditTabs.isEmpty() ? null : directCreditTabs.get(0));
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO primaryWholeTab = wholeCreditTabs.stream()
+                .filter(t -> Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_UNPAID).equals(t.getStatus()))
+                .findFirst().orElse(wholeCreditTabs.isEmpty() ? null : wholeCreditTabs.get(0));
+
+        int directPaySum = (directPays.isEmpty() && directCreditTabs.isEmpty()) ? 0
+                : sumPayDetailAmounts(aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(),
+                        List.of(), 0, directCreditTabs, ctx.currentOpenShiftId(), blockOfflineChange));
+        if (allChargedDirectlyMarked && (!directPays.isEmpty() || !directCreditTabs.isEmpty())) {
+            List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(),
+                    List.of(), 0, directCreditTabs, ctx.currentOpenShiftId(), blockOfflineChange);
+            return new BatchPayBuild(lines, false, false, directPaySum, 0, Set.of(), primaryDirectTab);
         }
         if (batchSettledOrOrderPaid) {
-            // 1.5.3 #4（Helium/Carbon P1-4）：按 usedBatchIds 精确隔离各批次代金券归属（历史空值回退整单）；
-            // 1) 兼容本批部分按品直付 + 专属代金券抵清余款（不丢弃 directPays）；
-            // 2) 计入整单打折、手动减免与自动抹零，避免打折/减免单误把后批整单微信串入前批；
-            // 3) 仅当存在其他整单批次承接 wholePays/credit（或无 wholePays/credit）时隔离，杜绝单批低消补差桌误吞微信/签单
             List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult> allOrderVouchers =
                     ctx.vouchersByOrder().getOrDefault(orderId, List.of());
             List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult> batchVouchers = new ArrayList<>();
@@ -2522,8 +2741,8 @@ public class BarOrderController {
             long orderReduceWipe = order == null ? 0L
                     : Math.max(0L, (order.getReduceAmount() == null ? 0L : order.getReduceAmount())
                             + (order.getAutoWipeOff() == null ? 0L : order.getAutoWipeOff()));
-            int credit = ctx.creditOf(orderId);
-            long wholeAndCreditSum = wholePaysNetSum + credit;
+            int credit = wholeUnpaidCreditSum;
+            long wholeAndCreditSum = wholePaysNetSum + wholeActiveCreditSum;
             boolean coveredExactly = scopedVoucherSum >= discountedScopedNet;
             boolean coveredWithOrderOff = orderReduceWipe > 0L
                     && scopedVoucherSum >= Math.max(0L, discountedScopedNet - orderReduceWipe)
@@ -2533,21 +2752,36 @@ public class BarOrderController {
                     && (coveredExactly || coveredWithOrderOff)
                     && (wholeAndCreditSum == 0L || hasOtherWholeBatch);
             if (fullyCoveredByScopedVouchers) {
-                List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), batchVouchers, 0);
-                return new BatchPayBuild(lines, scopedBatchUnion.size() > 1, true, directPaySum, (int) Math.min(Integer.MAX_VALUE, scopedVoucherSum), scopedBatchUnion);
+                List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(),
+                        batchVouchers, 0, directCreditTabs, ctx.currentOpenShiftId(), blockOfflineChange);
+                return new BatchPayBuild(lines, scopedBatchUnion.size() > 1, true, directPaySum, (int) Math.min(Integer.MAX_VALUE, scopedVoucherSum), scopedBatchUnion, primaryDirectTab);
             }
             List<BarPaymentDO> combined = new ArrayList<>(directPays);
             combined.addAll(wholePays);
-            List<PayDetailLineVO> lines = aggregatePayDetails(combined, directAllocByPayId, ctx.memberSplitByPayId(), batchVouchers, credit);
-            boolean isWhole = multiWholeBatches && (!wholePays.isEmpty() || !batchVouchers.isEmpty() || credit > 0);
-            return new BatchPayBuild(lines, isWhole, false, directPaySum, 0, Set.of());
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> combinedCreditTabs = new ArrayList<>(directCreditTabs);
+            // L3 Carbon R2 P1-2：整单老挂账同步纳入未回款与 v1.6.0+ 无 bar_payment 的已回款条目，确保桌台卡片与订单已收金额绝不归零
+            for (cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO wt : wholeCreditTabs) {
+                boolean isUnpaid = Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_UNPAID).equals(wt.getStatus());
+                boolean isRepaidNoPay = Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(wt.getStatus())
+                        && wt.getRepaidPaymentId() == null;
+                if (isUnpaid || isRepaidNoPay) {
+                    combinedCreditTabs.add(wt);
+                }
+            }
+            int fallbackCredit = combinedCreditTabs.isEmpty() ? credit : 0;
+            List<PayDetailLineVO> lines = aggregatePayDetails(combined, directAllocByPayId, ctx.memberSplitByPayId(),
+                    batchVouchers, fallbackCredit, combinedCreditTabs, ctx.currentOpenShiftId(), blockOfflineChange);
+            boolean isWhole = multiWholeBatches && (!wholePays.isEmpty() || !batchVouchers.isEmpty() || wholeActiveCreditSum > 0);
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO primaryTab = primaryDirectTab != null ? primaryDirectTab : primaryWholeTab;
+            return new BatchPayBuild(lines, isWhole, false, directPaySum, 0, Set.of(), primaryTab);
         }
-        // 未结批次但有部分按品付/团购核销
-        if (!directPays.isEmpty()) {
-            List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(), List.of(), 0);
-            return new BatchPayBuild(lines, false, false, directPaySum, 0, Set.of());
+        // 未结批次但有部分按品付/团购核销/按品挂账
+        if (!directPays.isEmpty() || !directCreditTabs.isEmpty()) {
+            List<PayDetailLineVO> lines = aggregatePayDetails(directPays, directAllocByPayId, ctx.memberSplitByPayId(),
+                    List.of(), 0, directCreditTabs, ctx.currentOpenShiftId(), blockOfflineChange);
+            return new BatchPayBuild(lines, false, false, directPaySum, 0, Set.of(), primaryDirectTab);
         }
-        return new BatchPayBuild(List.of(), false, false, 0, 0, Set.of());
+        return new BatchPayBuild(List.of(), false, false, 0, 0, Set.of(), null);
     }
 
     private static List<PayDetailLineVO> aggregatePayDetails(
@@ -2555,7 +2789,7 @@ public class BarOrderController {
             Map<Long, int[]> memberSplits,
             List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult> vouchers,
             int unpaidCredit) {
-        return aggregatePayDetails(payments, Map.of(), memberSplits, vouchers, unpaidCredit);
+        return aggregatePayDetails(payments, Map.of(), memberSplits, vouchers, unpaidCredit, List.of(), null, false);
     }
 
     private static List<PayDetailLineVO> aggregatePayDetails(
@@ -2563,7 +2797,10 @@ public class BarOrderController {
             Map<Long, Integer> allocatedNetOverride,
             Map<Long, int[]> memberSplits,
             List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult> vouchers,
-            int unpaidCredit) {
+            int unpaidCredit,
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> explicitCreditTabs,
+            Long currentOpenShiftId,
+            boolean blockOfflineChange) {
         List<PayDetailLineVO> out = new ArrayList<>();
         // 1) 门店代金券置于首位（纯优惠抵扣，严禁计入营业实收；让混合付摘要自然呈现「代金券+微信」）
         if (vouchers != null && !vouchers.isEmpty()) {
@@ -2597,7 +2834,7 @@ public class BarOrderController {
                 out.add(vLine);
             }
         }
-        // 2) 各真实支付渠道按 (method, payMethodId, label) 聚合并做会员本赠精确拆解
+        // 2) 各真实支付渠道按 (method, payMethodId, label) 聚合并做会员本赠精确拆解 + 收集本班可改现金/自定义收款 ID
         Map<String, PayDetailLineVO> byChannel = new LinkedHashMap<>();
         if (payments != null) {
             for (BarPaymentDO p : payments) {
@@ -2613,6 +2850,12 @@ public class BarOrderController {
                 int m = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
                 boolean isGroup = m == BarPaymentDO.METHOD_GROUPON;
                 boolean isMember = m == BarPaymentDO.METHOD_MEMBER;
+                boolean canChangeThisPay = !blockOfflineChange
+                        && (m == BarPaymentDO.METHOD_CASH || m == BarPaymentDO.METHOD_CUSTOM)
+                        && rawRef == 0
+                        && !"预订定金".equals(p.getRemark())
+                        && currentOpenShiftId != null
+                        && currentOpenShiftId.equals(p.getShiftId());
                 String lbl = cn.iocoder.yudao.module.bar.service.BarPayMethodService.displayName(
                         p.getPayMethodName(), m, p.getGrouponPlatform());
                 if (lbl == null || lbl.isBlank()) {
@@ -2632,6 +2875,7 @@ public class BarOrderController {
                     line.setGroupon(isGroup);
                     line.setCredit(false);
                     line.setMemberCard(isMember);
+                    line.setChangeableOffline(false);
                     if (isMember) {
                         line.setMemberPrincipal(0);
                         line.setMemberGift(0);
@@ -2641,6 +2885,24 @@ public class BarOrderController {
                 line.setAmount(line.getAmount() + net);
                 line.setPaidAmount(line.getPaidAmount() + paid);
                 line.setRefundedAmount(line.getRefundedAmount() + ref);
+                // L3 Helium P1-8 / Carbon P1-2：全渠道始终填充 line.paymentIds 供前端构建完整 settledPayIds 隔离他单；changeablePaymentIds 仅收本班可改现金/自定义
+                if (p.getId() != null) {
+                    if (line.getPaymentIds() == null) {
+                        line.setPaymentIds(new ArrayList<>());
+                    }
+                    if (!line.getPaymentIds().contains(p.getId())) {
+                        line.getPaymentIds().add(p.getId());
+                    }
+                }
+                if (canChangeThisPay && p.getId() != null) {
+                    line.setChangeableOffline(true);
+                    if (line.getChangeablePaymentIds() == null) {
+                        line.setChangeablePaymentIds(new ArrayList<>());
+                    }
+                    if (!line.getChangeablePaymentIds().contains(p.getId())) {
+                        line.getChangeablePaymentIds().add(p.getId());
+                    }
+                }
                 if (isMember) {
                     int[] split = BarPayService.alignMemberSplit(net, p.getId() == null ? null : memberSplits.get(p.getId()));
                     line.setMemberPrincipal((line.getMemberPrincipal() == null ? 0 : line.getMemberPrincipal()) + split[0]);
@@ -2661,17 +2923,39 @@ public class BarOrderController {
         List<PayDetailLineVO> channelRows = new ArrayList<>(byChannel.values());
         channelRows.sort((a, b) -> Integer.compare(b.getAmount(), a.getAmount()));
         out.addAll(channelRows);
-        // 3) 签单挂账
-        if (unpaidCredit > 0) {
+        // 3) 挂账明细（优先逐笔透出 batch-scoped 挂账，兼容老整单挂账聚合）
+        if (explicitCreditTabs != null && !explicitCreditTabs.isEmpty()) {
+            for (cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO ct : explicitCreditTabs) {
+                int amt = ct.getAmount() == null ? 0 : Math.max(0, ct.getAmount());
+                if (amt <= 0) continue;
+                boolean repaid = Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(ct.getStatus());
+                PayDetailLineVO cLine = new PayDetailLineVO();
+                cLine.setMethod(6);
+                cLine.setLabel(repaid ? "挂账(已回)" : "挂账");
+                cLine.setAmount(amt);
+                cLine.setPaidAmount(amt);
+                cLine.setRefundedAmount(0);
+                cLine.setVoucher(false);
+                cLine.setGroupon(false);
+                cLine.setCredit(!repaid);
+                cLine.setCreditRepaid(repaid);
+                cLine.setCreditTabId(ct.getId());
+                cLine.setCreditTabStatus(ct.getStatus());
+                cLine.setCreditStaffName(ct.getSigner());
+                cLine.setMemberCard(false);
+                out.add(cLine);
+            }
+        } else if (unpaidCredit > 0) {
             PayDetailLineVO cLine = new PayDetailLineVO();
             cLine.setMethod(6);
-            cLine.setLabel("签单挂账");
+            cLine.setLabel("挂账");
             cLine.setAmount(unpaidCredit);
             cLine.setPaidAmount(unpaidCredit);
             cLine.setRefundedAmount(0);
             cLine.setVoucher(false);
             cLine.setGroupon(false);
             cLine.setCredit(true);
+            cLine.setCreditRepaid(false);
             cLine.setMemberCard(false);
             out.add(cLine);
         }
@@ -2701,7 +2985,7 @@ public class BarOrderController {
             case "cash+wx" -> "现金+微信";
             case "cash+ali" -> "现金+支付宝";
             case "mix" -> "组合付";
-            case "credit" -> "签单";
+            case "credit" -> "挂账";
             default -> raw.trim();
         };
     }
@@ -2769,6 +3053,8 @@ public class BarOrderController {
         line.setAfterMade(Boolean.TRUE.equals(a.getAfterMade()));
         line.setMadeSetByName(a.getMadeSetBy() == null ? null : name.apply(a.getMadeSetBy()));
         line.setOperatorName(name.apply(a.getOperatedBy()));
+        line.setProxyBy(a.getProxyBy());
+        line.setProxyByName(a.getProxyBy() == null ? null : name.apply(a.getProxyBy()));
         line.setOperatedAt(a.getOperatedAt());
         return line;
     }
@@ -3007,6 +3293,59 @@ public class BarOrderController {
         private Boolean notMade;
         /** 1.0.5 Batch 2 (7A)：退单是否回补数量估清（未出品默认回补，已出品默认不回补，仅店长显式传 true 才补） */
         private Boolean restoreSoldout;
+        /** v1.7.0 #1.4：可选，结账页选人赠送时指定赠酒归属员工 userId */
+        private Long giftStaffUserId;
+    }
+
+    @Data
+    public static class AppendBatchReqVO {
+        @NotNull(message = "请选要追加的订单批次")
+        private Long batchId;
+        @NotEmpty(message = "请至少点一样酒")
+        @Valid
+        private List<PlaceItemVO> items;
+        @Size(max = 100, message = "备注最多 100 个字")
+        private String remark;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+    }
+
+    @Data
+    public static class CancelBatchReqVO {
+        @NotNull(message = "请选要取消的订单批次")
+        private Long batchId;
+        @Size(max = 50, message = "原因最多 50 个字")
+        private String reason;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+    }
+
+    @Data
+    public static class CancelBatchRespVO {
+        /** canceled=未出票直消 / voided=有权直退整批 / pending=提交整批退品审批 */
+        private String mode;
+        private Integer count;
+        private List<Long> requestIds;
+    }
+
+    @Data
+    public static class EligibleGiftStaffVO {
+        private Long userId;
+        private String name;
+        private String staffNo;
+        private Boolean owner;
+        private Boolean unlimited;
+        private Integer shiftCap;
+        private Integer shiftUsed;
+        private Integer shiftLeft;
+        private Integer monthlyCap;
+        private Integer monthlyUsed;
+        private Integer monthlyLeft;
+        private Integer effectiveLeft;
+        private Boolean productAllowed;
+        /** L3 Carbon P1-3：hideGiftAmount 遮罩态仍可由后端直接返回额度是否充足布尔位 */
+        private Boolean quotaEnough;
+        private Boolean quotaMasked;
     }
 
     @Data
@@ -3236,6 +3575,9 @@ public class BarOrderController {
                     b.setPaidAmount(0);
                     b.setUnpaidAmount(0);
                     b.setPayDetails(List.of());
+                    if (b.getCreditTabAmount() != null) {
+                        b.setCreditTabAmount(0);
+                    }
                     if (b.getItems() != null) {
                         for (ItemRespVO it : b.getItems()) {
                             it.setUnitPrice(0);
@@ -3493,6 +3835,15 @@ public class BarOrderController {
         private List<String> codes;
         /** 门店代金券名称摘要 */
         private String voucherNames;
+        /** v1.7.0 #1.1/#4（L3 Helium P1-8）：paymentIds 含该渠道全部关联收款 ID，changeablePaymentIds 仅含本班可改现金/自定义收款 ID */
+        private List<Long> paymentIds;
+        private List<Long> changeablePaymentIds;
+        private Boolean changeableOffline;
+        /** v1.7.0 #6：挂账记录追踪字段 */
+        private Long creditTabId;
+        private Integer creditTabStatus;
+        private String creditStaffName;
+        private Boolean creditRepaid;
     }
 
     @Data
@@ -3647,6 +3998,15 @@ public class BarOrderController {
         private LocalDateTime prepayExpireAt;
         /** 1.4.0 #4（Helium P0-1）：整单/后结已结清标记（复台保持已结，不污染 item.paidMark） */
         private Boolean settledMark;
+        /** v1.7.0 #4：本批次是否存在当班可原位改现金/自定义支付方式的收款 */
+        private Boolean hasChangeableOffline;
+        private List<Long> changeablePaymentIds;
+        /** v1.7.0 #6：本批次关联的挂账信息（供桌台卡片渲染「撤销」按钮与状态） */
+        private Long creditTabId;
+        private Integer creditTabStatus;
+        private String creditStaffName;
+        private Integer creditTabAmount;
+        private Boolean creditRepaid;
         private Long orderedBy;
         private String orderedByName;
         private LocalDateTime orderedAt;
@@ -3766,6 +4126,8 @@ public class BarOrderController {
         private String reason;
         @Size(max = 36, message = "操作编号最多 36 位")
         private String requestId;
+        /** v1.7.0 #1.4：可选，结账页选人赠送时指定赠酒归属员工 userId */
+        private Long giftStaffUserId;
     }
 
     @Data

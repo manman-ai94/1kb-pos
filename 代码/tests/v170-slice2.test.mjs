@@ -370,8 +370,9 @@ test('4) #2 订单报表三栏接口与口径一致：订单待收 / 订单已�
     orderId: oS6, requestId: rid(), items: [{ productId: prodBeer, quantity: 4 }],
   }), 'S6点4支百威')
   ok(await post(waiterNoOther, '/bar/pay/credit-sign', {
-    orderId: oS6, creditStaffUserId: waiterNoOther.userId, signer: '李总', clearTable: true, requestId: rid(),
-  }), 'S6挂账并清台')
+    orderId: oS6, creditStaffUserId: waiterNoOther.userId, signer: '李总', clearTable: false, requestId: rid(),
+  }), 'S6挂账')
+  ok(await post(waiterNoOther, '/bar/order/clear', { orderId: oS6 }), 'v1.7.0 #6：挂账永不自动清台，手动清台S6')
 
   // 场景 E：吧台直点未结单 ¥60
   const quickRes = ok(await post(waiterNoOther, '/bar/order/quick-place', {

@@ -178,6 +178,8 @@ export const payItemsMixed = (orderId: number, itemIds: number[], cashAmount: nu
 export interface CreditTab {
   id: number
   orderId: number
+  batchId?: number | null
+  markItems?: string | null
   tableNo: string
   signer: string
   creditStaffId?: number | null
@@ -211,9 +213,27 @@ export interface EligibleCreditStaff {
   creditLeft?: number | null
 }
 export const getCreditEligibleStaff = () => request<EligibleCreditStaff[]>('GET', '/bar/pay/credit-eligible-staff')
-/** 6.2 → 1.4.0 #21 签单挂账：必传本店在职已开通挂账员工 creditStaffUserId，默认遵守 autoClearAfterPay */
-export const signCredit = (orderId: number, creditStaffUserId: number, signer?: string, note?: string, requestId?: string, clearTable?: boolean) =>
-  request<number>('POST', '/bar/pay/credit-sign', { orderId, creditStaffUserId, signer: signer || undefined, note: note || undefined, requestId: requestId || undefined, clearTable: typeof clearTable === 'boolean' ? clearTable : undefined })
+/** 6.2 → 1.4.0 #21 → v1.7.0 #6 挂账：必传本店在职已开通挂账员工 creditStaffUserId；支持按批次(batchId)/按品(itemIds)挂账且永不自动清台 */
+export const signCredit = (
+  orderId: number,
+  creditStaffUserId: number,
+  signer?: string,
+  note?: string,
+  requestId?: string,
+  clearTable?: boolean,
+  batchId?: number,
+  itemIds?: number[],
+) =>
+  request<number>('POST', '/bar/pay/credit-sign', {
+    orderId,
+    creditStaffUserId,
+    signer: signer || undefined,
+    note: note || undefined,
+    requestId: requestId || undefined,
+    clearTable: typeof clearTable === 'boolean' ? clearTable : undefined,
+    batchId: batchId && batchId > 0 ? batchId : undefined,
+    itemIds: itemIds && itemIds.length ? itemIds : undefined,
+  })
 /** 1.4.0 #20 撤销未回款签单：释放挂账人额度并恢复 STATUS_OPEN */
 export const revokeCredit = (orderId: number, tabId?: number, reason?: string) =>
   request<boolean>('POST', '/bar/pay/revoke-credit', { orderId, tabId: tabId || undefined, reason: reason || undefined })

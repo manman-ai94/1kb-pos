@@ -45,8 +45,10 @@ public class BarOrderAdjustDO extends BaseDO {
     private Integer amount;
     /** 原因 */
     private String reason;
-    /** 谁操作的 */
+    /** 谁操作的（结账页代选员工赠送时记赠额归属员工 userId） */
     private Long operatedBy;
+    /** v1.7.0 #1：代操作人 userId（结账页选人赠送时记录实际点击操作的收银员/员工） */
+    private Long proxyBy;
     private LocalDateTime operatedAt;
     /** 退单、赠送时属于哪一班 */
     private Long shiftId;

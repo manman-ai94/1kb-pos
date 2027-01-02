@@ -211,7 +211,8 @@ test('2) #16 默认关开关不自动生单 + 开开关后营业中/反结退品
   const t2 = nextTable()
   const o2 = await openTable(A, t2, { staffId: mkt1.userId })
   ok(await post(A, '/bar/order/place', { orderId: o2, items: [{ productId: prodWhisky, quantity: 1 }], requestId: rid('p2') }), 'D-1签单下单1支')
-  ok(await post(A, '/bar/pay/credit-sign', { orderId: o2, creditStaffUserId: A.userId, signer: '王总', clearTable: true, requestId: rid('cs2') }), 'D-1签单挂账清台')
+  ok(await post(A, '/bar/pay/credit-sign', { orderId: o2, creditStaffUserId: A.userId, signer: '王总', clearTable: false, requestId: rid('cs2') }), 'D-1挂账留桌')
+  ok(await post(A, '/bar/order/clear', { orderId: o2 }), 'v1.7.0 #6：挂账永不自动清台，手动清台后再日结')
   histOrderCredit = o2
 
   // 3) 存取酒：存 2 支整支山崎 -> 取 1 支整支 -> 再取 1 支整支并当日撤销取酒（净：CJ=+2, QJ=-1, 同日撤取抵消！）

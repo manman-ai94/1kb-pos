@@ -95,7 +95,8 @@ public class BarVoucherFit {
             priceSum += prices[i];
         }
         long net = (long) nz(order.getPaidAmount()) - nz(order.getRefundAmount());
-        int cm = Math.toIntExact(net - nz(order.getGrouponPaid()) - priceSum);
+        // L3 Carbon P0-3：按单挂账留桌（STATUS_OPEN 且 creditAmount > 0）时必须把已挂账额计入已占用非券空间，严防团购代金券拉满抵扣打穿负应收
+        int cm = Math.toIntExact(net + nz(order.getCreditAmount()) - nz(order.getGrouponPaid()) - priceSum);
 
         int[] fitted = BarGrouponMath.fitOffsets(prices, faces, current, nw, cm, recording);
         long offsetSum = 0;

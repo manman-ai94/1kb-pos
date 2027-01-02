@@ -150,6 +150,8 @@ public class BarAdjustService {
     @Resource
     private BarStaffMapper staffMapper;
     @Resource
+    private BarStaffService staffService;
+    @Resource
     private BarShiftMapper shiftMapper;
     @Resource
     private BarPayService payService;
@@ -237,6 +239,225 @@ public class BarAdjustService {
     }
 
     /**
+     * v1.7.0 #1：结账页未付明细选员工赠送（代操作模式）。
+     * - 入口要求当前操作员具备结账或赠酒权限；
+     * - 被选中的归属员工 giftStaffUserId 须为本店在职启用且具备赠酒权限（或店主），严格校验其可赠商品白名单与本班/月度赠额（严禁跨人超额审批）；
+     * - bar_order_adjust.operated_by 记归属员工（天然扣减其赠额并归入其赠送报表），proxy_by 记实际点击操作人。
+     */
+    public void giftItemForStaff(Long itemId, Integer quantity, String reason, String requestId, Long giftStaffUserId) {
+        if (giftStaffUserId == null) {
+            permService.requireGift();
+            giftItem(itemId, quantity, reason, requestId);
+            return;
+        }
+        permService.requireCheckoutOrGift();
+        validateProxyGiftTarget(giftStaffUserId);
+        Long proxyUserId = SecurityFrameworkUtils.getLoginUserId();
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, requestId,
+                null, false, false, false, false, giftStaffUserId, null, proxyUserId));
+    }
+
+    /** v1.7.0 #1：批量选员工赠送（单事务原子校验归属员工白名单与赠额，全部成功或全部回滚） */
+    public void giftItemsForStaff(List<Long> itemIds, String reason, String requestId, Long giftStaffUserId) {
+        if (giftStaffUserId == null) {
+            permService.requireGift();
+            giftItems(itemIds, reason, requestId);
+            return;
+        }
+        permService.requireCheckoutOrGift();
+        validateProxyGiftTarget(giftStaffUserId);
+        Long proxyUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (itemIds == null || itemIds.isEmpty()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        List<Long> ids = itemIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        Long orderId = orderOf(ids.get(0));
+        String baseRid = requestId == null || requestId.isBlank() ? null
+                : requestId.trim().substring(0, Math.min(30, requestId.trim().length()));
+        transactionTemplate.executeWithoutResult(tx -> {
+            // L3 Helium P2-3：先锁单再读明细，消除 MySQL RR 快照读与并发改单竞争
+            minSpendService.lockOrderWithSit(orderId);
+            List<PrepayGiftSplit> prepaySplits = new ArrayList<>();
+            DEFERRED_PREPAY_GIFTS.set(prepaySplits);
+            try {
+                int idx = 0;
+                for (Long itemId : ids) {
+                    BarOrderItemDO item = itemMapper.selectById(itemId);
+                    if (item == null || !orderId.equals(item.getOrderId())) {
+                        throw exception(ADJUST_ITEM_NOT_EXISTS);
+                    }
+                    int charged = nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
+                    if (charged <= 0) {
+                        continue;
+                    }
+                    String subRid = baseRid == null ? null : baseRid + ":" + (idx++);
+                    adjust(orderId, new Req(itemId, charged, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid,
+                            null, false, false, false, false, giftStaffUserId, null, proxyUserId), false, true);
+                }
+                if (!prepaySplits.isEmpty()) {
+                    BarOrderDO freshOrder = orderMapper.selectById(orderId);
+                    if (freshOrder != null) {
+                        releaseOrSplitPrepayGiftedItemsInTx(freshOrder, prepaySplits);
+                    }
+                }
+                BarOrderDO afterBatchOrder = orderMapper.selectById(orderId);
+                if (afterBatchOrder != null && Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(afterBatchOrder.getStatus())) {
+                    payService.afterTotalChanged(afterBatchOrder, false, false, false, shopSettingService.autoClearAfterPay());
+                }
+            } finally {
+                DEFERRED_PREPAY_GIFTS.remove();
+            }
+        });
+    }
+
+    /** v1.7.0 #1.3：在已持有锁单事务内前置校验整批退品存酒钩子（fail-closed，任一已存酒立拦） */
+    void checkVoidBatchItemsInTx(BarOrderDO order, List<BarOrderItemDO> liveItems) {
+        if (order == null || liveItems == null || liveItems.isEmpty()) {
+            return;
+        }
+        for (BarOrderItemDO it : liveItems) {
+            int avail = nz(it.getQuantity()) - nz(it.getVoidQuantity());
+            if (avail <= 0) {
+                continue;
+            }
+            int kind = BarOrderItemDO.kindOf(it.getKind());
+            if (kind == BarOrderItemDO.KIND_IN_SET) {
+                continue;
+            }
+            boolean bundle = kind == BarOrderItemDO.KIND_SET || BarOrderItemDO.isCombo(it);
+            checkVoid(order, it, bundle, avail);
+        }
+    }
+
+    /** v1.7.0 #1.3：在已持有锁单事务内原子整批退品（全部退完后再统一执行 afterTotalChanged，防首项触发提前结清） */
+    void voidBatchItemsInTx(Long orderId, List<BarOrderItemDO> liveItems, String reason, String baseRid) {
+        if (liveItems == null || liveItems.isEmpty()) {
+            return;
+        }
+        int idx = 0;
+        for (BarOrderItemDO it : liveItems) {
+            int avail = nz(it.getQuantity()) - nz(it.getVoidQuantity());
+            if (avail <= 0) {
+                continue;
+            }
+            String subRid = baseRid == null ? null : baseRid + ":" + (idx++);
+            adjust(orderId, new Req(it.getId(), avail, reason, BarOrderAdjustDO.TYPE_VOID, null, null, subRid,
+                    PART_CHARGED, false, false, false, false, null, null, null), false, true);
+        }
+        BarOrderDO afterOrder = orderMapper.selectById(orderId);
+        if (afterOrder != null && Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(afterOrder.getStatus())) {
+            payService.afterTotalChanged(afterOrder, false, false, false, shopSettingService.autoClearAfterPay());
+        }
+    }
+
+    private void validateProxyGiftTarget(Long giftStaffUserId) {
+        cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO targetUser = staffService.getTenantUser(giftStaffUserId);
+        if (targetUser == null) {
+            throw exception(ORDER_STAFF_INVALID);
+        }
+        if (!cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(targetUser.getStatus())) {
+            throw exception(PERM_DENIED, "该员工已停用，不可代其赠送");
+        }
+        BarPermService.Perms targetPerms = permService.of(giftStaffUserId);
+        if (!targetPerms.isOwner() && !targetPerms.isCanGift()) {
+            throw exception(PERM_DENIED, "该员工无赠酒权限");
+        }
+    }
+
+    /** v1.7.0 #1.4（+ L3 Carbon P1-3 hideGiftAmount 脱敏）：本店在职且具备赠酒权限且本班/月度剩余赠额 > 0（含店主不限）的员工名单 */
+    public record EligibleGiftStaff(Long userId, String name, String staffNo, boolean owner, boolean unlimited,
+                                    Integer shiftCap, int shiftUsed, Integer shiftLeft,
+                                    Integer monthlyCap, int monthlyUsed, Integer monthlyLeft,
+                                    Integer effectiveLeft, boolean productAllowed,
+                                    boolean quotaEnough, boolean quotaMasked) {}
+
+    public List<EligibleGiftStaff> eligibleGiftStaff(Long productId) {
+        return eligibleGiftStaff(productId, null);
+    }
+
+    public List<EligibleGiftStaff> eligibleGiftStaff(Long productId, Integer amountFen) {
+        permService.requireCheckoutOrGift();
+        BarPermService.Perms caller = permService.current();
+        boolean hideGift = caller != null && !caller.isOwner() && !caller.isReadOnly()
+                && caller.getExtPerms() != null && Boolean.TRUE.equals(caller.getExtPerms().getHideGiftAmount());
+        List<cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO> users = staffService.getUserList();
+        Map<Long, BarStaffDO> staffMap = new HashMap<>();
+        for (BarStaffDO st : staffMapper.selectList()) {
+            if (st != null && st.getUserId() != null) {
+                staffMap.put(st.getUserId(), st);
+            }
+        }
+        BarShiftDO open = shiftMapper.selectOne(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN);
+        String curMonth = (open != null ? BarBizDayService.bizDateOf(open) : bizDayService.todayWithoutOpenShift(LocalDateTime.now()))
+                .toString().substring(0, 7);
+        List<EligibleGiftStaff> out = new ArrayList<>();
+        for (cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO u : users) {
+            if (u == null || u.getId() == null) {
+                continue;
+            }
+            if (!cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(u.getStatus())) {
+                continue;
+            }
+            Long uid = u.getId();
+            BarPermService.Perms p = permService.of(uid);
+            if (!p.isOwner() && !p.isCanGift()) {
+                continue;
+            }
+            BarStaffDO st = staffMap.get(uid);
+            String displayName = (u.getNickname() != null && !u.getNickname().isBlank())
+                    ? u.getNickname().trim() : (u.getUsername() != null ? u.getUsername().trim() : ("员工#" + uid));
+            String staffNo = st != null && st.getStaffNo() != null ? st.getStaffNo().trim() : "";
+            boolean isOwner = p.isOwner();
+            boolean productAllowed = productId == null || permService.isGiftProductAllowed(p, productId);
+            if (isOwner) {
+                out.add(new EligibleGiftStaff(uid, displayName, staffNo, true, true,
+                        null, 0, null, null, 0, null, null, true, true, hideGift));
+                continue;
+            }
+            Integer shiftCap = p.getGiftCap();
+            int shiftUsed = st != null && open != null && Objects.equals(st.getGiftShiftId(), open.getId()) ? nz(st.getGiftUsed()) : 0;
+            Integer shiftLeft = shiftCap == null ? null : Math.max(0, shiftCap - shiftUsed);
+            Integer monthlyCap = p.getMonthlyGiftCap();
+            int monthlyUsed = st != null && curMonth.equals(st.getMonthlyGiftMonth()) ? nz(st.getMonthlyGiftUsed()) : 0;
+            Integer monthlyLeft = monthlyCap == null ? null : Math.max(0, monthlyCap - monthlyUsed);
+            // 仅列出本班与月度剩余赠额均 > 0（或不限）的员工
+            if ((shiftLeft != null && shiftLeft <= 0) || (monthlyLeft != null && monthlyLeft <= 0)) {
+                continue;
+            }
+            Integer effectiveLeft;
+            if (shiftLeft == null && monthlyLeft == null) {
+                effectiveLeft = null;
+            } else if (shiftLeft == null) {
+                effectiveLeft = monthlyLeft;
+            } else if (monthlyLeft == null) {
+                effectiveLeft = shiftLeft;
+            } else {
+                effectiveLeft = Math.min(shiftLeft, monthlyLeft);
+            }
+            boolean unlimited = shiftCap == null && monthlyCap == null;
+            boolean quotaEnough = unlimited || amountFen == null || amountFen <= 0
+                    || (effectiveLeft != null && effectiveLeft >= amountFen);
+            if (hideGift) {
+                out.add(new EligibleGiftStaff(uid, displayName, staffNo, false, unlimited,
+                        null, 0, null, null, 0, null, null, productAllowed, quotaEnough, true));
+            } else {
+                out.add(new EligibleGiftStaff(uid, displayName, staffNo, false, unlimited,
+                        shiftCap, shiftUsed, shiftLeft, monthlyCap, monthlyUsed, monthlyLeft, effectiveLeft,
+                        productAllowed, quotaEnough, false));
+            }
+        }
+        out.sort(Comparator.comparing((EligibleGiftStaff s) -> !s.owner())
+                .thenComparing(s -> !s.productAllowed())
+                .thenComparing(s -> !s.quotaEnough())
+                .thenComparing(Comparator.comparingInt((EligibleGiftStaff s) -> s.effectiveLeft() == null ? Integer.MAX_VALUE : s.effectiveLeft()).reversed())
+                .thenComparing(EligibleGiftStaff::userId));
+        return out;
+    }
+
+    /**
      * 按一条预设优惠送出一份（"送一杯指定的酒"那种）。记录里写上是按哪条优惠送的（编号和当时的名字，原因写"优惠：名字"），
      * 不算赠送额度。不带操作编号。调用前预设优惠模块已经锁住这张单（同一个事务里再锁一次不要紧）
      */
@@ -292,6 +513,8 @@ public class BarAdjustService {
         String baseRid = requestId == null || requestId.isBlank() ? null
                 : requestId.trim().substring(0, Math.min(30, requestId.trim().length()));
         transactionTemplate.executeWithoutResult(tx -> {
+            // L3 Helium P2-3：先锁单再读明细，消除 MySQL RR 快照读与并发改单竞争
+            minSpendService.lockOrderWithSit(orderId);
             List<PrepayGiftSplit> prepaySplits = new ArrayList<>();
             DEFERRED_PREPAY_GIFTS.set(prepaySplits);
             try {
@@ -583,6 +806,8 @@ public class BarAdjustService {
         if (item == null || !orderId.equals(item.getOrderId())) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
+        // L3 Carbon P0-2：无论是否处于 inReopen 态，凡被活跃挂账覆盖的明细严禁直接退品或改赠（须先撤销挂账）
+        payService.requireNoActiveCreditForItems(orderId, item.getBatchId(), List.of(item.getId()));
         // 0.6.9 还没结清的单上已经单独付过钱的一行（客人扫码自付、按品分账已付、邻桌赠酒），不能走不退钱的普通退单；也不得改赠（P0-4）
         if (isVoid && !req.allowPaidMark() && Boolean.TRUE.equals(item.getPaidMark()) && !BarSettleService.inReopen(order)) {
             throw exception(SPLIT_ITEM_USE_REFUND);
@@ -619,7 +844,11 @@ public class BarAdjustService {
             throw exception(GROUPON_NO_GIFT);
         }
         if (!isVoid && req.promoId() == null && !req.bypassGiftCap()) {
-            permService.requireGiftProductAllowed(item.getProductId());
+            BarPermService.Perms actorPerms = req.actorId() != null ? permService.of(req.actorId()) : permService.current();
+            if (!actorPerms.isOwner() && !actorPerms.isCanGift()) {
+                throw exception(PERM_DENIED, "该员工无赠酒权限");
+            }
+            permService.requireGiftProductAllowed(actorPerms, item.getProductId());
         }
         int payableBefore = payService.quote(order).getPayable();
         int reduceBefore = nz(order.getReduceAmount());
@@ -674,11 +903,11 @@ public class BarAdjustService {
         List<GiftPart> parts = fromGift > 0 ? reverseGifts(item, fromGift) : List.of();
         // 7. 做成了：按住班次（没班自动开一班）；1.0.10-rc2 P1-2 未结未出票取消改用 holdIfOpen 不强开班
         BarShiftLock.Held held = (preview || isUnpaidPrepayVoid) ? shiftLock.holdIfOpen() : shiftLock.hold(isVoid ? "退单" : "赠送");
-        // 8. 班次之后锁员工行：手动赠送占自己的每班与月度额度（超额审批通过的豁免额度拦截）；退掉送出去的，送的人额度回来
+        // 8. 班次之后锁员工行：手动赠送占归属员工的每班与月度额度（超额审批通过的豁免额度拦截）；退掉送出去的，送的人额度回来
         if (!isVoid && req.promoId() == null && !req.bypassGiftCap()) {
-            BarPermService.Perms perms = permService.current();
-            if (!perms.isOwner()) {
-                takeGiftQuota(me, perms.getGiftCap(), perms.getMonthlyGiftCap(), held, Math.multiplyExact(item.getUnitPrice(), quantity));
+            BarPermService.Perms actorPerms = req.actorId() != null ? permService.of(req.actorId()) : permService.current();
+            if (!actorPerms.isOwner()) {
+                takeGiftQuota(me, actorPerms.getGiftCap(), actorPerms.getMonthlyGiftCap(), held, Math.multiplyExact(item.getUnitPrice(), quantity));
             }
         }
         releaseGiftQuota(parts, held);
@@ -759,8 +988,12 @@ public class BarAdjustService {
             String reason = req.reason();
             List<BarOrderAdjustDO> logs = new ArrayList<>();
             if (quantity - fromGift > 0) {
-                logs.add(newLog(item, req.type(), quantity - fromGift, reason, me, now, held, req.promoId(),
-                        isVoid ? null : req.promoName(), null, afterMade, madeSetBy));
+                BarOrderAdjustDO mainLog = newLog(item, req.type(), quantity - fromGift, reason, me, now, held, req.promoId(),
+                        isVoid ? null : req.promoName(), null, afterMade, madeSetBy);
+                if (!isVoid && req.proxyBy() != null) {
+                    mainLog.setProxyBy(req.proxyBy());
+                }
+                logs.add(mainLog);
             }
             for (GiftPart part : parts) {
                 logs.add(newLog(item, BarOrderAdjustDO.TYPE_VOID, part.quantity(), reason, me, now, held, null,
@@ -863,11 +1096,22 @@ public class BarAdjustService {
             }
         }
         if (!preview) {
+            Long effActor = req.actorId() != null ? req.actorId() : SecurityFrameworkUtils.getLoginUserId();
+            String opSummary;
+            if (isVoid) {
+                opSummary = "退品 " + item.getProductName() + " ×" + quantity + "（" + order.getTableNo() + " 桌）";
+            } else if (req.proxyBy() != null && !req.proxyBy().equals(effActor)) {
+                cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO actorU = staffService.getTenantUser(effActor);
+                String actorNm = actorU != null && actorU.getNickname() != null && !actorU.getNickname().isBlank()
+                        ? actorU.getNickname().trim() : ("员工#" + effActor);
+                opSummary = "代「" + actorNm + "」赠送 " + item.getProductName() + " ×" + quantity + "（" + order.getTableNo() + " 桌）";
+            } else {
+                opSummary = "赠送 " + item.getProductName() + " ×" + quantity + "（" + order.getTableNo() + " 桌）";
+            }
             opLogService.record(
                     isVoid ? cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_VOID : cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_GIFT,
-                    orderId,
-                    (isVoid ? "退品 " : "赠送 ") + item.getProductName() + " ×" + quantity + "（" + order.getTableNo() + " 桌）");
-            // 1.3.0 Slice 6A：事务提交后异步打印退品出品单+传菜退单，或手动赠酒收银单（排除未付预付取消、系统商品券与预设优惠）
+                    orderId, opSummary);
+            // 1.3.0 Slice 6A + v1.7.0 #1.4（Carbon P2-5）：事务提交后异步打印退品出品单+传菜退单，或手动赠酒收银单（打印归属赠送人及代操作人）
             if (firstLogId != null) {
                 if (isVoid) {
                     List<BarOrderItemDO> voidCupItems = voidedCupTargets.stream()
@@ -875,7 +1119,7 @@ public class BarAdjustService {
                             .toList();
                     printerService.dispatchVoidAfterCommit(order, item, quantity, firstLogId, req.reason(), voidCupItems);
                 } else if (firstInsertedLog != null && isManualGift(firstInsertedLog)) {
-                    printerService.dispatchGiftAfterCommit(order, item, quantity, firstLogId, req.reason());
+                    printerService.dispatchGiftAfterCommit(order, item, quantity, firstLogId, req.reason(), effActor, req.proxyBy());
                 }
             }
             return new Outcome(payableBefore, 0, afterMade, List.of());
@@ -1379,8 +1623,11 @@ public class BarAdjustService {
         } else {
             samePart = !wantGift || Boolean.TRUE.equals(first.getFromGift());
         }
+        Long expectedActor = req.actorId() != null ? req.actorId() : SecurityFrameworkUtils.getLoginUserId();
+        boolean sameActor = req.type() != BarOrderAdjustDO.TYPE_GIFT
+                || Objects.equals(first.getOperatedBy(), expectedActor);
         if (req.itemId().equals(first.getItemId()) && Integer.valueOf(req.type()).equals(first.getType())
-                && req.quantity() != null && req.quantity() == total && samePart) {
+                && req.quantity() != null && req.quantity() == total && samePart && sameActor) {
             return true;
         }
         throw exception(REQUEST_ID_REUSED);
@@ -1596,16 +1843,22 @@ public class BarAdjustService {
      */
     private record Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
                        String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid,
-                       boolean bypassGiftCap, Long actorId, Boolean restoreSoldout) {
+                       boolean bypassGiftCap, Long actorId, Boolean restoreSoldout, Long proxyBy) {
         Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
             String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid) {
-            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, false, null, null);
+            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, false, null, null, null);
         }
 
         Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
             String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid,
             boolean bypassGiftCap, Long actorId) {
-            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, bypassGiftCap, actorId, null);
+            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, bypassGiftCap, actorId, null, null);
+        }
+
+        Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
+            String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid,
+            boolean bypassGiftCap, Long actorId, Boolean restoreSoldout) {
+            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, bypassGiftCap, actorId, restoreSoldout, null);
         }
     }
 

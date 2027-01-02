@@ -11,7 +11,7 @@ import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, reactiv
 import { me } from '@/utils/session'
 import { state as coreState, uid, fmt, showToast, openOverlay, closeOverlay } from '../core'
 import { img } from '@/utils/format'
-import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
+import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAppendBatchDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
 
 const props = defineProps<{ quickMode?: boolean }>()
 const isQuickMode = computed<boolean>(() => !!props.quickMode)
@@ -234,9 +234,16 @@ function switchStoreScope(next: 'table' | 'other') {
     scheduleMeasureSections()
   })
 }
-const modeTitle = computed(() => (isQuickMode.value ? '点单' : mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? (storeScope.value === 'other' ? '其他存酒（全店）' : '本桌可存酒水') : '点单'))
+const appendCtx = computed<any>(() => (!isQuickMode.value && mode.value === 'order' ? state.orderingAppendBatch : null))
+const isAppendMode = computed<boolean>(() => !!appendCtx.value)
+const modeTitle = computed(() => (isQuickMode.value ? '点单' : isAppendMode.value ? '继续点单' : mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? (storeScope.value === 'other' ? '其他存酒（全店）' : '本桌可存酒水') : '点单'))
 const modeSub = computed(() => {
   if (isQuickMode.value) return '仅点单模式 · 选完商品直接点击右下角「去结账」'
+  if (isAppendMode.value) {
+    return appendCtx.value && appendCtx.value.batchId
+      ? `追加至单号 ${appendCtx.value.orderNo5 || appendCtx.value.batchId} · 确认后返回结账`
+      : '继续加单至本桌 · 确认后返回结账'
+  }
   if (mode.value === 'gift') return '仅展示当前职位可赠送商品 · 选完点击右下角「赠送」'
   if (mode.value === 'store') {
     return storeScope.value === 'other'
@@ -375,6 +382,14 @@ const sectionsLayoutSig = computed<string>(() =>
 )
 
 function exitOrdering() {
+  // v1.7.0 #1.2：结账页「继续点单」返回时直接回到结账页，不污染普通点单购物车缓存
+  if (isAppendMode.value) {
+    state.orderDraft = []
+    state.orderingAppendBatch = null
+    state.subScreen = 'checkout'
+    closeOverlay()
+    return
+  }
   // 0.9.5 #12 未清台时保留同一服务员当前桌购物车；返回后再次进点单自动恢复
   const curMode = mode.value
   if (!isQuickMode.value && curMode === 'order') saveCurrentOrderDraft()
@@ -453,16 +468,19 @@ function measureSections() {
 }
 
 let enteredMode: 'order' | 'gift' | 'store' = 'order'
+let enteredAppendMode = false
 onMounted(() => {
   enteredMode = mode.value
+  enteredAppendMode = isAppendMode.value
   if (cats.value.length && !cats.value.includes(state.orderMenuCat)) state.orderMenuCat = cats.value[0]
   scheduleMeasureSections()
 })
 onUnmounted(() => {
   measureSeq++
   if (measureTimer) { clearTimeout(measureTimer); measureTimer = null }
-  if (!isQuickMode.value && enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
+  if (!isQuickMode.value && !enteredAppendMode && enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
   if (state.orderingMode !== 'order') state.orderingMode = 'order'
+  state.orderingAppendBatch = null
   state.storeWineScope = 'table'
   state.tableStoreItems = null
   state._orderingReturn = null
@@ -1053,6 +1071,15 @@ function toggleCartDrawer() {
           data-qa="ord-store-submit-btn"
           @click="cartOpen = false; submitStoreDraft()"
         >存酒{{ storeDraftBottles > 0 ? `（${storeDraftBottles} 支）` : '' }}</view>
+      </view>
+      <view v-else-if="isAppendMode" class="flex-1 flex items-center justify-end">
+        <view
+          class="as-btn k63-ord-btn-pay"
+          :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
+          style="min-width:144px;padding:0 24px;"
+          data-qa="ord-append-submit-btn"
+          @click="cartOpen = false; submitAppendBatchDraft()"
+        >确认加单{{ draftCount > 0 ? `（${draftCount} 份）` : '' }}</view>
       </view>
       <view v-else class="k63-ord-cta-row">
         <view

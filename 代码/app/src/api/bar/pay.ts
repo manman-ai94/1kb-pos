@@ -269,8 +269,8 @@ export interface PayInfo {
   adjusts: AdjustLog[]
   /** 这张单的反结账记录 */
   reopens: ReopenLog[]
-  /** 1.4.0 #20 本单当前未回款签单记录 */
-  creditTabs?: { id: number; orderId: number; tableNo: string; signer: string; creditStaffId?: number | null; creditStaffName?: string | null; amount: number; note?: string | null; settled: boolean; signedByName: string; signedAt: number }[]
+  /** 1.4.0 #20 & v1.7.0 #6 本单当前未回款挂账记录（含批次归属） */
+  creditTabs?: { id: number; orderId: number; batchId?: number | null; markItems?: string | null; tableNo: string; signer: string; creditStaffId?: number | null; creditStaffName?: string | null; amount: number; note?: string | null; settled: boolean; signedByName: string; signedAt: number }[]
   /** 优惠记录：每改一次优惠一条（打折、减免、抹零、用、取消、互相换掉、退单后自动降），晚的在前。没有是空列表 */
   logs?: DiscountLog[]
   /** 已结清的单才有：结清后退款"按杯退"能勾的酒，只列单点的（套餐那一行和套餐里的杯不能勾）。没结清是空 */
@@ -614,12 +614,36 @@ export const voidItem = (itemId: number, quantity: number, reason: string, reque
     notMade: notMade || undefined,
     restoreSoldout
   })
-/** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报"超出本班赠送额度，可赠 X 元"（GIFT_CAP_EXCEEDED） */
-export const giftItem = (itemId: number, quantity: number, reason: string, requestId?: string) =>
-  request<boolean>('POST', '/bar/order/gift-item', { itemId, quantity, reason, requestId: requestId || undefined })
-/** 0.8.0 #2 批量赠送多个商品 */
-export const giftItems = (itemIds: number[], reason: string, requestId?: string) =>
-  request<boolean>('POST', '/bar/order/gift-items', { itemIds, reason, requestId: requestId || undefined })
+/** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报"超出本班赠送额度，可赠 X 元"（GIFT_CAP_EXCEEDED）。v1.7.0 #1.4 支持传 giftStaffUserId 代选归属赠额员工 */
+export const giftItem = (itemId: number, quantity: number, reason: string, requestId?: string, giftStaffUserId?: number) =>
+  request<boolean>('POST', '/bar/order/gift-item', { itemId, quantity, reason, requestId: requestId || undefined, giftStaffUserId: giftStaffUserId || undefined })
+/** 0.8.0 #2 & v1.7.0 #1.4 批量赠送多个商品 */
+export const giftItems = (itemIds: number[], reason: string, requestId?: string, giftStaffUserId?: number) =>
+  request<boolean>('POST', '/bar/order/gift-items', { itemIds, reason, requestId: requestId || undefined, giftStaffUserId: giftStaffUserId || undefined })
+/** v1.7.0 #1.4 结账页赠送可选在职有赠额员工 */
+export interface EligibleGiftStaff {
+  userId: number
+  name: string
+  staffNo?: string
+  owner: boolean
+  unlimited: boolean
+  shiftCap?: number | null
+  shiftUsed?: number | null
+  shiftLeft?: number | null
+  monthlyCap?: number | null
+  monthlyUsed?: number | null
+  monthlyLeft?: number | null
+  effectiveLeft?: number | null
+  productAllowed: boolean
+  quotaEnough?: boolean
+  quotaMasked?: boolean
+}
+export const getGiftEligibleStaff = (productId?: number, amountFen?: number) => {
+  const q: Record<string, any> = {}
+  if (productId) q.productId = productId
+  if (amountFen && amountFen > 0) q.amountFen = amountFen
+  return request<EligibleGiftStaff[]>('GET', '/bar/order/gift-eligible-staff', q)
+}
 /**
  * 本班赠送额度：每班最多送多少，按原价算，每人各算各的。送了又退，额度回来；预设优惠送的不算；店主不受限。
  * 金额单位：分

@@ -155,7 +155,7 @@ test('1) #1a 未开自动清台时，签单与验券（单桌+拼台）均不自
   ok(await post(A, '/bar/pay/pay', { orderId: o3Main, method: CASH, amount: 5000, clearTable: false, requestId: rid() }), '主单结清')
   ok(await post(A, '/bar/order/clear-batch', { tableIds: [t3.id] }), '清台收尾')
 
-  // 1d. 开启 autoClearAfterPay=true 后，未传 clearTable 的签单与团购验券自动清台
+  // 1d. 开启 autoClearAfterPay=true 后：v1.7.0 #6 挂账永不自动清台（仍留桌），团购验券自动清台
   ok(await post(A, '/bar/shop/auto-clear-save', { autoClearAfterPay: true }), '开启自动清台')
   try {
     const t4 = nextTable()
@@ -163,8 +163,10 @@ test('1) #1a 未开自动清台时，签单与验券（单桌+拼台）均不自
     ok(await post(A, '/bar/order/place', { orderId: o4, items: [{ productId: pBeer, quantity: 1 }], requestId: rid() }), '点1瓶')
     ok(await post(A, '/bar/pay/credit-sign', {
       orderId: o4, creditStaffUserId: creditStaff.id, requestId: rid(),
-    }), '开启自动清台后签单不传clearTable应自动清台')
-    assert.equal(sql(`select ifnull(open_key,'NULL') from bar_order where id = ${Number(o4)}`)[0], 'NULL', '开启自动清台时签单应自动离桌')
+    }), '开启自动清台后挂账仍强制留桌不清台')
+    assert.notEqual(sql(`select ifnull(open_key,'NULL') from bar_order where id = ${Number(o4)}`)[0], 'NULL', 'v1.7.0 #6: 开启自动清台时挂账也必须永不自动离桌')
+    ok(await post(A, '/bar/order/clear', { orderId: o4 }), '手动清台挂账桌')
+    assert.equal(sql(`select ifnull(open_key,'NULL') from bar_order where id = ${Number(o4)}`)[0], 'NULL', '手动清台后正常离桌')
   } finally {
     ok(await post(A, '/bar/shop/auto-clear-save', { autoClearAfterPay: false }), '恢复关闭自动清台')
   }
@@ -175,8 +177,9 @@ test('2) #1b 复台后签单订单保持「已结签单」；支持显式撤签�
   const o1 = await openTable(A, t)
   ok(await post(A, '/bar/order/place', { orderId: o1, items: [{ productId: pWhisky, quantity: 1 }], requestId: rid() }), '点1支80')
   const tabId = ok(await post(A, '/bar/pay/credit-sign', {
-    orderId: o1, creditStaffUserId: creditStaff.id, clearTable: true, requestId: rid(),
-  }), '签单80并清台')
+    orderId: o1, creditStaffUserId: creditStaff.id, clearTable: false, requestId: rid(),
+  }), '挂账80')
+  ok(await post(A, '/bar/order/clear', { orderId: o1 }), '手动清台挂账桌以便后续测复台')
 
   // 原桌被新客占用 -> 复台至 -复1
   const occ = await openTable(A, t)

@@ -710,5 +710,6 @@ public interface ErrorCodeConstants {
     ErrorCode CREDIT_REPAID_ORDER_LOCKED = new ErrorCode(1_100_059_086, "该订单挂账已回款，请先在「挂账状况」反审并撤销回款后再执行反结账或退款");
     ErrorCode STANDARD_CATALOG_EMPTY = new ErrorCode(1_100_059_087, "请至少勾选一款标准商品库商品进行导入");
     ErrorCode STANDARD_CATALOG_ITEM_INVALID = new ErrorCode(1_100_059_088, "商品库导入项无效或售价超出允许范围（¥0.01 – ¥100,000）");
+    ErrorCode CREDIT_TAB_REPAID_REVOKE_BLOCKED = new ErrorCode(1_100_059_089, "该笔挂账已回款，请先在挂账状况撤销回款");
 
 }

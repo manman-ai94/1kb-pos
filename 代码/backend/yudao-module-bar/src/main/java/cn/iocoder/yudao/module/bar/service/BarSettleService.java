@@ -66,6 +66,8 @@ public class BarSettleService {
     @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarCreditTabMapper creditMapper;
+    @Resource
     private BarPayCommissionService payCommissionService;
     @Resource
     private BarPayMethodService payMethodService;
@@ -351,6 +353,36 @@ public class BarSettleService {
                 giftSum += snap.memberGift();
             }
             snaps.add(snap);
+        }
+        // L3 Helium P1-3：在桌按单挂账/已回款挂账不写 bar_payment（守住不进营业实收与盲盘红线），结清冻结快照补录挂账条目（负 ID 防撞真实收款、countInRev=false、perfRatio=100 遵循 v1.6.0 #18 A2）
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO> creditTabs = creditMapper.selectList(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId, orderId)
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_UNPAID,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID)
+                        .orderByAsc(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getId));
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO ct : creditTabs) {
+            int ctAmt = nz(ct.getAmount());
+            if (ctAmt <= 0) {
+                continue;
+            }
+            boolean repaid = Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_REPAID).equals(ct.getStatus());
+            String rName = ct.getRepaidPayMethodName() != null && !ct.getRepaidPayMethodName().isBlank()
+                    ? ct.getRepaidPayMethodName().trim() : null;
+            String label = repaid ? (rName != null ? "挂账已回(" + rName + ")" : "挂账(已回)") : "挂账";
+            snaps.add(new BarEffectivePerf.PaymentSnap(
+                    ct.getId() != null ? -ct.getId() : null,
+                    BarPaymentDO.METHOD_CUSTOM,
+                    null,
+                    null,
+                    label,
+                    ctAmt,
+                    false,
+                    100,
+                    0,
+                    0,
+                    0));
         }
         int member = (int) Math.max(0, Math.min((long) memberSum, Math.max(pay, 0)));
         int gift = Math.min(giftSum, member);

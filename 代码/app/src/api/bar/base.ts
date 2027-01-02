@@ -211,6 +211,13 @@ export interface PayDetailLine {
   memberGift?: number | null
   codes?: string[] | null
   voucherNames?: string | null
+  /** v1.7.0 #4/#6：关联收款 ID、是否可更改现金/自定义线下方式、单笔挂账信息 */
+  paymentIds?: number[] | null
+  changeableOffline?: boolean
+  creditTabId?: number | null
+  creditTabStatus?: number | null
+  creditStaffName?: string | null
+  creditRepaid?: boolean
 }
 /** 一轮下单 */
 export interface Batch {
@@ -230,6 +237,14 @@ export interface Batch {
   /** 1.5.0 #1：本批次结构化支付方式详情及是否随整单合付 */
   payDetails?: PayDetailLine[]
   wholeOrderPay?: boolean
+  /** v1.7.0 #4/#6：在座单批可更改现金/自定义支付方式与按单挂账单笔撤销信息 */
+  hasChangeableOffline?: boolean
+  changeablePaymentIds?: number[] | null
+  creditTabId?: number | null
+  creditTabStatus?: number | null
+  creditStaffName?: string | null
+  creditTabAmount?: number | null
+  creditRepaid?: boolean
   /** 出品了没有。2026-12-09 起下单就算出品（交给吧台），新下的轮次都是真；12-09 以前下的、没点过"出品"的是假 */
   made: boolean
   /** 反结账时从结账页"补单"下的这一轮：补记账，酒早就上过了，直接算已出品 */
@@ -392,3 +407,5 @@ export const PHOTO_NOT_EXISTS = 1100011018
 export const LEDGER_EXPENSE_REMOVED = 1100014008
 /** "这笔已经删过了"（现金支出，交班那边的）。同上 */
 export const SHIFT_EXPENSE_REMOVED = 1100008005
+/** v1.7.0 #6：该笔挂账已回款，请先在挂账状况撤销回款 */
+export const CREDIT_TAB_REPAID_REVOKE_BLOCKED = 1100059089

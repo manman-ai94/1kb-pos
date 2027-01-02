@@ -196,6 +196,18 @@ export function quickAddDraft(
   })
 }
 
+function buildPlaceItemsFromDraft() {
+  const merged: Record<string, any> = {}
+  state.orderDraft.forEach((d: any) => {
+    if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
+    const hold = d.state === 'held'
+    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._promoterId || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
+    if (merged[key]) merged[key].quantity += d.qty
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, promoterId: d._promoterId || undefined, hold: hold || undefined }
+  })
+  return Object.values(merged)
+}
+
 export const placeRid = ridKeeper()
 export async function submitOrderDraft(goCheckout = false, prepay = false): Promise<boolean> {
   if (live.busy) return false
@@ -207,19 +219,11 @@ export async function submitOrderDraft(goCheckout = false, prepay = false): Prom
     return false
   }
   const isPrepay = !!(prepay || goCheckout)
-  // 同一样酒同一种规格的并成一行再下
-  const merged: Record<string, any> = {}
-  state.orderDraft.forEach((d: any) => {
-    if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
-    const hold = d.state === 'held'
-    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._promoterId || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
-    if (merged[key]) merged[key].quantity += d.qty
-    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, promoterId: d._promoterId || undefined, hold: hold || undefined }
-  })
+  const rows = buildPlaceItemsFromDraft()
   const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
   live.busy = true
   try {
-    await Api.placeOrder(o.id, Object.values(merged), undefined, placeRid.get(), false, isPrepay)
+    const newBatchId = await Api.placeOrder(o.id, rows, undefined, placeRid.get(), false, isPrepay)
     placeRid.done()
     state.orderDraft = []
     // 0.9.5 #12 落单成功后清掉本桌暂存购物车，防再次进点单重复下单
@@ -235,6 +239,26 @@ export async function submitOrderDraft(goCheckout = false, prepay = false): Prom
     if (goCheckout) {
       live.busy = false
       showToast(`已生成未结订单 ${cnt} 份 · 付清后自动出票`)
+      const tbl: any = state.tables.find((x: any) => x.id === tid)
+      const sb = tbl && tbl.subBills && tbl.subBills[state.activeSubBillIdx]
+      const bid = Number(newBatchId || 0)
+      if (bid > 0 && sb && Array.isArray(sb.items)) {
+        const batchUids = sb.items
+          .filter((i: any) => Number(i._batchId || 0) === bid && !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i.isGroupPkg)
+          .map((i: any) => i.uid)
+        const hasOtherUnpaid = sb.items.some((i: any) => Number(i._batchId || 0) !== bid && !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i._batchSettled)
+        if (batchUids.length && hasOtherUnpaid) {
+          await startCheckout(batchUids, { batchId: bid, isPrepayPending: isPrepay })
+          return true
+        }
+        // L3 Carbon P2-4：若同桌已有其他未结批次且本次仅点纯团购套餐（batchUids 为空），走整桌态避免 splitMode=false 携带 targetBatchId 误显取消按钮
+        if (hasOtherUnpaid && !batchUids.length) {
+          await startCheckout()
+          return true
+        }
+        await startCheckout(undefined, { batchId: bid, isPrepayPending: isPrepay })
+        return true
+      }
       await startCheckout()
       return true
     }
@@ -253,6 +277,225 @@ export async function submitOrderDraft(goCheckout = false, prepay = false): Prom
     refreshMenu().catch(() => {})
     return false
   } finally { live.busy = false }
+}
+
+export const appendBatchRid = ridKeeper()
+/** v1.7.0 #1.2：结账页顶栏「继续点单」——切入点单页（单笔未结批次追加至同 batchId，多批次整桌合结新增一轮） */
+export function continueOrderingFromCheckout(singleBatch?: { batchId?: number | null; orderNo5?: string; isPrepayPending?: boolean } | null) {
+  if (live.busy) return
+  if (checkoutLost()) { leaveLostCheckout(); return }
+  const tid = String(state.activeTableId || '')
+  if (!tid || !P.orderId) return
+  const targetBid = singleBatch && Number(singleBatch.batchId) > 0 ? Number(singleBatch.batchId) : null
+  ;(state as any).orderingAppendBatch = {
+    tid,
+    orderId: Number(P.orderId),
+    batchId: targetBid,
+    orderNo5: singleBatch && singleBatch.orderNo5 ? String(singleBatch.orderNo5) : '',
+    isPrepay: !!(singleBatch && singleBatch.isPrepayPending),
+    wasSplitMode: !!state.checkout.splitMode,
+    hadTargetBatch: Number((state.checkout as any).targetBatchId || 0) > 0,
+  }
+  state.orderingMode = 'order'
+  state.orderDraft = []
+  ;(state as any).subScreen = 'ordering'
+}
+
+/** v1.7.0 #1.2：确认继续点单——单笔追加走 /bar/order/append-batch（同单号、后结仅出新增票），整桌多批走常规 placeOrder，完后自动返回结账页 */
+export async function submitAppendBatchDraft(): Promise<boolean> {
+  if (live.busy) return false
+  const ctx: any = (state as any).orderingAppendBatch
+  if (!ctx || !ctx.orderId) return false
+  if (!state.orderDraft.length) {
+    showToast('请先选择商品', true)
+    return false
+  }
+  const rows = buildPlaceItemsFromDraft()
+  const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
+  const sig = JSON.stringify({ bid: ctx.batchId || 0, oid: ctx.orderId, rows })
+  live.busy = true
+  try {
+    if (ctx.batchId && Number(ctx.batchId) > 0) {
+      await Api.appendBatchItems(Number(ctx.batchId), rows, undefined, appendBatchRid.get(sig))
+    } else {
+      await Api.placeOrder(Number(ctx.orderId), rows, undefined, appendBatchRid.get(sig), false, false)
+    }
+    appendBatchRid.done()
+    state.orderDraft = []
+    ;(state as any).orderingAppendBatch = null
+    await refreshTables()
+    // L3 Helium P2-6：仅在原为分账态时恢复勾选分账，避免从整单/待收入口进来被强行切进 splitMode=true
+    if (ctx.batchId && Number(ctx.batchId) > 0 && ctx.hadTargetBatch) {
+      if (ctx.wasSplitMode) {
+        const tbl: any = state.tables.find((x: any) => x.id === ctx.tid)
+        const sb = tbl && tbl.subBills && tbl.subBills[state.activeSubBillIdx]
+        if (sb && Array.isArray(sb.items)) {
+          const nextUids = sb.items
+            .filter((i: any) => Number(i._batchId || 0) === Number(ctx.batchId) && !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i.isGroupPkg && !i._batchSettled)
+            .map((i: any) => i.uid)
+          state.checkout.splitMode = true
+          state.checkout.splitSelected = nextUids as any
+          ;(state.checkout as any).targetBatchId = Number(ctx.batchId)
+        }
+      } else {
+        state.checkout.splitMode = false
+        state.checkout.splitSelected = []
+        ;(state.checkout as any).targetBatchId = Number(ctx.batchId)
+      }
+    } else if (ctx.wasSplitMode && !ctx.hadTargetBatch) {
+      state.checkout.splitMode = false
+      state.checkout.splitSelected = []
+      ;(state.checkout as any).targetBatchId = null
+    }
+    await loadPay()
+    ;(state as any).subScreen = 'checkout'
+    showToast(ctx.batchId ? `已追加 ${cnt} 份至单号 ${ctx.orderNo5 || ''} · 应收已刷新` : `已加单 ${cnt} 份 · 应收已刷新`)
+    return true
+  } catch (e: any) {
+    if (e && (e.code === Api.REQUEST_ID_REUSED || (typeof e.code === 'number' && e.code >= 1000))) {
+      appendBatchRid.done()
+    }
+    fail(e)
+    refreshMenu().catch(() => {})
+    return false
+  } finally {
+    live.busy = false
+  }
+}
+
+export const cancelBatchRid = ridKeeper()
+/** v1.7.0 #1.3：结账页未付明细右上角「取消订单」（先付直消 0 损耗 / 后结整批退品或提交审批） */
+export async function cancelCheckoutBatchNow(batchId: number, reason = '结账页取消订单'): Promise<boolean> {
+  if (!batchId || live.busy) return false
+  if (checkoutLost()) { leaveLostCheckout(); return false }
+  const tid = String(state.activeTableId || '')
+  live.busy = true
+  try {
+    const res = await Api.cancelUnpaidBatch(batchId, reason, cancelBatchRid.get(`cancel:${P.orderId}:${batchId}`))
+    cancelBatchRid.done()
+    await refreshTables()
+    const retOrd = !!(tmp as any).returnToOrders
+    ;(tmp as any).returnToOrders = null
+    closeOverlay()
+    ;(state as any).subScreen = null
+    if (retOrd) {
+      ;(state as any).subScreen = 'orders'
+      refreshOrders().catch(() => {})
+      refreshOrderReportTabs((state as any).orderReportTabsBizDate || undefined).catch(() => {})
+    } else {
+      state.tab = 'tables'
+      ;(state as any).activeTableId = tid
+      state.selectedItemUid = null
+      openOverlay('TableDetailSheet', {})
+    }
+    if (res && res.mode === 'canceled') {
+      showToast('已取消未结订单（未出票，0 损耗）')
+    } else if (res && res.mode === 'pending') {
+      showToast(`已提交整批退品审批（${res.count || 0} 项），等待管理员审核`)
+    } else {
+      showToast(`已整单退品取消（${(res && res.count) || 0} 项）`)
+    }
+    return true
+  } catch (e: any) {
+    if (e && (e.code === Api.REQUEST_ID_REUSED || (typeof e.code === 'number' && e.code >= 1000))) {
+      cancelBatchRid.done()
+    }
+    fail(e)
+    syncCheckoutAfterFail()
+    return false
+  } finally {
+    live.busy = false
+  }
+}
+
+export const checkoutGiftRid = ridKeeper()
+/** v1.7.0 #1.4：结账页单品最右侧「赠送」——代选有赠额员工，扣归属员工赠额并记 proxy_by，成功后跳桌台赠送页签 */
+export async function giftCheckoutItemForStaff(
+  itemId: number,
+  qty: number,
+  giftStaffUserId: number,
+  giftStaffName: string,
+  itemName: string,
+  targetTid?: string,
+): Promise<boolean> {
+  if (!itemId || !giftStaffUserId || live.busy) return false
+  if (checkoutLost()) { leaveLostCheckout(); return false }
+  const tid = String(targetTid || state.activeTableId || '')
+  const q = Math.max(1, Math.floor(Number(qty) || 1))
+  live.busy = true
+  try {
+    await Api.giftItem(itemId, q, '结账页转赠', checkoutGiftRid.get(`cg:${itemId}:${q}:${giftStaffUserId}`), giftStaffUserId)
+    checkoutGiftRid.done()
+    markStale()
+    await refreshTables()
+    refreshGiftQuota().catch(() => {})
+    const prevTid = String(state.activeTableId || '')
+    ;(tmp as any).returnToOrders = null
+    closeOverlay()
+    ;(state as any).subScreen = null
+    state.tab = 'tables'
+    ;(state as any).activeTableId = tid
+    // L3 Helium P2-6：若跳转到联台副桌（跨桌），重置 activeSubBillIdx=0 避免子单索引越界失配
+    if (tid !== prevTid) {
+      state.activeSubBillIdx = 0
+    } else {
+      const targetTbl: any = state.tables.find((x: any) => x.id === tid)
+      if (targetTbl && Array.isArray(targetTbl.subBills) && state.activeSubBillIdx >= targetTbl.subBills.length) {
+        state.activeSubBillIdx = 0
+      }
+    }
+    state.selectedItemUid = null
+    ;(state as any).tdTargetTab = 2
+    openOverlay('TableDetailSheet', {})
+    showToast(`已由「${giftStaffName}」赠送 ${itemName} ×${q}`)
+    return true
+  } catch (e: any) {
+    if (e && (e.code === Api.REQUEST_ID_REUSED || (typeof e.code === 'number' && e.code >= 1000))) {
+      checkoutGiftRid.done()
+    }
+    fail(e)
+    syncCheckoutAfterFail()
+    return false
+  } finally {
+    live.busy = false
+  }
+}
+
+export const onTableMethodRid = ridKeeper()
+/** v1.7.0 #4：在座已开台桌台已结账订单右下角「现金 / 自定义」原位更改线下收款方式 */
+export async function changeOnTablePaymentMethodNow(
+  orderId: number,
+  paymentId: number,
+  method: number,
+  payMethodId: number | undefined,
+  newLabel: string,
+): Promise<boolean> {
+  if (!orderId || !paymentId || live.busy) return false
+  live.busy = true
+  try {
+    await Api.changePayMethod(
+      paymentId,
+      method,
+      onTableMethodRid.get(`tm:${orderId}:${paymentId}:${method}:${payMethodId || 0}`),
+      payMethodId,
+    )
+    onTableMethodRid.done()
+    await Promise.all([
+      refreshTables(),
+      refreshOrders().catch(() => {}),
+      refreshOrderReportTabs(String((state as any).orderReportTabsBizDate || '').trim() || undefined).catch(() => {}),
+    ])
+    showToast(`已改为 ${newLabel} · 渠道与现金账同步修正`)
+    return true
+  } catch (e: any) {
+    if (e && (e.code === Api.REQUEST_ID_REUSED || (typeof e.code === 'number' && e.code >= 1000))) {
+      onTableMethodRid.done()
+    }
+    fail(e)
+    return false
+  } finally {
+    live.busy = false
+  }
 }
 
 export async function refreshGiftQuota() {
@@ -698,7 +941,10 @@ function redirectToQrPay(tid: string, isSplit: boolean, prefetchedInfo?: any) {
   showToast('当前账号仅支持亮码收款，请从桌台发起', true)
 }
 
-export async function startCheckout(splitUids?: string[]) {
+export async function startCheckout(
+  splitUids?: string[],
+  batchMeta?: { batchId?: number | null; batchNo?: number | null; orderNo5?: string; isPrepayPending?: boolean } | null,
+) {
   const o = ord(state.activeTableId as any)
   if (!o || live.busy) {
     ;(tmp as any).returnToOrders = null
@@ -718,7 +964,21 @@ export async function startCheckout(splitUids?: string[]) {
     P.quickOrder = null
     P.orderId = o.id
     const pick = isSplit ? [...splitUids!] : []
-    state.checkout = { discountRate: 1, roundZero: false, wipeAmount: 0, splitMode: pick.length > 0, splitSelected: pick as any, includeLinked: pick.length === 0, waiveMinSpend: false } as any
+    const targetBatchId = batchMeta && Number(batchMeta.batchId) > 0 ? Number(batchMeta.batchId) : null
+    const targetBatchNo5 = batchMeta && batchMeta.orderNo5 ? String(batchMeta.orderNo5) : ''
+    const targetBatchPrepay = !!(batchMeta && batchMeta.isPrepayPending)
+    state.checkout = {
+      discountRate: 1,
+      roundZero: false,
+      wipeAmount: 0,
+      splitMode: pick.length > 0,
+      splitSelected: pick as any,
+      includeLinked: pick.length === 0,
+      waiveMinSpend: false,
+      targetBatchId,
+      targetBatchNo5,
+      targetBatchPrepay,
+    } as any
     await loadPay()
     // 班中实时开启遮罩时（本地 me.perms 尚未刷新），复用已拉取 P.info 无缝转亮码并退出 checkout 态防 checkoutLost 误关
     if (live.on && P.info && (P.info as any).amountMasked) {
@@ -822,7 +1082,12 @@ export function calcCheckoutMetrics() {
     autoWipeOff: yuan(info.autoWipeOff || 0),
     orderAutoWipeOff: yuan(info.autoWipeOff || 0),
   }
-  const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided && !i._batchSettled)
+  const rawActiveItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided && !i._batchSettled)
+  // v1.7.0 #1.1：从桌台某笔未结订单进入结账页时，未付明细严格聚焦该批次，不混入同桌其他批次商品
+  const targetBid = !P.isQuick ? Number((state.checkout as any).targetBatchId || 0) : 0
+  const activeItems = (targetBid > 0 && state.checkout.splitMode)
+    ? rawActiveItems.filter((i: any) => Number(i._batchId || 0) === targetBid)
+    : rawActiveItems
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
   // 联台一起结：两桌的酒放在一起看，应收是两张单各自还差的加起来（钱还是各记各的单）；副桌若全部子单已在别处结清则剔除避免残留旧应收
   const withLink = !P.isQuick && !!P.link && state.checkout.includeLinked && !state.checkout.splitMode && t.subBills.length === 1
@@ -907,12 +1172,63 @@ export async function fetchPayMethods(scene?: 'pos_order' | 'pos_topup' | 'scan_
   }
 }
 
-/** 0.9.11 #14 & Bug#1 获取当前结账单（含已合并联台）上已入账的收款/核券记录，供结账页展示与撤销 */
+function parseMarkIds(raw: any): number[] {
+  if (!raw) return []
+  return String(raw)
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0)
+}
+
+function buildOrderCheckoutScope(sbItems: any[], targetBid: number) {
+  const unpaidBatchIds = new Set<number>()
+  const allBatchIds = new Set<number>()
+  const scopeItemIds = new Set<number>()
+  ;(sbItems || []).forEach((i: any) => {
+    const bid = Number((i && i._batchId) || 0)
+    if (bid > 0) allBatchIds.add(bid)
+    if (i && !i.gifted && !i.paidOnline && !i.voided && !i._batchSettled && bid > 0) {
+      unpaidBatchIds.add(bid)
+    }
+  })
+  const settledBatchIds = new Set<number>()
+  allBatchIds.forEach((bid) => {
+    if (!unpaidBatchIds.has(bid)) settledBatchIds.add(bid)
+  })
+  const settledPayIds = new Set<number>()
+  ;(sbItems || []).forEach((i: any) => {
+    if (!i) return
+    const bid = Number(i._batchId || 0)
+    const id = Number(i._id || 0)
+    if (targetBid > 0) {
+      if (bid === targetBid && id > 0) scopeItemIds.add(id)
+    } else if (bid > 0 && unpaidBatchIds.has(bid) && id > 0) {
+      scopeItemIds.add(id)
+    }
+    if (bid > 0 && settledBatchIds.has(bid) && Array.isArray(i._batchPayDetails)) {
+      i._batchPayDetails.forEach((pd: any) => {
+        if (pd && Array.isArray(pd.paymentIds)) {
+          pd.paymentIds.forEach((pid: any) => {
+            const n = Number(pid || 0)
+            if (n > 0) settledPayIds.add(n)
+          })
+        }
+      })
+    }
+  })
+  return { targetBid, unpaidBatchIds, settledBatchIds, scopeItemIds, settledPayIds }
+}
+
+/** 0.9.11 #14 & Bug#1 & v1.7.0 #1.1 获取当前正在结账范围的已入账收款/核券/挂账记录，严格排除同桌其他已结清订单支付方式 */
 export function paidCheckoutPayments() {
   const out: any[] = []
-  const pushFrom = (info: any) => {
+  const curT: any = P.isQuick ? P.quickOrder : state.tables.find((x: any) => x.id === state.activeTableId)
+  const curSb = curT && curT.subBills ? curT.subBills[P.isQuick ? 0 : state.activeSubBillIdx] : null
+  const mainTargetBid = !P.isQuick ? Number((state.checkout as any).targetBatchId || 0) : 0
+  const pushFrom = (info: any, sbItems: any[], targetBid: number) => {
     if (!info) return
     const tblNo = info.tableNo || ''
+    const scope = buildOrderCheckoutScope(sbItems, targetBid)
     if (Array.isArray(info.payments)) {
       info.payments.forEach((p: any) => {
         if (!p || p.status !== 1) return
@@ -920,6 +1236,21 @@ export function paidCheckoutPayments() {
         if (netFen <= 0) return
         const isGroupon = Number(p.method) === 4
         const isDeposit = String(p.remark || '').trim() === '预订定金'
+        // v1.7.0 #1.1：按当前结账批次 / 未结批次隔离，严禁混入同桌其他已结订单支付方式
+        const mIds = parseMarkIds(p.markItems)
+        const gItemId = Number(p.grouponItemId || 0)
+        if (mIds.length > 0) {
+          if (!mIds.some((id) => scope.scopeItemIds.has(id))) return
+        } else if (gItemId > 0) {
+          if (!scope.scopeItemIds.has(gItemId)) return
+        } else {
+          // L3 Helium P1-8 / Carbon P1-2：先排除已归属他单已结清批次的收款，再在非分账单未结批态保留预订定金、本单团购代金券与部分收款
+          if (!isDeposit && scope.settledPayIds.has(Number(p.id))) return
+          if (targetBid > 0) {
+            const singleUnpaidOrder = scope.unpaidBatchIds.size <= 1 && !state.checkout.splitMode
+            if (!isDeposit && !singleUnpaidOrder) return
+          }
+        }
         out.push({
           id: Number(p.id),
           orderId: Number(info.orderId || 0),
@@ -943,10 +1274,20 @@ export function paidCheckoutPayments() {
         })
       })
     }
-    // 1.4.0 #20（K3）：已结账记录同步展示未回款签单，支持在桌直接撤销签单释放挂账人额度
+    // 1.4.0 #20 & v1.7.0 #1.1/#6：仅展示属于当前未结账范围的挂账记录，绝不混入同桌其他已挂账批次
     if (Array.isArray(info.creditTabs)) {
       info.creditTabs.forEach((c: any) => {
         if (!c || c.settled || !(Number(c.amount) > 0)) return
+        const cBid = Number(c.batchId || 0)
+        const cIds = parseMarkIds(c.markItems)
+        if (targetBid > 0) {
+          const hitBatch = cBid > 0 && cBid === targetBid
+          const hitItems = cIds.length > 0 && cIds.some((id) => scope.scopeItemIds.has(id))
+          if (!hitBatch && !hitItems) return
+        } else {
+          if (cBid > 0 && scope.settledBatchIds.has(cBid)) return
+          if (cIds.length > 0 && !cIds.some((id) => scope.scopeItemIds.has(id))) return
+        }
         out.push({
           id: Number(c.id),
           orderId: Number(c.orderId || info.orderId || 0),
@@ -954,7 +1295,7 @@ export function paidCheckoutPayments() {
           method: 6,
           payMethodId: null,
           countInRev: false,
-          label: '签单',
+          label: '挂账',
           netFen: Number(c.amount),
           netYuan: yuan(c.amount),
           paidAt: c.signedAt ? hhmm(c.signedAt) : '',
@@ -969,15 +1310,17 @@ export function paidCheckoutPayments() {
       })
     }
   }
-  pushFrom(P.info)
+  pushFrom(P.info, (curSb && curSb.items) || [], mainTargetBid)
   if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) {
-    pushFrom(P.link)
+    const linkedT: any = curT && curT.linkedTo ? state.tables.find((x: any) => x.id === curT.linkedTo) : null
+    const linkItems = linkedT && Array.isArray(linkedT.subBills) ? linkedT.subBills.flatMap((x: any) => x.items || []) : []
+    pushFrom(P.link, linkItems, 0)
   }
   return out
 }
 
 export const checkoutUndoRid = ridKeeper()
-/** 0.9.11 #14 & 1.4.0 #20 结账页撤销已结账记录（签单走 revoke-credit，团购券走 undo-groupon，其余走标准红冲 refund） */
+/** 0.9.11 #14 & 1.4.0 #20 & v1.7.0 #6 结账页撤销已结账记录（挂账走 revoke-credit，团购券走 undo-groupon，其余走标准红冲 refund） */
 export async function undoCheckoutPayment(p: any) {
   if (!p || !p.id || live.busy) return false
   if (checkoutLost()) { leaveLostCheckout(); return false }
@@ -988,11 +1331,11 @@ export async function undoCheckoutPayment(p: any) {
   live.busy = true
   try {
     if (p.isCredit) {
-      await Api.revokeCredit(p.orderId || P.orderId, p.id, '结账页撤销签单')
+      await Api.revokeCredit(p.orderId || P.orderId, p.id, '结账页撤销挂账')
       markStale()
       await loadPay()
       await refreshTables()
-      showToast(`已撤销签单 ${fmt(p.netYuan)} · 挂账额度已恢复`)
+      showToast(`已撤销挂账 ${fmt(p.netYuan)} · 挂账额度已恢复`)
       return true
     }
     if (p.isGroupon) {
@@ -1017,15 +1360,19 @@ export async function undoCheckoutPayment(p: any) {
   } finally { live.busy = false }
 }
 
-/** 1.4.0 #20：在桌桌台详情直接撤销未回款签单，释放挂账人额度并恢复桌台待支付 */
-export async function revokeOnTableCreditNow(orderId: number, tabId?: number, reason = '桌台详情撤销签单') {
+/** 1.4.0 #20 & v1.7.0 #6：在桌桌台详情按笔撤销未回款挂账，释放挂账人额度并恢复该笔待支付 */
+export async function revokeOnTableCreditNow(orderId: number, tabId?: number, reason = '桌台详情撤销挂账') {
   if (!orderId || live.busy) return false
   live.busy = true
   try {
     await Api.revokeCredit(orderId, tabId, reason)
     markStale()
-    await refreshTables()
-    showToast('已撤销签单，本桌恢复待支付并释放挂账额度')
+    await Promise.all([
+      refreshTables(),
+      refreshOrders().catch(() => {}),
+      refreshOrderReportTabs(String((state as any).orderReportTabsBizDate || '').trim() || undefined).catch(() => {}),
+    ])
+    showToast('已撤销挂账，该笔恢复待支付并释放挂账额度')
     return true
   } catch (e: any) {
     fail(e)
@@ -1728,13 +2075,20 @@ export async function reverseOrderInPlace(oid: string) {
   } finally { live.busy = false }
 }
 
-// ---------- 签单挂账（1.4.0 #20/#21 K3：仅限本店在职已开挂账员工+店主免限，遵守 autoClearAfterPay 默认不清台） ----------
+// ---------- 挂账（1.4.0 #20/#21 → v1.7.0 #6：支持按单/按批挂账与整单挂账，无论是否开自动清台一律强制 clearTable=false 永不清台） ----------
 export async function openCreditSignerModal(due: number) {
   if (checkoutLost()) return leaveLostCheckout()
-  if (state.checkout.splitMode) return showToast('按品分账的不能签单：先退出分账', true)
-  if (P.info && P.info.setDue > 0) return showToast('团购套餐不可签单，请先验团购券', true)
-  if (P.link && state.checkout.includeLinked) return showToast('联台合并结账时不能签单：先点"已合并"取消合并，逐桌签单', true)
-  if (due <= 0) return showToast('这张单没有要签的钱', true)
+  const m = calcCheckoutMetrics()
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) {
+    return showToast('请先勾选要挂账的酒水', true)
+  }
+  if (m.groupDue > 0 || (!state.checkout.splitMode && P.info && P.info.setDue > 0)) {
+    return showToast('团购套餐不可挂账，请先验团购券', true)
+  }
+  if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) {
+    return showToast('联台合并结账时不能挂账：先点"已合并"取消合并，逐桌挂账', true)
+  }
+  if (due <= 0) return showToast('这张单没有要挂账的金额', true)
   try {
     const staffList = await Api.getCreditEligibleStaff()
     openOverlay('CreditSignerModal', { due, staffList: staffList || [] })
@@ -1749,18 +2103,57 @@ export async function commitCreditTab(creditStaffUserId: number, signerName: str
   if (!creditStaffUserId) return showToast('请选择挂账员工', true)
   const tid = state.activeTableId
   const wasQuick = !!P.isQuick
-  const autoClear = !!(state as any).autoClearAfterPay
+  const isSplit = !!state.checkout.splitMode
+  const targetBid = !wasQuick ? Number((state.checkout as any).targetBatchId || 0) : 0
+  let batchIdParam: number | undefined = undefined
+  let itemIdsParam: number[] | undefined = undefined
+  if (isSplit) {
+    const curT: any = wasQuick ? P.quickOrder : state.tables.find((x: any) => x.id === tid)
+    const sb = curT && curT.subBills ? curT.subBills[wasQuick ? 0 : state.activeSubBillIdx] : null
+    const pickedIds = sb && Array.isArray(sb.items)
+      ? sb.items
+          .filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i._batchSettled)
+          .map((i: any) => Number(i._id))
+          .filter((n: number) => n > 0)
+      : []
+    if (!pickedIds.length) return showToast('请先勾选要挂账的酒水', true)
+    itemIdsParam = pickedIds
+    if (targetBid > 0) batchIdParam = targetBid
+  } else if (!wasQuick) {
+    // L3 Carbon R2 P1-1：非分账单批入口（点单->结账付款 / 今日订单->待收单 / 桌台->去结账单批）自动绑定 batchId 走按单挂账，保持 STATUS_OPEN 留桌不触发续点 takeOver 清台
+    const m = calcCheckoutMetrics()
+    const hasLinked = !!(m && m.linkedT)
+    const hasMinDiff = !!(m && Number(m.minDiff || 0) > 0)
+    if (!hasLinked && !hasMinDiff) {
+      const uniqBids = new Set<number>()
+      ;((m && m.activeItems) || []).forEach((i: any) => {
+        const bid = Number((i && i._batchId) || 0)
+        if (bid > 0) uniqBids.add(bid)
+      })
+      if (targetBid > 0 && uniqBids.size <= 1) {
+        batchIdParam = targetBid
+      } else if (uniqBids.size === 1) {
+        batchIdParam = [...uniqBids][0]
+      }
+    }
+  }
+  const sig = `cr:${P.orderId}:${creditStaffUserId}:${batchIdParam || 0}:${(itemIdsParam || []).join(',')}`
   live.busy = true
   try {
-    await Api.signCredit(P.orderId, creditStaffUserId, signerName, '台面签单', creditRid.get(), autoClear)
+    // v1.7.0 #6：挂账永不自动清台（clearTable 恒定 false）
+    await Api.signCredit(P.orderId, creditStaffUserId, signerName, '台面挂账', creditRid.get(sig), false, batchIdParam, itemIdsParam)
     creditRid.done()
     markStale()
+    state.checkout.splitMode = false
+    state.checkout.splitSelected = []
+    ;(state.checkout as any).targetBatchId = null
+    ;(state.checkout as any).targetBatchNo5 = ''
+    ;(state.checkout as any).targetBatchPrepay = false
     await refreshTables()
     if (wasQuick) {
       finishQuickCheckout(`${tid || '直点单'} 已挂账至 ${signerName} · 不计入今日实收`)
       return
     }
-    const still = state.tables.find((x: any) => x.id === tid)
     const retOrd = !!(tmp as any).returnToOrders
     ;(tmp as any).returnToWorkClearBoard = null
     ;(tmp as any).returnToOrders = null
@@ -1769,21 +2162,21 @@ export async function commitCreditTab(creditStaffUserId: number, signerName: str
       ;(state as any).subScreen = 'orders'
       refreshOrders().catch(() => {})
       refreshOrderReportTabs((state as any).orderReportTabsBizDate || undefined).catch(() => {})
-    } else if (!autoClear && still && still.status === 'pending_clear') {
-      state.subScreen = null
-      state.tab = 'tables'
-      ;(state as any).activeTableId = tid
-      state.activeSubBillIdx = 0
-      state.selectedItemUid = null
-      openOverlay('TableDetailSheet', {})
     } else {
       state.subScreen = null
       state.tab = 'tables'
+      ;(state as any).activeTableId = tid
+      state.selectedItemUid = null
+      openOverlay('TableDetailSheet', {})
     }
-    showToast(!autoClear && still && still.status === 'pending_clear'
-      ? `${tid} 已挂账至 ${signerName}（未自动清台）· 不计入今日实收`
-      : `${tid} 已挂账至 ${signerName} · 不计入今日实收`)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) creditRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
+    showToast(`${tid} 已挂账至 ${signerName}（留桌不清台）· 不计入今日实收`)
+  } catch (e: any) {
+    if (e && (e.code === Api.REQUEST_ID_REUSED || (typeof e.code === 'number' && e.code >= 1000))) {
+      creditRid.done()
+    }
+    fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
 }
 export const repayRid = ridKeeper()
 export async function settleCreditTab(cid: string) {

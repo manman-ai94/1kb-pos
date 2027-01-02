@@ -12,9 +12,9 @@ import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCred
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGrouponNow } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, fetchPayMethods, payCustomMethod, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, continueOrderingFromCheckout, cancelCheckoutBatchNow, giftCheckoutItemForStaff, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, fetchPayMethods, payCustomMethod, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
 import * as Api from '@/api/bar'
-import type { PayMethodItem } from '@/api/bar'
+import type { PayMethodItem, EligibleGiftStaff } from '@/api/bar'
 import { yuan } from '../live/shared'
 import {
   type MergedCouponGroup,
@@ -283,20 +283,231 @@ const wipeCur = computed<number>(() => (m.value ? Math.max(0, Number(m.value.wip
 const pendingScans = computed<any[]>(() => (live.on ? pendingScanPayments() : []))
 const hasRefundPerm = computed<boolean>(() => canRefundDirect())
 const paidRecords = computed<any[]>(() => (live.on ? paidCheckoutPayments() : []))
-// 0.9.11 Bug#1：验券完成后团购商品保留在结账页（含全核与部分已核）
+// v1.7.0 #1.4：结账页未付商品最右侧「赠送」入口权限（与后端 BarPermService.canCheckoutOrGift 对齐）
+const canGiftFromCheckout = computed<boolean>(() => {
+  if (!live.on) return true
+  if (me.owner) return true
+  const p: any = me.perms || {}
+  if ((me as any).readOnly || p.readOnly) return false
+  const ext = p.extPerms || {}
+  // L3 Carbon P1-3：与后端 BarPermService.canCheckoutOrGift 100% 对齐，非店主开启 hideOrderAmount 禁止走结账页跨人代赠
+  if (ext.hideOrderAmount) return false
+  if (p.canGift) return true
+  return ext.tableCheckout !== false
+})
+// v1.7.0 #1.1/#1.2/#1.3：识别当前结账页是否聚焦单一未结批次（单批入口或仅含 1 个未结批次）
+const singleTargetBatch = computed<{ batchId: number; orderNo5: string; isPrepayPending: boolean } | null>(() => {
+  if (!m.value || m.value.isQuick || m.value.linkedT || !m.value.sb) return null
+  const sbItems: any[] = Array.isArray(m.value.sb.items) ? m.value.sb.items : []
+  const explicitBid = Number((c.value && c.value.targetBatchId) || 0)
+  const buildMeta = (bid: number) => {
+    const matched = sbItems.filter((i: any) => Number((i && i._batchId) || 0) === bid)
+    const no5 = (c.value && c.value.targetBatchNo5 && explicitBid === bid)
+      ? String(c.value.targetBatchNo5)
+      : String((matched[0] && matched[0]._orderNo5) || (m.value.sb._orderNo5 || String(bid % 100000).padStart(5, '0')))
+    const prepay = (explicitBid === bid && !!(c.value && c.value.targetBatchPrepay))
+      || matched.some((i: any) => !i.voided && i._prepayPending)
+    return { batchId: bid, orderNo5: no5, isPrepayPending: prepay }
+  }
+  const uniq = new Set<number>()
+  ;(m.value.activeItems || []).forEach((i: any) => {
+    const bid = Number((i && i._batchId) || 0)
+    if (bid > 0) uniq.add(bid)
+  })
+  // L3 Carbon P2-4：非分账态下若展示明细跨多个未结批次，绝不返回单一 targetBatch 误显取消按钮
+  if (explicitBid > 0) {
+    if (!(c.value && c.value.splitMode) && uniq.size > 1) return null
+    return buildMeta(explicitBid)
+  }
+  if (c.value && c.value.splitMode) return null
+  if (uniq.size === 1) return buildMeta([...uniq][0])
+  return null
+})
+function toggleSplitMode() {
+  const next = !state.checkout.splitMode
+  state.checkout.splitMode = next
+  state.checkout.splitSelected = []
+  state.checkout.targetBatchId = null
+  state.checkout.targetBatchNo5 = ''
+  state.checkout.targetBatchPrepay = false
+}
+function onContinueOrdering() {
+  if (!m.value || m.value.isQuick) return
+  if (live.on) {
+    continueOrderingFromCheckout(singleTargetBatch.value)
+    return
+  }
+  const sbMeta = singleTargetBatch.value
+  state.orderingAppendBatch = {
+    tid: m.value.t ? m.value.t.id : state.activeTableId,
+    orderId: 0,
+    batchId: sbMeta ? sbMeta.batchId : null,
+    orderNo5: sbMeta ? sbMeta.orderNo5 : '',
+    isPrepay: sbMeta ? sbMeta.isPrepayPending : false,
+    wasSplitMode: !!state.checkout.splitMode,
+    hadTargetBatch: Number(state.checkout.targetBatchId || 0) > 0,
+  }
+  state.orderingMode = 'order'
+  state.orderDraft = []
+  state.subScreen = 'ordering'
+}
+// v1.7.0 #1.3：未付明细右上角「取消订单」自绘暗黑确认窗
+const cancelBatchConfirmOpen = ref<boolean>(false)
+const cancelBatchBusy = ref<boolean>(false)
+function openCancelBatchConfirm() {
+  if (!singleTargetBatch.value || cancelBatchBusy.value || live.busy) return
+  cancelBatchConfirmOpen.value = true
+}
+async function doConfirmCancelBatch() {
+  const target = singleTargetBatch.value
+  if (!target || cancelBatchBusy.value || live.busy) return
+  if (!live.on) {
+    cancelBatchConfirmOpen.value = false
+    showToast('演示模式暂不支持取消订单')
+    return
+  }
+  cancelBatchBusy.value = true
+  try {
+    const ok = await cancelCheckoutBatchNow(target.batchId, '结账页取消订单')
+    if (ok) cancelBatchConfirmOpen.value = false
+  } finally {
+    cancelBatchBusy.value = false
+  }
+}
+// v1.7.0 #1.4：结账页未付明细单品最右侧「赠送」选人抽屉
+const giftPickerItem = ref<any>(null)
+const giftPickerQty = ref<number>(1)
+const giftStaffList = ref<EligibleGiftStaff[]>([])
+const giftStaffLoading = ref<boolean>(false)
+const giftSubmitting = ref<boolean>(false)
+let giftPickerSeq = 0
+const giftTargetFen = computed<number>(() => {
+  const it = giftPickerItem.value
+  if (!it) return 0
+  const unitFen = it._unitPriceFen != null ? Math.max(0, Math.round(Number(it._unitPriceFen) || 0)) : Math.max(0, Math.round((Number(it.price) || 0) * 100))
+  return unitFen * Math.max(1, Math.floor(Number(giftPickerQty.value) || 1))
+})
+async function refreshGiftEligibleList() {
+  const it = giftPickerItem.value
+  if (!it || !live.on) return
+  const seq = ++giftPickerSeq
+  giftStaffLoading.value = true
+  try {
+    const list = await Api.getGiftEligibleStaff(Number(it._pid || 0) || undefined, giftTargetFen.value || undefined)
+    if (seq !== giftPickerSeq) return
+    giftStaffList.value = Array.isArray(list) ? list : []
+  } catch (e: any) {
+    if (seq !== giftPickerSeq) return
+    showToast((e && (e.msg || e.message)) || '加载可赠酒员工失败', true)
+  } finally {
+    if (seq === giftPickerSeq) giftStaffLoading.value = false
+  }
+}
+function changeGiftPickerQty(nextQty: number) {
+  const it = giftPickerItem.value
+  if (!it) return
+  const maxQ = Math.max(1, Number(it.qty) || 1)
+  const clamped = Math.max(1, Math.min(maxQ, Math.floor(Number(nextQty) || 1)))
+  if (clamped === giftPickerQty.value) return
+  giftPickerQty.value = clamped
+  if (live.on && giftStaffList.value.some((s) => s && s.quotaMasked)) {
+    refreshGiftEligibleList()
+  }
+}
+async function openCheckoutGiftPicker(it: any) {
+  if (!it || !canGiftFromCheckout.value || live.busy) return
+  if (it.isGroupPkg || it.swapDiffPending) return showToast('团购套餐或待补差商品不可直接赠送', true)
+  giftPickerItem.value = it
+  giftPickerQty.value = Math.max(1, Number(it.qty) || 1)
+  giftStaffList.value = []
+  if (!live.on) {
+    giftStaffList.value = [
+      { userId: 1, name: '店主', staffNo: '001', owner: true, unlimited: true, productAllowed: true, quotaEnough: true, quotaMasked: false },
+      { userId: 2, name: '阿杰', staffNo: '002', owner: false, unlimited: false, shiftCap: 50000, shiftUsed: 10000, shiftLeft: 40000, effectiveLeft: 40000, productAllowed: true, quotaEnough: true, quotaMasked: false },
+    ]
+    return
+  }
+  await refreshGiftEligibleList()
+}
+function isGiftStaffDisabled(s: EligibleGiftStaff): boolean {
+  if (!s) return true
+  if (!s.productAllowed) return true
+  if (s.unlimited || s.owner) return false
+  if (s.quotaMasked) return s.quotaEnough === false
+  return Number(s.effectiveLeft || 0) < giftTargetFen.value
+}
+function giftStaffDisabledLabel(s: EligibleGiftStaff): string {
+  if (!s.productAllowed) return '不可赠此品'
+  return '赠额不足'
+}
+function giftStaffQuotaText(s: EligibleGiftStaff): string {
+  if (s.unlimited || s.owner) return '店主 · 不限赠送额度'
+  if (s.quotaMasked) return s.quotaEnough === false ? '剩余赠送额度不足' : '赠送额度充足（已隐金额）'
+  const parts: string[] = []
+  if (s.shiftCap != null) parts.push(`本班余 ${fmt(yuan(Math.max(0, Number(s.shiftLeft || 0))))}`)
+  if (s.monthlyCap != null) parts.push(`本月余 ${fmt(yuan(Math.max(0, Number(s.monthlyLeft || 0))))}`)
+  return parts.length ? parts.join(' · ') : '不限赠送额度'
+}
+async function onPickGiftStaff(s: EligibleGiftStaff) {
+  const it = giftPickerItem.value
+  if (!it || !s || giftSubmitting.value || live.busy) return
+  if (isGiftStaffDisabled(s)) {
+    showToast(!s.productAllowed ? `${s.name} 的职位不可赠送此商品` : `${s.name} 剩余赠送额度不足`, true)
+    return
+  }
+  const qty = Math.max(1, Math.min(Math.max(1, Number(it.qty) || 1), Math.floor(Number(giftPickerQty.value) || 1)))
+  if (!live.on) {
+    giftPickerItem.value = null
+    showToast(`演示模式：已由「${s.name}」赠送 ${it.name} ×${qty}`)
+    return
+  }
+  giftSubmitting.value = true
+  try {
+    const ok = await giftCheckoutItemForStaff(
+      Number(it._id),
+      qty,
+      Number(s.userId),
+      String(s.name || ''),
+      String(it.name || ''),
+      it._ownerTableId || (m.value && m.value.t ? m.value.t.id : ''),
+    )
+    if (ok) giftPickerItem.value = null
+  } finally {
+    giftSubmitting.value = false
+  }
+}
+// 0.9.11 Bug#1 & v1.7.0 #1.1：验券完成后团购商品保留在结账页，但严格隔离其他已结清批次的已验券团购
 const verifiedGroupons = computed<any[]>(() => {
   if (!m.value || !m.value.sb) return []
+  const explicitBid = Number((c.value && c.value.targetBatchId) || 0)
+  const unpaidBatchIds = new Set<number>()
+  ;(m.value.activeItems || []).forEach((i: any) => {
+    const bid = Number((i && i._batchId) || 0)
+    if (bid > 0) unpaidBatchIds.add(bid)
+  })
   const list: any[] = []
-  const pushFrom = (items: any[], ownerTid?: string) => {
+  const pushFrom = (items: any[], ownerTid: string, filterBatchIds: Set<number> | null, matchExplicitBid: number) => {
     ;(items || []).forEach((i: any) => {
       if (i && i.isGroupPkg && !i.voided && (i.paidOnline || Number(i._couponCount) > 0)) {
+        const bid = Number(i._batchId || 0)
+        if (matchExplicitBid > 0 && bid > 0 && bid !== matchExplicitBid) return
+        if (matchExplicitBid <= 0 && filterBatchIds && filterBatchIds.size > 0 && bid > 0 && !filterBatchIds.has(bid)) return
         list.push(ownerTid ? { ...i, _ownerTableId: ownerTid } : i)
       }
     })
   }
-  pushFrom(m.value.sb.items, m.value.t ? m.value.t.id : '')
+  pushFrom(m.value.sb.items, m.value.t ? m.value.t.id : '', unpaidBatchIds, explicitBid)
+  // L3 Carbon P1-2：联台副桌同样启用未结批次隔离，严禁混入副桌已结清历史批次团购项
   if (m.value.linkedT && Array.isArray(m.value.linkedT.subBills)) {
-    m.value.linkedT.subBills.forEach((x: any) => pushFrom(x.items, m.value.linkedT.id))
+    const linkedTid = m.value.linkedT.id
+    const linkedUnpaidBids = new Set<number>()
+    ;(m.value.activeItems || []).forEach((i: any) => {
+      if (i && i._ownerTableId === linkedTid) {
+        const bid = Number(i._batchId || 0)
+        if (bid > 0) linkedUnpaidBids.add(bid)
+      }
+    })
+    m.value.linkedT.subBills.forEach((x: any) => pushFrom(x.items, linkedTid, linkedUnpaidBids, 0))
   }
   return list
 })
@@ -336,10 +547,10 @@ function openCheckoutGrouponVerify() {
 }
 function onTapUndoPaid(p: any) {
   if (!p || !hasRefundPerm.value || p.isDeposit) return
-  const title = p.isCredit ? '撤销签单' : p.isGroupon ? '撤销团购验券' : `撤销${p.label}收款`
+  const title = p.isCredit ? '撤销挂账' : p.isGroupon ? '撤销团购验券' : `撤销${p.label}收款`
   const amtTxt = fmt(p.netYuan)
   const content = p.isCredit
-    ? `确认撤销签单 ${amtTxt}（挂账人：${p.creditStaffName || p.signer || '未知'}）？撤销后将释放挂账员工额度、冲红签单流水、回补库存占用，订单恢复待付 ${amtTxt}。`
+    ? `确认撤销挂账 ${amtTxt}（挂账人：${p.creditStaffName || p.signer || '未知'}）？撤销后将释放挂账员工额度、冲红挂账流水、回补库存占用，订单恢复待付 ${amtTxt}。`
     : p.isGroupon
       ? `请务必先前往美团 / 抖音商家后台同步撤销券码${p.couponCode ? '「' + p.couponCode + '」' : ''}！确认撤销本笔 ${amtTxt} 团购验券？（抵扣已点团购将恢复待验券；扫码新挂团购将自动作废）`
       : p.method === 3
@@ -463,13 +674,30 @@ function onTapChannel(ch: 'wx' | 'ali') {
 
 function onTapCredit() {
   if (!m.value) return
-  if (m.value.groupDue > 0) return showToast('含未验券团购套餐，请先验券后再签单', true)
-  if (m.value.linkedT) return showToast('联台合并结账不可直接签单，请先取消合并逐桌签单', true)
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结账的酒水', true)
+  if (m.value.groupDue > 0) return showToast('含未验券团购套餐，请先验券后再挂账', true)
+  if (m.value.linkedT) return showToast('联台合并结账不可直接挂账，请先取消合并逐桌挂账', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要挂账的酒水', true)
+  // L3 Carbon P1-5：按品/按单挂账态同步核查所涉批次是否含未验券团购套餐
+  if (m.value.sb && Array.isArray(m.value.sb.items)) {
+    const touchedBids = new Set<number>()
+    const explicitBid = Number((c.value && c.value.targetBatchId) || 0)
+    if (explicitBid > 0) touchedBids.add(explicitBid)
+    if (state.checkout.splitMode && Array.isArray(state.checkout.splitSelected)) {
+      const selSet = new Set<string>(state.checkout.splitSelected as any)
+      m.value.sb.items.forEach((i: any) => {
+        if (i && selSet.has(i.uid) && Number(i._batchId || 0) > 0) touchedBids.add(Number(i._batchId))
+      })
+    }
+    if (touchedBids.size > 0) {
+      const hasUnverifiedSet = m.value.sb.items.some((i: any) =>
+        i && i.isGroupPkg && !i.voided && !i.paidOnline && touchedBids.has(Number(i._batchId || 0)))
+      if (hasUnverifiedSet) return showToast('所选订单含未验券团购套餐，请先验券后再挂账', true)
+    }
+  }
   if (live.on && !me.owner) {
-    // 1.4.0 #21（K3）：操作员只需具备结账收银+签单按钮权限，不再强制操作员本人开通挂账额度（额度校验改归选中挂账员工）
+    // 1.4.0 #21 → v1.7.0 #6：操作员只需具备结账收银+挂账按钮权限，额度校验归选中挂账员工
     if (me.perms && me.perms.extPerms && me.perms.extPerms.tableCreditSign === false) {
-      return showToast('当前职位未开通签单权限，请联系店主', true)
+      return showToast('当前职位未开通挂账权限，请联系店主', true)
     }
   }
   openCreditSignerModal(dueNum.value)
@@ -727,7 +955,10 @@ async function undoRedeemedVoucher(couponId: number) {
             <view class="text-[10px] text-[#8E93A4] truncate">{{ m.isQuick ? '吧台直点 · 收完款自动结清' : m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结账本拼台，其余拼台保留在座' : c.splitMode ? '按勾选订单金额结账' : '单桌结账' }}</view>
           </view>
         </view>
-        <view v-if="!m.isQuick" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0 whitespace-nowrap" :class="c.splitMode ? 'btn-silver' : 'btn-dark'" @click="state.checkout.splitMode = !state.checkout.splitMode; state.checkout.splitSelected = []">按品分账</view>
+        <view v-if="!m.isQuick" class="flex items-center gap-1.5 shrink-0">
+          <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center whitespace-nowrap" data-qa="checkout-continue-order-btn" @click="onContinueOrdering()">继续点单</view>
+          <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center whitespace-nowrap" :class="c.splitMode ? 'btn-silver' : 'btn-dark'" data-qa="checkout-split-toggle" @click="toggleSplitMode()">按品分账</view>
+        </view>
     </view>
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
@@ -750,20 +981,28 @@ async function undoRedeemedVoucher(couponId: number) {
         </view>
 
         <view class="p-3.5 rounded-2xl card-metal space-y-2">
-          <view class="text-[11px] text-[#8E93A4] flex justify-between">
-            <text>{{ c.splitMode ? '勾选本次先结酒水（结后标已付留原桌）' : '未付明细' }}</text>
-            <text>{{ m.activeItems.length }} 项</text>
+          <view class="text-[11px] text-[#8E93A4] flex items-center justify-between gap-2">
+            <text class="truncate">{{ c.splitMode ? '勾选本次先结酒水（结后标已付留原桌）' : '未付明细' }}</text>
+            <view class="flex items-center gap-2 shrink-0">
+              <text class="font-mono-num">{{ m.activeItems.length }} 项</text>
+              <view
+                v-if="singleTargetBatch && m.activeItems.length"
+                class="as-btn px-2 py-0.5 rounded-full btn-dark text-[10px] text-[#E06478] border border-[#C4253D]/35 text-center"
+                data-qa="checkout-cancel-batch-btn"
+                @click.stop="openCancelBatchConfirm()"
+              >取消订单</view>
+            </view>
           </view>
           <template v-if="m.activeItems.length || verifiedGroupons.length">
             <view
               v-for="it in m.activeItems"
               :key="it.uid"
               class="py-1.5 border-b border-white/[0.05] last:border-0"
-              :data-qa="it.isGroupPkg ? 'checkout-groupon-item-' + it._id : undefined"
+              :data-qa="it.isGroupPkg ? 'checkout-groupon-item-' + it._id : 'checkout-item-' + it._id"
               @click="onTapCheckoutItem(it)"
             >
-              <view class="flex items-center justify-between text-xs">
-                <view class="flex items-center gap-2 min-w-0">
+              <view class="flex items-center justify-between gap-2 text-xs">
+                <view class="flex items-center gap-2 min-w-0 flex-1">
                   <view
                     v-if="it.isGroupPkg || c.splitMode"
                     class="w-4 h-4 rounded-full border flex items-center justify-center text-[10px] shrink-0"
@@ -772,7 +1011,15 @@ async function undoRedeemedVoucher(couponId: number) {
                   <text class="truncate">{{ it.name }} ×{{ it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty }}</text>
                   <text v-if="it.isGroupPkg" class="text-[9px] px-1 rounded bg-white/[0.09] text-[#CFD6E6] shrink-0">团购待核</text>
                 </view>
-                <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
+                <view class="flex items-center gap-2 shrink-0">
+                  <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
+                  <view
+                    v-if="canGiftFromCheckout && !m.isQuick && !it.isGroupPkg && !it.swapDiffPending"
+                    class="as-btn px-2 py-0.5 rounded-full btn-dark text-[10px] text-[#CFD6E6] border border-white/[0.12] shrink-0"
+                    :data-qa="'checkout-item-gift-' + it._id"
+                    @click.stop="openCheckoutGiftPicker(it)"
+                  >赠送</view>
+                </view>
               </view>
               <view v-if="it.recipeText" class="text-[10px] text-[#8E95A8] mt-0.5" style="white-space:normal;word-break:break-all;">做法：{{ it.recipeText }}</view>
               <view v-if="comboDetailOfOrderItem(it)" class="text-[10px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;" data-qa="checkout-item-combo">含：{{ comboDetailOfOrderItem(it) }}</view>
@@ -840,7 +1087,7 @@ async function undoRedeemedVoucher(couponId: number) {
                 class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478] text-center"
                 :data-qa="'checkout-undo-btn-' + p.id"
                 @click="onTapUndoPaid(p)"
-              >{{ p.isCredit ? '撤销签单' : p.isGroupon ? '撤销验券' : '撤销' }}</view>
+              >{{ p.isCredit ? '撤销挂账' : p.isGroupon ? '撤销验券' : '撤销' }}</view>
               <text v-else-if="p.isDeposit" class="text-[10px] text-[#6A6E80]">定金</text>
             </view>
           </view>
@@ -1000,10 +1247,10 @@ async function undoRedeemedVoucher(couponId: number) {
         </view>
       </view>
 
-      <!-- 会员卡（查余额+验证码扣款） / 签单 -->
+      <!-- 会员卡（查余额+验证码扣款） / 挂账 -->
       <view v-if="memberBtn || cashier" :class="memberBtn && cashier ? 'k63-pay-grid2' : 'space-y-2'">
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
-        <view v-if="cashier" class="as-btn k63-pay-sub" @click="onTapCredit()">签单</view>
+        <view v-if="cashier" class="as-btn k63-pay-sub" data-qa="checkout-credit-btn" @click="onTapCredit()">挂账</view>
       </view>
     </view>
     </view>
@@ -1216,6 +1463,81 @@ async function undoRedeemedVoucher(couponId: number) {
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="undoPaidConfirm = null">取消</view>
           <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="checkout-undo-paid-confirm" @click="doConfirmUndoPaid()">确认撤销</view>
         </view>
+      </view>
+    </view>
+
+    <!-- v1.7.0 #1.3：未付明细右上角「取消订单」自绘暗黑确认窗 -->
+    <view v-if="cancelBatchConfirmOpen && singleTargetBatch" class="k63-cfm-mask" data-qa="checkout-cancel-batch-modal">
+      <view class="absolute inset-0 bg-black/80" @click="!cancelBatchBusy && (cancelBatchConfirmOpen = false)"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认取消订单？</view>
+        <view class="text-xs text-[#CFD6E6] leading-relaxed">
+          {{ singleTargetBatch.isPrepayPending
+            ? `确认取消单号 ${singleTargetBatch.orderNo5} 的未结订单？未出吧台票，取消后不计入退品损耗。`
+            : `确认取消单号 ${singleTargetBatch.orderNo5} 的后结订单？具备退品权限将整批直接退品；无退品权限将自动提交整批退品审批（如已有已付或已验券商品请先撤销）。` }}
+        </view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!cancelBatchBusy && (cancelBatchConfirmOpen = false)">再想想</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" :class="cancelBatchBusy ? 'opacity-50' : ''" data-qa="checkout-cancel-batch-confirm" @click="doConfirmCancelBatch()">{{ cancelBatchBusy ? '处理中…' : '确认取消' }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- v1.7.0 #1.4：结账页未付明细商品「赠送」选择有赠额员工抽屉 -->
+    <view v-if="giftPickerItem" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="checkout-gift-picker-modal">
+      <view class="absolute inset-0 bg-black/80" @click="!giftSubmitting && (giftPickerItem = null)"></view>
+      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 k63-credit-sheet k64-safe-b">
+        <view class="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07] shrink-0">
+          <view class="min-w-0 flex-1">
+            <view class="text-sm font-semibold text-[#F4F6FA] truncate">选择赠酒归属员工 · {{ giftPickerItem.name }}</view>
+            <view class="text-[10.5px] text-[#8E93A4] mt-0.5 font-mono-num">
+              本次赠送 {{ giftPickerQty }} 份（原价 {{ fmt(yuan(giftTargetFen)) }}）· 扣减所选员工赠额，完成后自动跳转桌台赠送页
+            </view>
+          </view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="!giftSubmitting && (giftPickerItem = null)">✕</view>
+        </view>
+
+        <view v-if="Number(giftPickerItem.qty || 1) > 1" class="flex items-center justify-between py-2.5 border-b border-white/[0.06] shrink-0 text-xs">
+          <text class="text-[#CFD6E6]">赠送份数（共 {{ giftPickerItem.qty }} 份）</text>
+          <view class="flex items-center gap-2">
+            <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-sm font-mono-num" @click="changeGiftPickerQty(giftPickerQty - 1)">−</view>
+            <text class="font-mono-num text-sm text-[#F4F6FA] w-6 text-center">{{ giftPickerQty }}</text>
+            <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-sm font-mono-num" @click="changeGiftPickerQty(giftPickerQty + 1)">+</view>
+          </view>
+        </view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar pt-3" style="height:0;min-height:0;">
+          <view v-if="giftStaffLoading" class="py-12 text-center text-xs text-[#8E93A4]">正在加载有赠送额度的员工…</view>
+          <view v-else-if="!giftStaffList.length" class="py-12 text-center space-y-1.5">
+            <view class="text-xs text-[#CFD6E6]">暂无可用的赠酒员工</view>
+            <view class="text-[10.5px] text-[#7D8498]">请店主在「工作台 → 职位管理」开启赠送权限与赠送额度</view>
+          </view>
+          <view v-else class="space-y-2 pb-4">
+            <view
+              v-for="s in giftStaffList"
+              :key="'gs-' + s.userId"
+              class="w-full py-3.5 px-4 rounded-2xl border flex items-center justify-between gap-2.5"
+              :class="isGiftStaffDisabled(s) ? 'bg-white/[0.03] border-white/[0.05] opacity-50' : 'btn-dark border-white/[0.09]'"
+              :data-qa="'checkout-gift-staff-' + s.userId"
+              @click="onPickGiftStaff(s)"
+            >
+              <view class="min-w-0 flex-1">
+                <view class="flex items-center gap-1.5 min-w-0">
+                  <text class="text-sm font-semibold text-[#F4F6FA] truncate">{{ s.name }}</text>
+                  <text v-if="s.staffNo" class="text-[10px] font-mono-num text-[#7D8498] shrink-0">#{{ s.staffNo }}</text>
+                  <text v-if="s.owner" class="text-[9.5px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E5687D] shrink-0">店主</text>
+                </view>
+                <view class="text-[11px] font-mono-num mt-1" :class="isGiftStaffDisabled(s) ? 'text-[#E06478]' : 'text-[#9DA4B8]'">
+                  {{ giftStaffQuotaText(s) }}
+                </view>
+              </view>
+              <view
+                class="px-3 py-1.5 rounded-full text-[11px] font-medium shrink-0"
+                :class="isGiftStaffDisabled(s) ? 'bg-white/[0.05] text-[#7D8498]' : 'btn-silver'"
+              >{{ isGiftStaffDisabled(s) ? giftStaffDisabledLabel(s) : (giftSubmitting ? '赠送中…' : '确认赠送') }}</view>
+            </view>
+          </view>
+        </scroll-view>
       </view>
     </view>
 

@@ -283,6 +283,8 @@ public class BarVoidApprovalService {
             if (fresh == null || !order.getId().equals(fresh.getOrderId())) {
                 throw exception(ADJUST_ITEM_NOT_EXISTS);
             }
+            // L3 Helium P0-4 / Carbon P0-2：STATUS_OPEN 下按单挂账明细同样严禁退品/盗退他批微信现金，须先撤销挂账
+            payService.requireNoActiveCreditForItems(order.getId(), fresh.getBatchId(), List.of(fresh.getId()));
             // 1.0.5 Batch 4B（Carbon P0-5）：严禁对套餐子杯发起退品审批（请对套餐父行整份退）
             if (BarOrderItemDO.kindOf(fresh.getKind()) == BarOrderItemDO.KIND_IN_SET) {
                 throw exception(GROUPON_ITEM_LOCKED);
@@ -354,6 +356,11 @@ public class BarVoidApprovalService {
             int payableBefore = payService.quote(orderMapper.selectById(order.getId())).getPayable();
             // 1.0.10-rc2 P0-1：未结未出票免审直取消严禁走 allowOverpaid=true，防止已有定金/部分收款被打穿成负应收待退
             approveVoidInTx(req, restoreSoldout, isUnpaidPrepayItem);
+            // L3 Carbon R2 P0-1 / Helium R2-P2-2 统一防穿仓兜底（覆盖未回款挂账 + v1.6.0 已回款挂账 + 扣团购套餐后单点应付）
+            BarOrderDO afterDirectVoidOrd = orderMapper.selectById(order.getId());
+            if (afterDirectVoidOrd != null) {
+                payService.requireCreditNotOverpaid(afterDirectVoidOrd, payService.quote(afterDirectVoidOrd));
+            }
 
             String refundReason = "退品直接退款：" + (rsn == null ? "" : rsn);
             if (refundReason.length() > 50) {
@@ -442,11 +449,15 @@ public class BarVoidApprovalService {
             }
             return List.of();
         }
-        // P0-2：统一使用 payService.quote(afterOrder).getPayable()（已含折扣/减免/抹零/包厢低消差额），严禁把低消底线钱退漏给通道
-        int afterPayable = payService.quote(afterOrder).getPayable();
-        int maxRefund = (onTablePaid || !itemPaidMark)
+        // P0-2 + L3 Carbon R2 P0-1：统一使用 quote(afterOrder)，区分在座已结清 / 未标项直退（按 -normalDue 扣减单点实付封顶，覆盖挂账+预收混合单）
+        BarPayService.Quote afterQ = payService.quote(afterOrder);
+        int afterPayable = afterQ.getPayable();
+        int normalPaidNet = Math.max(0, paidNet - afterQ.getGrouponPaid());
+        int maxRefund = onTablePaid
                 ? Math.max(0, paidNet - afterPayable)
-                : Math.min(paidNet, Math.max(0, payableBefore - afterPayable));
+                : (!itemPaidMark
+                        ? Math.min(normalPaidNet, Math.max(0, -afterQ.getNormalDue()))
+                        : Math.min(normalPaidNet, Math.max(0, payableBefore - afterPayable)));
         if (maxRefund <= 0) {
             if (splits != null && splits.stream().anyMatch(sp -> sp != null && sp.amount() != null && sp.amount() > 0)) {
                 throw exception(REFUND_AMOUNT_INVALID, "0");
@@ -605,6 +616,8 @@ public class BarVoidApprovalService {
                 if (item == null || !order.getId().equals(item.getOrderId())) {
                     throw exception(ADJUST_ITEM_NOT_EXISTS);
                 }
+                // L3 Helium P0-4 / Carbon P0-2：严禁在 STATUS_OPEN 下换掉已被活跃挂账覆盖的明细
+                payService.requireNoActiveCreditForItems(order.getId(), item.getBatchId(), List.of(item.getId()));
                 // 1.0.10 昨日-26（3-1A）：允许整份套餐换品，仅严格禁止单独勾选套餐子杯
                 if (BarOrderItemDO.isBundleChild(item)) {
                     throw exception(COMBO_SWAP_NOT_ALLOWED);
@@ -1019,6 +1032,8 @@ public class BarVoidApprovalService {
         if (item == null) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
+        // L3 Helium P0-4 / Carbon P0-2：审批通过时二次强校验活跃挂账拦截（防提审后并发挂账）
+        payService.requireNoActiveCreditForItems(peek.getOrderId(), item.getBatchId(), List.of(item.getId()));
         int avail = nz(item.getQuantity()) - nz(item.getVoidQuantity());
         if (avail <= 0 || peek.getQuantity() == null || peek.getQuantity() > avail) {
             throw exception(ADJUST_QUANTITY_INVALID, Math.max(0, avail));
@@ -1053,6 +1068,10 @@ public class BarVoidApprovalService {
             adjustService.voidItemUnpaidPrepay(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part, restoreSoldout);
         } else {
             adjustService.voidItemAfterApprove(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part, restoreSoldout);
+        }
+        BarOrderDO afterOrd = orderMapper.selectById(peek.getOrderId());
+        if (afterOrd != null) {
+            payService.requireCreditNotOverpaid(afterOrd, payService.quote(afterOrd));
         }
     }
 
@@ -1148,6 +1167,8 @@ public class BarVoidApprovalService {
             if (oldItem == null || !order.getId().equals(oldItem.getOrderId())) {
                 throw exception(ADJUST_ITEM_NOT_EXISTS);
             }
+            // L3 Helium P0-4 / Carbon P0-2：换品审批通过时二次强校验活跃挂账拦截
+            payService.requireNoActiveCreditForItems(order.getId(), oldItem.getBatchId(), List.of(oldItem.getId()));
             if (isUnpaidSwap && Boolean.TRUE.equals(oldItem.getPaidMark())) {
                 throw exception(SWAP_ITEM_INVALID);
             }

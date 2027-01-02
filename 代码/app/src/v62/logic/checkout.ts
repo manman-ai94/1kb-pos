@@ -7,17 +7,28 @@ import { state, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustReven
 import { openTableDetail } from './tables'
 
 // ==================== 3. Checkout ====================
-export function startCheckout(splitUids?) {
+export function startCheckout(splitUids?, batchMeta?) {
   const curT = state.tables.find(x => x.id === state.activeTableId);
   const hasAudit = !!(curT && (curT.pendingVoidCount > 0 || (curT.subBills || []).some(sb => (sb.items || []).some(i => i.pendingVoid))));
   if (hasAudit) {
     showToast('本桌有待审批退品（审），请先审核后再结账', true);
     return;
   }
-  if (live.on) return L.startCheckout(splitUids);
+  if (live.on) return L.startCheckout(splitUids, batchMeta);
   closeOverlay();
   const pick = Array.isArray(splitUids) && splitUids.length ? [...splitUids] : [];
-  state.checkout = { discountRate: 1, roundZero: false, wipeAmount: 0, splitMode: pick.length > 0, splitSelected: pick, includeLinked: pick.length === 0, waiveMinSpend: false };
+  state.checkout = {
+    discountRate: 1,
+    roundZero: false,
+    wipeAmount: 0,
+    splitMode: pick.length > 0,
+    splitSelected: pick,
+    includeLinked: pick.length === 0,
+    waiveMinSpend: false,
+    targetBatchId: batchMeta && Number(batchMeta.batchId) > 0 ? Number(batchMeta.batchId) : null,
+    targetBatchNo5: batchMeta && batchMeta.orderNo5 ? String(batchMeta.orderNo5) : '',
+    targetBatchPrepay: !!(batchMeta && batchMeta.isPrepayPending),
+  };
   state.subScreen = 'checkout';
 }
 
@@ -220,8 +231,8 @@ export function payCashPlusChannel(cashAmt, chLabel, chKey, remAmt) {
 export function openCreditSignerModal(due) {
   if (live.on) return L.openCreditSignerModal(due);
   const m = calcCheckoutMetrics();
-  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账的酒水', true); return; }
-  if (m.groupDue > 0) { showToast('团购套餐不可签单，请先验团购券', true); return; }
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要挂账的酒水', true); return; }
+  if (m.groupDue > 0) { showToast('团购套餐不可挂账，请先验团购券', true); return; }
   const staffList = [
     { userId: 1, name: '店主', staffNo: '001', owner: true, unlimited: true, creditSignCap: null, creditInFlight: 0, creditLeft: null },
     { userId: 2, name: '阿杰', staffNo: '002', owner: false, unlimited: false, creditSignCap: 500000, creditInFlight: 0, creditLeft: 500000 },
@@ -232,10 +243,10 @@ export function openCreditSignerModal(due) {
 export function commitCreditTab(creditStaffUserId, signerName, due) {
   if (live.on) return L.commitCreditTab(creditStaffUserId, signerName);
   const m = calcCheckoutMetrics();
-  state.creditTabs.unshift({ id: uid(), signer: signerName, table: m.t.id, amt: due, time: '刚刚', note: '台面签单', settled: false });
-  finalizeTableAfterPay(m, '签单 · ' + signerName, 'credit', due, !state.autoClearAfterPay ? false : true);
+  state.creditTabs.unshift({ id: uid(), signer: signerName, table: m.t.id, amt: due, time: '刚刚', note: '台面挂账', settled: false });
+  finalizeTableAfterPay(m, '挂账 · ' + signerName, 'credit', due, true);
   closeOverlay();
-  showToast(`${m.t.id} 已挂账至 ${signerName} · 不计入今日实收`);
+  showToast(`${m.t.id} 已挂账至 ${signerName}（留桌不清台）· 不计入今日实收`);
 }
 
 export function payNormal(label, ch, due) {
@@ -284,11 +295,11 @@ export function finalizeTableAfterPay(m, method, ch, paidNow, isCredit) {
     return;
   }
 
-  // 0.8.0 #14 门店参数控制：默认不自动清台（付完将商品标为已付，保留在座可继续点单，手动点清台才回空桌）
-  if (!isCredit && !state.autoClearAfterPay && !m.linkedT) {
+  // 0.8.0 #14 & v1.7.0 #6：挂账永不自动清台；普通收款关闭自动清台时也标已付留桌
+  if ((isCredit || !state.autoClearAfterPay) && !m.linkedT) {
     m.activeItems.forEach(it => {
       it.paidOnline = true;
-      it._payMethod = ch || 'wx';
+      it._payMethod = isCredit ? 'credit' : (ch || 'wx');
     });
     state.subScreen = null;
     openTableDetail(m.t.id);

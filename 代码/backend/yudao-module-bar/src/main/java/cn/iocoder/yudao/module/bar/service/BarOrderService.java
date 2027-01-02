@@ -2073,9 +2073,8 @@ public class BarOrderService {
                                 continue;
                             }
                             if (autoOnly && !payService.isZeroCashFlowForClose(order)) {
-                                if (BarSettleService.inReopen(order)) {
-                                    needSettleReopenAuto.add(order);
-                                }
+                                // L3 Carbon P2-2：有开放班次时允许一键清台自动结清按单挂账/按品付清的零欠款留桌单（无开放班次仍严格跳过不自动开班）
+                                needSettleReopenAuto.add(order);
                                 continue;
                             }
                             needSettle.add(order);
@@ -2275,14 +2274,14 @@ public class BarOrderService {
                 ClearOrderAction action = classifyOrderForClear(o, q, nonGiftLive, oPendingScan, hasLinked, hasSitPeer, hasSharedSitMin, reopenNoNewOrders);
                 if (action == ClearOrderAction.CLEAR_PAID) {
                     paidCnt++;
-                    totalAmt += Math.max(0, nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
+                    totalAmt += Math.max(0, nz(o.getPaidAmount()) - nz(o.getRefundAmount())) + Math.max(0, nz(o.getCreditAmount()));
                     if (o.getClosedAt() != null && (latestPaidAt == null || o.getClosedAt().isAfter(latestPaidAt))) {
                         latestPaidAt = o.getClosedAt();
                     }
                 } else if (action == ClearOrderAction.SETTLE_AND_CLEAR) {
                     paidCnt++;
                     settleReadyList.add(o);
-                    totalAmt += Math.max(0, nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
+                    totalAmt += Math.max(0, nz(o.getPaidAmount()) - nz(o.getRefundAmount())) + Math.max(0, nz(o.getCreditAmount()));
                     LocalDateTime tMark = o.getUpdateTime() != null ? o.getUpdateTime() : o.getOpenedAt();
                     if (tMark != null && (latestPaidAt == null || tMark.isAfter(latestPaidAt))) {
                         latestPaidAt = tMark;
@@ -3030,7 +3029,7 @@ public class BarOrderService {
     }
 
     /** 插几行明细，插完清空列表（空的不插） */
-    private void insertRows(List<BarOrderItemDO> rows) {
+    void insertRows(List<BarOrderItemDO> rows) {
         if (rows.isEmpty()) {
             return;
         }
@@ -3141,7 +3140,7 @@ public class BarOrderService {
     }
 
     /** 1.0.5 Batch 4B：普通单品返回单行；店内商品套餐（productType=1）展开为 kind=0+isCombo=true 父行与 kind=2 子杯 */
-    private Entry productOrComboEntry(PlaceItem item, Long orderId, Long userId, boolean selfOrder, boolean allowNonSellable,
+    Entry productOrComboEntry(PlaceItem item, Long orderId, Long userId, boolean selfOrder, boolean allowNonSellable,
                                       boolean backfill, Map<Long, Integer> batchQtyByProduct) {
         NormalPreview np = previewNormalItem(item, selfOrder, allowNonSellable);
         BarProductDO product = np.product();
@@ -3275,7 +3274,7 @@ public class BarOrderService {
      * 一份团购套餐拼成几行：套餐那一行（带钱）和下面几杯（不带钱）。规矩见类开头。
      * 只直接读团购项目和酒单（不经过 BarGrouponService）；products 是这一次下单已经查过的酒，省得重复查
      */
-    private Entry setEntry(PlaceItem item, Long orderId, Long userId, Map<Long, BarProductDO> products) {
+    Entry setEntry(PlaceItem item, Long orderId, Long userId, Map<Long, BarProductDO> products) {
         BarGrouponDO groupon = grouponMapper.selectById(item.getGrouponId());
         if (groupon == null) {
             throw exception(GROUPON_NOT_EXISTS);
@@ -4175,8 +4174,8 @@ public class BarOrderService {
             int removeTotal = Math.addExact(removeNormal, removeSet);
             int afterTotal = Math.max(0, nz(order.getTotalAmount()) - removeTotal);
             int afterSet = Math.max(0, nz(order.getGrouponAmount()) - removeSet);
-            // 防整单已收款超过取消后剩余应付（说明已有未标项收款覆盖了本批次）
-            if (paidNet(order) > 0) {
+            // 防整单已收款或已挂账超过取消后剩余应付（说明已有未标项收款/挂账覆盖了本批次）
+            if (paidNet(order) > 0 || nz(order.getCreditAmount()) > 0) {
                 BarOrderDO sim = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(order, BarOrderDO.class);
                 sim.setTotalAmount(afterTotal);
                 sim.setGrouponAmount(afterSet);
@@ -4240,7 +4239,7 @@ public class BarOrderService {
         cleanupAfterPrepayBatchClearedInTx(order, batch, batchItemIds, false);
     }
 
-    private void cleanupAfterPrepayBatchClearedInTx(BarOrderDO order, BarOrderBatchDO batch, Set<Long> batchItemIds, boolean autoTimeout) {
+    void cleanupAfterPrepayBatchClearedInTx(BarOrderDO order, BarOrderBatchDO batch, Set<Long> batchItemIds, boolean autoTimeout) {
         Long batchId = batch.getId();
         boolean zeroNormalDue = payService.quote(order).getNormalDue() <= 0;
         if (!autoTimeout || zeroNormalDue) {
@@ -4487,10 +4486,12 @@ public class BarOrderService {
         if (pendingMerge > 0) {
             throw exception(VOID_APPROVAL_BLOCKS_PAY);
         }
-        // 1. 被并走的那张干不干净（用着打折满减类预设优惠或已核销门店代金券也算不干净：先取消/撤券，防并台吞券超收）
+        // 1. 被并走的那张干不干净（用着打折满减类预设优惠、已核销门店代金券或存在未回/已回挂账也算不干净：先取消/撤券/撤签，防并台双收与孤儿挂账）
         if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
                 || !BarPromoService.effectiveAppliedPromos(from).isEmpty() || nz(from.getVoucherDiscountAmount()) != 0
-                || nz(from.getPaidAmount()) != 0 || paymentMapper.selectCount(BarPaymentDO::getOrderId, fromId) > 0) {
+                || nz(from.getPaidAmount()) != 0 || nz(from.getCreditAmount()) != 0
+                || paymentMapper.selectCount(BarPaymentDO::getOrderId, fromId) > 0
+                || payService.hasActiveCredit(fromId)) {
             throw exception(ORDER_MERGE_DIRTY);
         }
         // 2. 两张都用过预设优惠的不能并
@@ -4880,6 +4881,8 @@ public class BarOrderService {
                 }
             }
 
+            // L3 Helium P0-3 / Carbon P0-1：严禁在 STATUS_OPEN 或 STATUS_PAID 下转出被活跃挂账覆盖的批次（防跨桌错账与额度孤儿）
+            payService.requireNoActiveCreditForItems(from.getId(), batchId, itemIds);
             boolean fromWasSettled = from.getStatus() == BarOrderDO.STATUS_PAID;
             boolean toWasSettled = to.getStatus() == BarOrderDO.STATUS_PAID;
             List<BarPaymentDO> setCoupons = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
@@ -5146,13 +5149,13 @@ public class BarOrderService {
             BarOrderDO freshFrom = orderMapper.selectById(from.getId());
             payService.syncAutoWipeInTx(freshFrom);
             BarPayService.Quote fromQ = payService.quote(freshFrom);
-            if (fromQ.getNormalDue() < 0 || paidNet(freshFrom) > Math.max(nz(freshFrom.getGrouponAmount()), fromQ.getPayable() - fromQ.getMinDiff())) {
+            if (fromQ.getNormalDue() < 0 || paidNet(freshFrom) + nz(freshFrom.getCreditAmount()) > Math.max(nz(freshFrom.getGrouponAmount()), fromQ.getPayable() - fromQ.getMinDiff())) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
             }
             BarOrderDO freshTo = orderMapper.selectById(to.getId());
             payService.syncAutoWipeInTx(freshTo);
             BarPayService.Quote toQ = payService.quote(freshTo);
-            if (toQ.getNormalDue() < 0 || paidNet(freshTo) > Math.max(nz(freshTo.getGrouponAmount()), toQ.getPayable() - toQ.getMinDiff())) {
+            if (toQ.getNormalDue() < 0 || paidNet(freshTo) + nz(freshTo.getCreditAmount()) > Math.max(nz(freshTo.getGrouponAmount()), toQ.getPayable() - toQ.getMinDiff())) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
             }
             // Carbon P0-1 #5 + Helium P1-4：转单后对迁出桌与目标桌均强校 4 桶不变量（防把 B0 移走留下赠金去买 B3 禁卡品）
@@ -5888,7 +5891,7 @@ public class BarOrderService {
     // ========== 内部用的 ==========
 
     /** 锁住一张单（若属搭台组则按 id 升序锁全组），不管它是什么状态。要在事务里调用，事务结束时自动放开 */
-    private BarOrderDO lockOrder(Long id) {
+    BarOrderDO lockOrder(Long id) {
         return minSpendService.lockOrderWithSit(id);
     }
 
@@ -6143,7 +6146,7 @@ public class BarOrderService {
     }
 
     /** 已收净额 = 收到过的 − 退回去的 */
-    private static int paidNet(BarOrderDO order) {
+    static int paidNet(BarOrderDO order) {
         return nz(order.getPaidAmount()) - nz(order.getRefundAmount());
     }
 
@@ -6164,7 +6167,7 @@ public class BarOrderService {
     }
 
     /** 拼好、还没插的一样：一款酒（cups 是空的）；或者一份套餐，row 是套餐那一行，cups 是下面几杯 */
-    private record Entry(BarOrderItemDO row, List<BarOrderItemDO> cups) {
+    record Entry(BarOrderItemDO row, List<BarOrderItemDO> cups) {
         boolean isSet() {
             return BarOrderItemDO.kindOf(row.getKind()) == BarOrderItemDO.KIND_SET;
         }

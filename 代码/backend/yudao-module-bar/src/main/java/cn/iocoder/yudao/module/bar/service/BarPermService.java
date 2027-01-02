@@ -414,12 +414,47 @@ public class BarPermService {
 
     /** 0.9.0 #5 校验当前人员岗位是否允许赠送指定商品（店主或未配置限制时放行全店商品） */
     public void requireGiftProductAllowed(Long productId) {
-        Perms me = current();
-        if (me.isOwner() || me.getGiftProductIds() == null) {
-            return;
+        requireGiftProductAllowed(current(), productId);
+    }
+
+    /** v1.7.0 #1 校验指定员工权限是否允许赠送指定商品（店主或未配置白名单时放行全店商品） */
+    public boolean isGiftProductAllowed(Perms targetPerms, Long productId) {
+        if (targetPerms == null) {
+            return false;
         }
-        if (productId == null || !me.getGiftProductIds().contains(productId)) {
-            throw exception(PERM_DENIED, "赠送此商品（当前职位未勾选可赠）");
+        if (targetPerms.isOwner() || targetPerms.getGiftProductIds() == null) {
+            return true;
+        }
+        return productId != null && targetPerms.getGiftProductIds().contains(productId);
+    }
+
+    public void requireGiftProductAllowed(Perms targetPerms, Long productId) {
+        if (!isGiftProductAllowed(targetPerms, productId)) {
+            throw exception(PERM_DENIED, "赠送此商品（该员工职位未勾选可赠）");
+        }
+    }
+
+    /** v1.7.0 #1 结账页代选员工赠送入口权限：当前操作员需具备结账（tableCheckout）或赠酒权限；L3 Carbon P1-3 非店主开启 hideOrderAmount 严禁走结账页跨人代赠 */
+    public boolean canCheckoutOrGift() {
+        Perms me = current();
+        if (me == null || me.isReadOnly()) {
+            return false;
+        }
+        if (me.isOwner()) {
+            return true;
+        }
+        if (me.getExtPerms() != null && Boolean.TRUE.equals(me.getExtPerms().getHideOrderAmount())) {
+            return false;
+        }
+        if (me.isCanGift()) {
+            return true;
+        }
+        return me.getExtPerms() != null && Boolean.TRUE.equals(me.getExtPerms().getTableCheckout());
+    }
+
+    public void requireCheckoutOrGift() {
+        if (!canCheckoutOrGift()) {
+            throw exception(PERM_DENIED, "结账或赠送");
         }
     }
 

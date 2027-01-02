@@ -629,12 +629,19 @@ public class BarPrinterService {
 
     /** 手动赠酒触发收银台赠酒单（仅 isManualGift 才调，排除系统商品券与预设优惠） */
     public void dispatchGiftAfterCommit(BarOrderDO order, BarOrderItemDO item, int giftQty, Long adjustId, String reason) {
+        dispatchGiftAfterCommit(order, item, giftQty, adjustId, reason, null, null);
+    }
+
+    /** v1.7.0 #1.4（Carbon P2-5）：支持透出赠额归属员工（actorUserId）与代操作人（proxyUserId） */
+    public void dispatchGiftAfterCommit(BarOrderDO order, BarOrderItemDO item, int giftQty, Long adjustId, String reason,
+                                        Long actorUserId, Long proxyUserId) {
         if (order == null || item == null || giftQty <= 0 || adjustId == null) return;
         Long tenantId = TenantContextHolder.getTenantId();
         if (!hasEnabledPrinter(tenantId)) return;
         try {
             String shopName = resolveShopName();
-            String opName = resolveUserName(SecurityFrameworkUtils.getLoginUserId());
+            Long effActor = actorUserId != null ? actorUserId : SecurityFrameworkUtils.getLoginUserId();
+            String opName = resolveUserName(effActor);
             String tableNo = resolveTableLabel(order);
             String timeText = LocalDateTime.now().format(TIME_FMT);
             long origAmt = (long) nz(item.getUnitPrice()) * giftQty;
@@ -644,10 +651,12 @@ public class BarPrinterService {
                             StrUtil.trimToEmpty(item.getSpecText()),
                             "x" + giftQty,
                             BarTicketFormatter.yuan(origAmt)));
-            List<String> footers = List.of(
-                    "赠酒原因：" + StrUtil.blankToDefault(StrUtil.trim(reason), "手动赠酒"),
-                    "赠送原价合计：" + BarTicketFormatter.yuan(origAmt) + "（实收 ¥0）"
-            );
+            List<String> footers = new ArrayList<>();
+            footers.add("赠酒原因：" + StrUtil.blankToDefault(StrUtil.trim(reason), "手动赠酒"));
+            if (proxyUserId != null && !proxyUserId.equals(effActor)) {
+                footers.add("归属赠送人：" + opName + "（代操作：" + resolveUserName(proxyUserId) + "）");
+            }
+            footers.add("赠送原价合计：" + BarTicketFormatter.yuan(origAmt) + "（实收 ¥0）");
             runAfterCommit(() -> executeCashierTicket(
                     tenantId, BarPrintJobDO.BIZ_CASHIER_GIFT, adjustId, "gift:adj:" + adjustId,
                     "收银台 · 赠酒单", shopName, tableNo, opName, timeText, lines, footers));

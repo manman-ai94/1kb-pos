@@ -157,6 +157,8 @@ public class BarOrderItemDO extends BaseDO {
     private Integer promoCommAmount;
     /** 1.1.2 #10：下单时促销提成比例快照（万分之几） */
     private Integer promoCommRateBp;
+    /** v1.7.0 #1：继续点单追加同批次幂等编号 */
+    private String appendRequestId;
 
     /** 明细是哪一种：空（刚 new 出来没设的、老记录）按单点算 */
     public static int kindOf(Integer kind) {

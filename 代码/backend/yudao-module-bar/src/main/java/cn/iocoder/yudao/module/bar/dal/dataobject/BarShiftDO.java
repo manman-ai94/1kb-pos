@@ -338,6 +338,9 @@ public class BarShiftDO extends BaseDO {
         /** 退单：把已出品的一轮改成"未出品"的人（整改 D，标"记为未出品 · 他"）；照数据走的是空 */
         private String madeSetByName;
         private String operatorName;
+        /** v1.7.0 #1.4（Helium P2-5）：结账页选人代赠实际点击操作员 */
+        private Long proxyBy;
+        private String proxyByName;
         private LocalDateTime operatedAt;
     }
 

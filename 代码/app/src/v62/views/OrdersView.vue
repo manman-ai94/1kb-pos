@@ -480,9 +480,19 @@ function onTapOrderRow(o: any) {
         openGrouponScanModal(slot.table.id, { targetItem: batchUnpaidGroupon[0], pendingGrouponItems: batchUnpaidGroupon })
         return
       }
-      // L3 Carbon P2-2：保留同桌其他轮次团购未核销判据，确保本轮普通酒水直接按轮分账结账
+      const batchMeta = {
+        batchId: bid,
+        batchNo: o._batchNo || null,
+        orderNo5: o.orderNo5 || '',
+        isPrepayPending: !!o.prepayPending,
+      }
+      // L3 Carbon P2-2 & v1.7.0 #1：保留同桌其他轮次团购未核销判据，携带 batchMeta 实现结账隔离/追加/取消/挂账
       if (batchUnpaidNormal.length > 0 && hasOtherBatchUnpaid && !(qrOnlyStaff.value || o._amountMasked)) {
-        startCheckout(batchUnpaidNormal)
+        startCheckout(batchUnpaidNormal, batchMeta)
+        return
+      }
+      if (batchUnpaidNormal.length > 0 && !(qrOnlyStaff.value || o._amountMasked)) {
+        startCheckout(undefined, batchMeta)
         return
       }
     }

@@ -280,6 +280,34 @@ export function submitOrderDraft() {
   showToast(`已落单 ${cnt} 份 · 吧台自动出票`);
 }
 
+// v1.7.0 #1.2：结账页「继续点单」提交追加商品并返回结账页
+export function submitAppendBatchDraft() {
+  if (!state.orderDraft.length) {
+    showToast('请先选择商品', true);
+    return;
+  }
+  if (live.on) return L.submitAppendBatchDraft();
+  const ctx = state.orderingAppendBatch || {};
+  const t = state.tables.find(x => x.id === (ctx.tid || state.activeTableId));
+  const sbOrd = activeSubBill(t);
+  if (!sbOrd) return;
+  const added = state.orderDraft.map(d => ({
+    ...d,
+    _batchId: ctx.batchId || d._batchId || null,
+  }));
+  sbOrd.items.unshift(...added);
+  if (ctx.hadTargetBatch && state.checkout.splitMode) {
+    added.forEach(it => {
+      if (!state.checkout.splitSelected.includes(it.uid)) state.checkout.splitSelected.push(it.uid);
+    });
+  }
+  const cnt = state.orderDraft.reduce((s, d) => s + (Number(d.qty) || 1), 0);
+  state.orderDraft = [];
+  state.orderingAppendBatch = null;
+  state.subScreen = 'checkout';
+  showToast(`已追加 ${cnt} 份 · 应收已刷新`);
+}
+
 // 0.7.0 #17 & 0.9.6 #4 & 1.0.4 #6 点单界面「结账付款」：未选任何商品时明确提示先选择商品，绝不空跳结账页
 export async function submitAndCheckout() {
   if (!state.orderDraft.length) {

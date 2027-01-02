@@ -22,8 +22,8 @@ import { openMemberSheet } from '../logic/member63'
 import { openOrderDetailModal } from '../logic/orders'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
-import { live as liveOn, live, memberCanUndo, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders, revokeOnTableCreditNow } from '../live'
-import { checkPrepayCancel, getWineOrderItems, waiveMinSpend } from '@/api/bar'
+import { live as liveOn, live, memberCanUndo, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders, revokeOnTableCreditNow, changeOnTablePaymentMethodNow, fetchPayMethods } from '../live'
+import { checkPrepayCancel, getPayInfo, getWineOrderItems, waiveMinSpend } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
 import { parseDateMs } from '../logic/couponCombo'
@@ -353,7 +353,8 @@ watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   checkedTopupIds.value = []
   undoTopupConfirm.value = false
   inlineRefundConfirm.value = null
-  revokeCreditConfirmOpen.value = false
+  revokeCreditTarget.value = null
+  payMethodDrawerBatch.value = null
   printModalOpen.value = false
   paidBatchDetail.value = null
   topupDetailCard.value = null
@@ -420,6 +421,13 @@ interface BatchCard {
   paidMethodSummary?: string
   payDetails?: any[]
   wholeOrderPay?: boolean
+  hasChangeableOffline?: boolean
+  changeablePaymentIds?: number[]
+  creditTabId?: number | null
+  creditTabStatus?: number | null
+  creditStaffName?: string
+  creditTabAmount?: number | null
+  creditRepaid?: boolean
   isOrangeUnpaid?: boolean
   isGiftBatch?: boolean
   couponVerifyCount?: number
@@ -482,7 +490,7 @@ function itemPaidBadge(it: any): string {
   if (raw === 'cash+wx') return '现+微已付'
   if (raw === 'cash+ali') return '现+支已付'
   if (raw === 'mix') return '组合已付'
-  if (raw === 'credit' || raw === '签单') return '签单'
+  if (raw === 'credit' || raw === '签单' || raw === '挂账') return '挂账'
   if (raw) return raw.endsWith('已付') ? raw : `${raw}已付`
   return '已付'
 }
@@ -550,7 +558,7 @@ function resolvePaidLabel(items: any[]): { label: string; cls: string; couponCod
     (m === 'ali' || m === '支付宝') ? { label: '支付宝已付', cls: 'k63-td-ch-ali' } :
     (m === 'cash' || m === '现金') ? { label: '现金已付', cls: 'k63-td-ch-cash' } :
     (m === 'card' || m === 'member' || m === '会员卡') ? { label: '会员卡已付', cls: 'k63-td-ch-card' } :
-    (m === 'credit' || m === '签单') ? { label: '签单', cls: 'k63-td-ch-cash' } :
+    (m === 'credit' || m === '签单' || m === '挂账') ? { label: '挂账', cls: 'k63-td-ch-cash' } :
     (m === 'wx' || m === '微信') ? { label: '微信已付', cls: 'k63-td-ch-wx' } :
     m ? { label: m.endsWith('已付') ? m : `${m}已付`, cls: 'k63-td-ch-cash' } :
     { label: '已结清', cls: 'k63-td-ch-wx' }
@@ -633,6 +641,13 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.paidMethodSummary = String(firstWithBatch._batchPaidMethod || '')
       c.payDetails = Array.isArray(firstWithBatch._batchPayDetails) ? firstWithBatch._batchPayDetails : []
       c.wholeOrderPay = !!firstWithBatch._batchWholeOrderPay
+      c.hasChangeableOffline = !!firstWithBatch._batchHasChangeableOffline
+      c.changeablePaymentIds = Array.isArray(firstWithBatch._batchChangeablePaymentIds) ? firstWithBatch._batchChangeablePaymentIds : []
+      c.creditTabId = firstWithBatch._batchCreditTabId || null
+      c.creditTabStatus = firstWithBatch._batchCreditTabStatus || null
+      c.creditStaffName = String(firstWithBatch._batchCreditStaffName || '')
+      c.creditTabAmount = firstWithBatch._batchCreditTabAmount != null ? Number(firstWithBatch._batchCreditTabAmount) : null
+      c.creditRepaid = !!firstWithBatch._batchCreditRepaid
     } else {
       let pSum = 0, uSum = 0
       const pItems: any[] = []
@@ -696,16 +711,20 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payState = 'paid'
       c.cardCls = ''
       c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
-      // 1.5.3 #1b & #4（Carbon P1-4）：按批次自身 paidMethodSummary 精准识别签单，避免后批签单覆盖前批代金券标签
-      const batchHasCredit = c.paidMethodSummary
-        ? String(c.paidMethodSummary).includes('签单')
-        : !!(sb.value && sb.value._hasCredit)
+      // 1.5.3 #1b & v1.7.0 #6：按批次自身 creditTabId 与 paidMethodSummary 精准识别挂账并统一术语「挂账」
+      const batchHasCredit = !!c.creditTabId
+        || (c.paidMethodSummary
+          ? (String(c.paidMethodSummary).includes('挂账') || String(c.paidMethodSummary).includes('签单'))
+          : !!(sb.value && sb.value._hasCredit))
+      const normalizedSummary = String(c.paidMethodSummary || '').replace(/签单挂账/g, '挂账').replace(/签单/g, '挂账')
       c.payLabel = isWholeSettledBatch
         ? (batchHasCredit
-          ? (c.paidMethodSummary && c.paidMethodSummary !== '签单挂账' ? c.paidMethodSummary : '已结签单')
-          : (c.paidMethodSummary || '已结清'))
-        : (hasMixedGroupAndSettled && pm.label === '团购已核' ? '团购+已结清' : pm.label)
-      c.payDotCls = isWholeSettledBatch && batchHasCredit ? 'k63-td-ch-cash' : pm.cls
+          ? (normalizedSummary || (c.creditRepaid ? '挂账(已回)' : '挂账'))
+          : (normalizedSummary || '已结清'))
+        : (batchHasCredit && normalizedSummary
+          ? normalizedSummary
+          : (hasMixedGroupAndSettled && pm.label === '团购已核' ? '团购+已结清' : pm.label))
+      c.payDotCls = batchHasCredit ? 'k63-td-ch-cash' : pm.cls
       c.couponCodes = pm.couponCodes || []
     } else if (isUnpaidPending) {
       c.isPostpay = true
@@ -728,8 +747,8 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payDotCls = 'k63-td-ch-post'
     }
     c.commStaff = staffDef
-    // 0.9.2 #5 付款后的消费订单同样支持单笔「转单」（排除全退品、待补差、开台例送与邻桌赠酒）
-    c.canTransfer = !allVoided && !hasSwapDiff && c.items.some((i: any) => !i.voided && !i.openGift && !i.isCrossGift)
+    // 0.9.2 #5 + L3 Helium P0-3 / Carbon P0-1：付款后的消费订单支持单笔「转单」，但严格排除已挂账批次、全退品、待补差、开台例送与邻桌赠酒
+    c.canTransfer = !allVoided && !hasSwapDiff && !c.creditTabId && c.items.some((i: any) => !i.voided && !i.openGift && !i.isCrossGift)
   })
   return orderCards
 })
@@ -1134,16 +1153,26 @@ function onPayPostpay() {
   else startCheckout()
 }
 
-// 0.7.0 #18 点击某张后结订单的「后结 ¥xxx ›」：进入结账界面，默认只勾选该订单商品（金额即为该订单金额）
+// 0.7.0 #18 & v1.7.0 #1：点击某张未结订单进入结账页，携带批次元数据以隔离他单支付方式并支持追加/取消/挂账
 function onPayBatch(batch: BatchCard) {
   if (!t.value) return
   if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
   if (forceQrPay.value) return openStaffQrPaySheet(t.value.id)
+  const batchMeta = {
+    batchId: batch.batchId,
+    batchNo: batch.batchNo,
+    orderNo5: batch.orderNo5,
+    isPrepayPending: !!batch.isPrepayPending,
+  }
   const uids = (batch.items || [])
     .filter((i: any) => !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i.isGroupPkg)
     .map((i: any) => i.uid)
+  // L3 Carbon R2 P2-1(a) & R3 P2-1：与 OrdersView / submitOrderDraft 同构，有未付普通商品即进结账页（仅他批未结才传 uids 进 splitMode），纯团购批才直弹核券
+  const hasOtherUnpaid = ((sb.value && sb.value.items) || []).some((i: any) =>
+    i && Number(i._batchId || 0) !== Number(batch.batchId || 0)
+    && !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i._batchSettled)
   if (uids.length) {
-    startCheckout(uids)
+    startCheckout(hasOtherUnpaid ? uids : undefined, batchMeta)
     return
   }
   const pendingGrps = (batch.items || []).filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.voided)
@@ -1151,21 +1180,136 @@ function onPayBatch(batch: BatchCard) {
     openGrouponScanModal(t.value.id, { targetItem: pendingGrps[0], pendingGrouponItems: pendingGrps })
     return
   }
-  startCheckout()
+  startCheckout(undefined, batchMeta)
 }
 
-// 1.4.0 #20（K3）：在桌签单撤销确认弹层
-const revokeCreditConfirmOpen = ref(false)
+// v1.7.0 #6：已挂账订单右下角「撤销」按钮——按单独立撤销该笔挂账，不影响同桌其他已付或已挂账订单
+const revokeCreditTarget = ref<BatchCard | null>(null)
 const revokeCreditBusy = ref(false)
+function openBatchRevokeCredit(c: BatchCard) {
+  if (!c || !c.creditTabId || !canRefundDirect() || revokeCreditBusy.value) return
+  if (c.creditRepaid) {
+    showToast('该笔挂账已回款，请先在挂账状况撤销回款', true)
+    return
+  }
+  revokeCreditTarget.value = c
+}
 async function doRevokeOnTableCredit() {
-  if (revokeCreditBusy.value || !sb.value || !sb.value._orderId) return
+  const target = revokeCreditTarget.value
+  if (revokeCreditBusy.value || !target || !sb.value || !sb.value._orderId) return
   revokeCreditBusy.value = true
   try {
-    const ok = await revokeOnTableCreditNow(Number(sb.value._orderId))
-    if (ok) revokeCreditConfirmOpen.value = false
+    const ok = await revokeOnTableCreditNow(Number(sb.value._orderId), target.creditTabId || undefined, '桌台详情撤销挂账')
+    if (ok) revokeCreditTarget.value = null
   } finally {
     revokeCreditBusy.value = false
   }
+}
+
+// v1.7.0 #4：在座已开台桌台已结账订单右下角「现金 / 自定义」可点击更改支付方式抽屉
+interface OfflinePayChoice { k: 'cash' | 'custom'; l: string; id?: number }
+interface OfflinePayRecord { id: number; method: number; payMethodId: number | null; label: string; amountFen: number }
+const payMethodDrawerBatch = ref<BatchCard | null>(null)
+const payMethodDrawerLoading = ref(false)
+const payMethodDrawerSaving = ref(false)
+const payMethodChannels = ref<OfflinePayChoice[]>([])
+const payMethodRecords = ref<OfflinePayRecord[]>([])
+const pickedPayRecordId = ref<number>(0)
+let payMethodLoadSeq = 0
+
+const activePayRecord = computed<OfflinePayRecord | null>(() => {
+  if (!payMethodRecords.value.length) return null
+  return payMethodRecords.value.find((p) => p.id === pickedPayRecordId.value) || payMethodRecords.value[0] || null
+})
+
+function isBatchPayChannelCurrent(ch: OfflinePayChoice): boolean {
+  const cur = activePayRecord.value
+  if (!cur) return false
+  if (ch.id && cur.payMethodId) return Number(cur.payMethodId) === Number(ch.id)
+  if (ch.k === 'cash' && cur.method === 3 && !cur.payMethodId) return true
+  return cur.label === ch.l
+}
+
+async function openBatchPayMethodDrawer(c: BatchCard) {
+  if (!c || !canRefundDirect() || !c.hasChangeableOffline || !sb.value || !sb.value._orderId) return
+  if (payMethodDrawerSaving.value || live.busy) return
+  payMethodDrawerBatch.value = c
+  payMethodChannels.value = []
+  payMethodRecords.value = []
+  pickedPayRecordId.value = 0
+  if (!liveOn.on) {
+    payMethodChannels.value = [
+      { k: 'cash', l: '现金' },
+      { k: 'custom', l: '刷卡', id: 901 },
+    ]
+    payMethodRecords.value = [{ id: 1, method: 3, payMethodId: null, label: '现金', amountFen: Math.round((c.paidAmt || c.total || 0) * 100) }]
+    pickedPayRecordId.value = 1
+    return
+  }
+  const seq = ++payMethodLoadSeq
+  payMethodDrawerLoading.value = true
+  try {
+    const orderId = Number(sb.value._orderId)
+    const [pms, info] = await Promise.all([
+      fetchPayMethods('pos_order'),
+      getPayInfo(orderId),
+    ])
+    if (seq !== payMethodLoadSeq || !payMethodDrawerBatch.value) return
+    if (Array.isArray(pms)) {
+      const avail = pms.filter((x) => x.legacyMethod === 3 || x.legacyMethod === 90 || !x.legacyMethod)
+      payMethodChannels.value = avail.map((pm) => ({
+        k: pm.legacyMethod === 3 ? 'cash' : 'custom',
+        l: pm.name,
+        id: pm.id,
+      }))
+    }
+    const allowIds = new Set<number>((c.changeablePaymentIds || []).map((x) => Number(x)).filter((n) => n > 0))
+    const list: OfflinePayRecord[] = ((info && info.payments) || [])
+      .filter((p: any) => p && p.status === 1 && (p.method === 3 || p.method === 90)
+        && String(p.remark || '').trim() !== '预订定金'
+        && (p.netPositive != null ? !!p.netPositive : ((Number(p.amount) || 0) - (Number(p.refundedAmount) || 0)) > 0)
+        && allowIds.size > 0 && allowIds.has(Number(p.id)))
+      .map((p: any) => ({
+        id: Number(p.id),
+        method: Number(p.method),
+        payMethodId: p.payMethodId ? Number(p.payMethodId) : null,
+        label: String(p.payMethodName || (p.method === 3 ? '现金' : '自定义收款')),
+        amountFen: Math.max(0, (Number(p.amount) || 0) - (Number(p.refundedAmount) || 0)),
+      }))
+    payMethodRecords.value = list
+    pickedPayRecordId.value = list.length ? list[0].id : 0
+  } catch (e: any) {
+    if (seq !== payMethodLoadSeq) return
+    showToast((e && (e.msg || e.message)) || '加载可更改支付方式失败', true)
+  } finally {
+    if (seq === payMethodLoadSeq) payMethodDrawerLoading.value = false
+  }
+}
+
+async function onPickBatchPayMethod(ch: OfflinePayChoice) {
+  const cur = activePayRecord.value
+  if (!cur || !sb.value || !sb.value._orderId || payMethodDrawerSaving.value || live.busy) return
+  if (isBatchPayChannelCurrent(ch)) return
+  if (!liveOn.on) {
+    payMethodDrawerBatch.value = null
+    showToast(`演示模式：已改为 ${ch.l}`)
+    return
+  }
+  payMethodDrawerSaving.value = true
+  try {
+    const targetMethod = ch.k === 'cash' ? 3 : 90
+    const ok = await changeOnTablePaymentMethodNow(Number(sb.value._orderId), cur.id, targetMethod, ch.id, ch.l)
+    if (ok) payMethodDrawerBatch.value = null
+  } finally {
+    payMethodDrawerSaving.value = false
+  }
+}
+
+function openPayMethodFromBatchDetail() {
+  const b = paidBatchDetail.value
+  if (!b) return
+  paidBatchDetail.value = null
+  openBatchPayMethodDrawer(b)
 }
 
 // 0.8.0 #4 / 1.5.0 #6a-d 桌台充值订单：安全受控撤销（暗黑自绘二次确认）、转单、改下单人、改业绩归属
@@ -2049,14 +2193,6 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center shrink-0" @click="startCheckout()">去免低消</view>
         </view>
 
-        <view v-if="!activeTurnBill && sb && sb._settled && sb._hasCredit" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between gap-2 text-xs" data-qa="td-credit-settled-bar">
-          <view class="min-w-0 flex-1">
-            <view class="text-[#F3F4F8] font-medium font-mono-num">本单已签单 {{ hideOrderAmt ? '--' : fmt(sb._creditAmount || 0) }}（未回款）</view>
-            <view class="text-[10px] text-[#9DA4B8] mt-0.5">可点清台，或撤销签单恢复未结继续调整 / 重结</view>
-          </view>
-          <view v-if="canRefundDirect()" class="as-btn px-3 py-1.5 rounded-full btn-vapor text-[11px] text-center shrink-0" data-qa="td-revoke-credit-btn" @click="revokeCreditConfirmOpen = true">撤销签单</view>
-        </view>
-
         <view v-if="!activeTurnBill && t.status === 'claim'" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs">
           <text class="text-[#F3F4F8]">空台客人自助扫码下单 · 待绑定负责人</text>
           <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center" @click="claimTableResponsibility(t.id)">认领本桌</view>
@@ -2302,21 +2438,52 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     <text class="k63-td-staff-arr">›</text>
                   </view>
                   <text v-else class="k63-td-staff-tap">下单人 <text class="k63-td-comm-who">{{ c.selfOrder ? '客人扫码' : (c.orderedBy || '—') }}</text></text>
-                  <view
-                    v-if="c.isPostpay"
-                    class="font-mono-num"
-                    :class="c.payTapCls"
-                    :style="c.isOrangeUnpaid ? 'border-color:rgba(245,168,85,0.42);background:rgba(245,168,85,0.12);' : ''"
-                    :data-qa="'td-batch-' + c.payState"
-                    @click="onPayBatch(c)"
-                  >
-                    <view class="k63-td-chdot" :class="c.payDotCls" :style="c.isOrangeUnpaid ? 'background:#F5A855;' : ''"></view>
-                    <text :class="c.payTxtCls" :style="c.isOrangeUnpaid ? 'color:#F5A855;' : ''">{{ c.payLabel }}{{ hideOrderAmt ? ' --' : (((c.paidAmt || 0) > 0 ? ' · 未结 ' : ' ') + fmtMoney2(c.swapDiffTotal != null ? c.swapDiffTotal : (c.unpaidAmt != null ? c.unpaidAmt : c.total))) }} ›</text>
+                  <view v-if="c.isPostpay" class="flex items-center gap-1.5 shrink-0">
+                    <!-- L3 Carbon P2-3：同一批次内部分商品已按品挂账、部分未付时仍展示挂账「撤销」按钮 -->
+                    <view
+                      v-if="c.creditTabId && canRefundDirect() && c.payLabel !== '已退品'"
+                      class="as-btn px-2 py-0.5 rounded-full text-[10px] font-medium text-[#E5687D] border border-[#C4253D]/40 bg-[#C4253D]/15 shrink-0"
+                      :class="c.creditRepaid ? 'opacity-50' : ''"
+                      :data-qa="'td-batch-revoke-credit-' + c.creditTabId"
+                      @click.stop="openBatchRevokeCredit(c)"
+                    >撤挂账</view>
+                    <view
+                      class="font-mono-num"
+                      :class="c.payTapCls"
+                      :style="c.isOrangeUnpaid ? 'border-color:rgba(245,168,85,0.42);background:rgba(245,168,85,0.12);' : ''"
+                      :data-qa="'td-batch-' + c.payState"
+                      @click="onPayBatch(c)"
+                    >
+                      <view class="k63-td-chdot" :class="c.payDotCls" :style="c.isOrangeUnpaid ? 'background:#F5A855;' : ''"></view>
+                      <text :class="c.payTxtCls" :style="c.isOrangeUnpaid ? 'color:#F5A855;' : ''">{{ c.payLabel }}{{ hideOrderAmt ? ' --' : (((c.paidAmt || 0) > 0 ? ' · 未结 ' : ' ') + fmtMoney2(c.swapDiffTotal != null ? c.swapDiffTotal : (c.unpaidAmt != null ? c.unpaidAmt : c.total))) }} ›</text>
+                    </view>
                   </view>
-                  <view v-else class="k63-td-bsum font-mono-num">
-                    <view class="k63-td-chdot" :class="c.payDotCls"></view>
-                    <text class="k63-td-chtag" data-qa="td-batch-paid-label">{{ c.payLabel }}</text>
-                    <text class="k63-td-chamt" data-qa="td-batch-paid-amt">{{ hideOrderAmt ? '--' : fmtMoney2(c.paidAmt != null ? c.paidAmt : c.total) }}</text>
+                  <view v-else class="flex items-center gap-1.5 shrink-0">
+                    <!-- v1.7.0 #6：已挂账订单右下角「挂账 ¥xxx」左边直接提供「撤销」按钮 -->
+                    <view
+                      v-if="c.creditTabId && canRefundDirect() && c.payLabel !== '已退品'"
+                      class="as-btn px-2 py-0.5 rounded-full text-[10px] font-medium text-[#E5687D] border border-[#C4253D]/40 bg-[#C4253D]/15 shrink-0"
+                      :class="c.creditRepaid ? 'opacity-50' : ''"
+                      :data-qa="'td-batch-revoke-credit-' + c.creditTabId"
+                      @click.stop="openBatchRevokeCredit(c)"
+                    >撤销</view>
+                    <!-- v1.7.0 #4：在座已结账订单右下角现金/自定义做成醒目可点更改入口 -->
+                    <view
+                      v-if="c.hasChangeableOffline && canRefundDirect() && c.payLabel !== '已退品'"
+                      class="k63-td-bsum font-mono-num px-2 py-1 rounded-full bg-white/[0.06] border border-white/[0.14]"
+                      :data-qa="'td-batch-change-pay-' + c.batchId"
+                      @click.stop="openBatchPayMethodDrawer(c)"
+                    >
+                      <view class="k63-td-chdot" :class="c.payDotCls"></view>
+                      <text class="k63-td-chtag" data-qa="td-batch-paid-label">{{ c.payLabel }}</text>
+                      <text class="k63-td-chamt" data-qa="td-batch-paid-amt">{{ hideOrderAmt ? '--' : fmtMoney2(c.paidAmt != null ? c.paidAmt : c.total) }}</text>
+                      <text class="text-[10px] text-[#E5687D]">更改 ›</text>
+                    </view>
+                    <view v-else class="k63-td-bsum font-mono-num">
+                      <view class="k63-td-chdot" :class="c.payDotCls"></view>
+                      <text class="k63-td-chtag" data-qa="td-batch-paid-label">{{ c.payLabel }}</text>
+                      <text class="k63-td-chamt" data-qa="td-batch-paid-amt">{{ hideOrderAmt ? '--' : fmtMoney2(c.paidAmt != null ? c.paidAmt : c.total) }}</text>
+                    </view>
                   </view>
                 </view>
               </view>
@@ -2723,11 +2890,18 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     <view class="flex items-center gap-1.5 min-w-0">
                       <text class="text-[#F4F6FA] font-medium truncate">{{ pd.label }}</text>
                       <text v-if="pd.voucher" class="px-1.5 py-0.5 rounded text-[9.5px] bg-white/[0.08] text-[#CFD6E6] shrink-0">优惠抵扣 · 不计实收</text>
-                      <text v-else-if="pd.credit" class="px-1.5 py-0.5 rounded text-[9.5px] bg-[#C4253D]/20 text-[#E06478] shrink-0">挂账</text>
+                      <text v-else-if="pd.credit" class="px-1.5 py-0.5 rounded text-[9.5px] bg-[#C4253D]/20 text-[#E06478] shrink-0">{{ pd.creditRepaid ? '挂账已回' : '挂账' }}</text>
                     </view>
-                    <text class="font-mono-num font-semibold shrink-0" :class="pd.voucher ? 'text-[#CFD6E6]' : 'text-[#F4F6FA]'">
-                      {{ hideOrderAmt ? '--' : ((pd.voucher ? '−' : '') + fmtFen2(pd.amount)) }}
-                    </text>
+                    <view class="flex items-center gap-1.5 shrink-0">
+                      <text class="font-mono-num font-semibold" :class="pd.voucher ? 'text-[#CFD6E6]' : 'text-[#F4F6FA]'">
+                        {{ hideOrderAmt ? '--' : ((pd.voucher ? '−' : '') + fmtFen2(pd.amount)) }}
+                      </text>
+                      <text
+                        v-if="pd.changeableOffline && canRefundDirect() && paidBatchDetail"
+                        class="text-[10.5px] text-[#E5687D]"
+                        @click.stop="openPayMethodFromBatchDetail()"
+                      >更改 ›</text>
+                    </view>
                   </view>
                   <view v-if="pd.memberCard && !hideOrderAmt" class="text-[10.5px] text-[#9DA4B8] font-mono-num">
                     本金 {{ fmtFen2(pd.memberPrincipal) }} · 赠金 {{ fmtFen2(pd.memberGift) }}
@@ -2900,18 +3074,76 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
       </view>
     </view>
 
-    <!-- 1.4.0 #20（K3）：在桌签单撤销二次确认暗黑弹窗（置于 .sheet-up 外，避免 transform + overflow-hidden 囚禁 fixed 定位） -->
-    <view v-if="revokeCreditConfirmOpen" class="k63-cfm-mask" data-qa="td-revoke-credit-modal">
-      <view class="absolute inset-0 bg-black/80" @click="!revokeCreditBusy && (revokeCreditConfirmOpen = false)"></view>
+    <!-- v1.7.0 #6：单笔挂账撤销二次确认暗黑弹窗（置于 .sheet-up 外，仅撤销该笔挂账不影响同桌他单） -->
+    <view v-if="revokeCreditTarget" class="k63-cfm-mask" data-qa="td-revoke-credit-modal">
+      <view class="absolute inset-0 bg-black/80" @click="!revokeCreditBusy && (revokeCreditTarget = null)"></view>
       <view class="k63-cfm-card">
-        <view class="text-sm font-semibold text-[#F4F6FA]">确认撤销在桌签单？</view>
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认撤销该笔挂账？</view>
+        <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1 text-xs">
+          <view class="flex justify-between"><text class="text-[#8E95A8]">订单单号</text><text class="font-mono-num text-[#F4F6FA]">#{{ revokeCreditTarget.orderNo5 }}</text></view>
+          <view v-if="revokeCreditTarget.creditStaffName" class="flex justify-between"><text class="text-[#8E95A8]">挂账员工</text><text class="text-[#F4F6FA]">{{ revokeCreditTarget.creditStaffName }}</text></view>
+          <view class="flex justify-between"><text class="text-[#8E95A8]">挂账金额</text><text class="font-mono-num text-[#E5687D]">{{ hideOrderAmt ? '--' : fmtMoney2(revokeCreditTarget.creditTabAmount != null ? revokeCreditTarget.creditTabAmount : (revokeCreditTarget.paidAmt != null ? revokeCreditTarget.paidAmt : revokeCreditTarget.total)) }}</text></view>
+        </view>
         <view class="text-xs text-[#CFD6E6] leading-relaxed">
-          将释放挂账员工对应挂账额度、冲红本单签单流水并回补库存占用，桌台立即恢复为未结待付状态（{{ hideOrderAmt ? '--' : fmt((sb && sb._creditAmount) || 0) }}），可重新改单或换其他方式结账。
+          仅撤销本单挂账并释放该员工挂账额度，本单恢复待付，不影响同桌其他已付或已挂账订单（若该笔挂账已回款，请先在「挂账状况」撤销回款）。
         </view>
         <view class="grid grid-cols-2 gap-2 pt-1">
-          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!revokeCreditBusy && (revokeCreditConfirmOpen = false)">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!revokeCreditBusy && (revokeCreditTarget = null)">取消</view>
           <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" :class="revokeCreditBusy ? 'opacity-50' : ''" data-qa="td-revoke-credit-confirm" @click="doRevokeOnTableCredit()">{{ revokeCreditBusy ? '撤销中…' : '确认撤销' }}</view>
         </view>
+      </view>
+    </view>
+
+    <!-- v1.7.0 #4：在座已结账订单右下角「现金 / 自定义」改线下支付方式抽屉（置于 .sheet-up 外） -->
+    <view v-if="payMethodDrawerBatch" class="k63-staff-mask" data-qa="td-change-pay-modal">
+      <view class="absolute inset-0 bg-black/80" @click="!payMethodDrawerSaving && (payMethodDrawerBatch = null)"></view>
+      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 k64-safe-b space-y-3">
+        <view class="flex items-center justify-between pb-2 border-b border-white/[0.07]">
+          <view class="min-w-0">
+            <view class="text-sm font-semibold text-[#F4F6FA]">更改支付方式 · 单号 {{ payMethodDrawerBatch.orderNo5 }}</view>
+            <view class="text-[10.5px] text-[#8E93A4] mt-0.5">仅限当班未退款的现金或自定义线下方式互改，严禁改为微信/支付宝/会员卡/团购</view>
+          </view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="!payMethodDrawerSaving && (payMethodDrawerBatch = null)">✕</view>
+        </view>
+
+        <view v-if="payMethodDrawerLoading" class="py-8 text-center text-xs text-[#8E93A4]">正在加载可更改的线下收款记录…</view>
+        <view v-else-if="!payMethodRecords.length" class="py-8 text-center text-xs text-[#7D8498]">当前无可更改的现金或自定义收款记录</view>
+        <template v-else>
+          <view v-if="payMethodRecords.length > 1" class="space-y-1.5">
+            <view class="text-[10.5px] text-[#8E95A8]">选择要更改的那笔收款</view>
+            <view class="flex flex-wrap gap-1.5">
+              <view
+                v-for="rec in payMethodRecords"
+                :key="'prec-' + rec.id"
+                class="as-btn px-3 py-1.5 rounded-full text-[11px] font-mono-num"
+                :class="pickedPayRecordId === rec.id ? 'btn-silver font-medium' : 'btn-dark text-[#CFD6E6]'"
+                @click="pickedPayRecordId = rec.id"
+              >{{ rec.label }} {{ hideOrderAmt ? '--' : fmtFen2(rec.amountFen) }}</view>
+            </view>
+          </view>
+          <view v-else-if="activePayRecord" class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between text-xs font-mono-num">
+            <text class="text-[#9DA4B8]">当前方式：<text class="text-[#F4F6FA] font-medium">{{ activePayRecord.label }}</text></text>
+            <text class="text-[#CFD6E6]">{{ hideOrderAmt ? '--' : fmtFen2(activePayRecord.amountFen) }}</text>
+          </view>
+
+          <view class="space-y-2 pt-1">
+            <view class="text-[10.5px] text-[#8E95A8]">选择目标线下支付方式</view>
+            <view v-if="!payMethodChannels.length" class="py-4 text-center text-xs text-[#7D8498]">暂无可用的现金或自定义支付方式</view>
+            <view v-else class="grid grid-cols-2 gap-2">
+              <view
+                v-for="ch in payMethodChannels"
+                :key="'ch-' + ch.k + '-' + (ch.id || 0)"
+                class="as-btn py-3 px-3 rounded-2xl border text-xs text-center flex items-center justify-center gap-1.5"
+                :class="isBatchPayChannelCurrent(ch) ? 'card-crimson text-[#F4F6FA] font-semibold' : 'btn-dark border-white/[0.1] text-[#E5E8F0]'"
+                :data-qa="'td-change-pay-opt-' + (ch.id || ch.k)"
+                @click="onPickBatchPayMethod(ch)"
+              >
+                <text class="truncate">{{ ch.l }}</text>
+                <text v-if="isBatchPayChannelCurrent(ch)" class="text-[9.5px] text-[#E5687D] shrink-0">当前</text>
+              </view>
+            </view>
+          </view>
+        </template>
       </view>
     </view>
 

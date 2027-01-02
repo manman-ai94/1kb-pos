@@ -179,6 +179,18 @@ export interface PrepayCancelCheck {
 }
 export const checkPrepayCancel = (batchId: number) =>
   request<PrepayCancelCheck>('GET', '/bar/order/prepay-cancel-check', { batchId })
+/** v1.7.0 #1.2 结账页「继续点单」：直接追加商品至指定未结批次（同 batchId 同单号，后结仅出新增出品单） */
+export const appendBatchItems = (batchId: number, items: PlaceItem[], remark?: string, requestId?: string) =>
+  request<number>('POST', '/bar/order/append-batch', { batchId, items, remark: remark || undefined, requestId: requestId || undefined })
+/** v1.7.0 #1.3 结账页未付明细右上角「取消订单」返回值 */
+export interface CancelBatchResult {
+  mode: 'canceled' | 'voided' | 'pending'
+  count: number
+  requestIds?: number[]
+}
+/** v1.7.0 #1.3 结账页未付明细右上角「取消订单」：先付直消 0 损耗，后结按权限整批退品或提审 */
+export const cancelUnpaidBatch = (batchId: number, reason?: string, requestId?: string) =>
+  request<CancelBatchResult>('POST', '/bar/order/cancel-batch', { batchId, reason: reason || undefined, requestId: requestId || undefined })
 /** 0.9.0 #5 桌台未勾选直接点「赠送」进赠送点单页：单事务落单即转赠 */
 export const placeGiftOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string) =>
   request<number>('POST', '/bar/order/place-gift', { orderId, items, remark, requestId: requestId || undefined })

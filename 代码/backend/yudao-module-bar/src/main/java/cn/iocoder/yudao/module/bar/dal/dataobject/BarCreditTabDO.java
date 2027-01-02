@@ -36,6 +36,10 @@ public class BarCreditTabDO extends BaseDO {
     @TableId
     private Long id;
     private Long orderId;
+    /** v1.7.0 #6：按单挂账关联批次ID（整单挂账为 null） */
+    private Long batchId;
+    /** v1.7.0 #6：按单/按品挂账覆盖的明细ID列表（升序逗号分隔，整单挂账为 null） */
+    private String markItems;
     private String tableNo;
     /** 谁签的 */
     private String signer;

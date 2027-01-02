@@ -57,5 +57,7 @@ public class BarOrderBatchDO extends BaseDO {
     private Boolean cashCalled;
     /** 1.4.0 #4（Helium P0-1 硬锁）：后结/整单结清标记（与 item.paid_mark 按品分账标记彻底隔离；复台保留已结态） */
     private Boolean settledMark;
+    /** v1.7.0 #1.3（Carbon P2-1）：先付未结批次取消幂等请求号 */
+    private String cancelRequestId;
 
 }

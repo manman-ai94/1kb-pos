@@ -424,17 +424,44 @@ public class BarCreditStatusService {
                     .orderByAsc(BarOrderBatchDO::getId));
             Map<Long, BarOrderBatchDO> batchById = new HashMap<>();
             List<Long> validBatchIds = new ArrayList<>();
+            // v1.7.0 #6 + L3 Helium P2-4：按单挂账（tab.batchId / tab.markItems 非空）严格隔离本笔挂账对应的批次、明细、收款与金额汇总
+            Set<Long> scopedMarkIds = new HashSet<>();
+            if (tab.getMarkItems() != null && !tab.getMarkItems().isBlank()) {
+                for (String tok : tab.getMarkItems().split(",")) {
+                    try {
+                        if (!tok.trim().isEmpty()) {
+                            scopedMarkIds.add(Long.valueOf(tok.trim()));
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            boolean isScopedTab = tab.getBatchId() != null || !scopedMarkIds.isEmpty();
             for (BarOrderBatchDO b : batches) {
                 if (!Boolean.TRUE.equals(b.getPrepayCanceled())) {
                     batchById.put(b.getId(), b);
-                    validBatchIds.add(b.getId());
+                    if (!isScopedTab || (tab.getBatchId() != null && tab.getBatchId().equals(b.getId())) || !scopedMarkIds.isEmpty()) {
+                        validBatchIds.add(b.getId());
+                    }
                 }
             }
             List<OrderItemSnap> itemSnaps = new ArrayList<>();
+            Set<Long> scopedShownItemIds = new HashSet<>(scopedMarkIds);
+            int scopedItemAmountSum = 0;
             if (!validBatchIds.isEmpty()) {
                 List<BarOrderItemDO> rawItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .in(BarOrderItemDO::getBatchId, validBatchIds)
                         .orderByAsc(BarOrderItemDO::getId));
+                if (!scopedMarkIds.isEmpty()) {
+                    // L3 Helium P2-4：scopedMarkIds 非空时严禁空结果回退展示整单无关明细
+                    rawItems = rawItems.stream()
+                            .filter(it -> it.getId() != null && scopedMarkIds.contains(it.getId()))
+                            .toList();
+                } else if (tab.getBatchId() != null) {
+                    rawItems = rawItems.stream()
+                            .filter(it -> tab.getBatchId().equals(it.getBatchId()))
+                            .toList();
+                }
                 Set<Long> prodIds = rawItems.stream().map(BarOrderItemDO::getProductId)
                         .filter(id -> id != null && id > 0).collect(Collectors.toSet());
                 Set<Long> skuIds = rawItems.stream().map(BarOrderItemDO::getSkuId)
@@ -457,6 +484,10 @@ public class BarCreditStatusService {
                     if (effQty <= 0 && giftQty <= 0) {
                         continue;
                     }
+                    if (it.getId() != null) {
+                        scopedShownItemIds.add(it.getId());
+                    }
+                    scopedItemAmountSum += Math.max(0, nz(it.getAmount()));
                     OrderItemSnap s = new OrderItemSnap();
                     s.setId(it.getId());
                     s.setProductName(it.getProductName());
@@ -478,15 +509,36 @@ public class BarCreditStatusService {
             }
             ord.setItems(itemSnaps);
 
-            // 原单在签单前已实付的其他支付方式（如有混合结账）
+            // 原单在签单前已实付的其他支付方式（按单挂账仅展示与本笔挂账覆盖明细相关的部分实付，不混入他单收款）
             List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                     .eq(BarPaymentDO::getOrderId, order.getId())
                     .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                     .orderByAsc(BarPaymentDO::getId));
             List<OrderPaySnap> paySnaps = new ArrayList<>();
+            int scopedPaySum = 0;
             for (BarPaymentDO p : pays) {
                 int net = Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount()));
                 if (net <= 0) continue;
+                if (isScopedTab) {
+                    boolean related = false;
+                    if (p.getGrouponItemId() != null && scopedShownItemIds.contains(p.getGrouponItemId())) {
+                        related = true;
+                    } else if (p.getMarkItems() != null && !p.getMarkItems().isBlank()) {
+                        for (String tok : p.getMarkItems().split(",")) {
+                            try {
+                                if (scopedShownItemIds.contains(Long.valueOf(tok.trim()))) {
+                                    related = true;
+                                    break;
+                                }
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
+                    }
+                    if (!related) {
+                        continue;
+                    }
+                }
+                scopedPaySum += net;
                 OrderPaySnap ps = new OrderPaySnap();
                 ps.setMethod(p.getMethod());
                 ps.setLabel(BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform()));
@@ -495,6 +547,18 @@ public class BarCreditStatusService {
                 paySnaps.add(ps);
             }
             ord.setPayments(paySnaps);
+            if (isScopedTab) {
+                int tabAmt = Math.max(0, nz(tab.getAmount()));
+                int scopedPayable = Math.max(tabAmt, scopedPaySum + tabAmt);
+                int scopedTotal = Math.max(scopedItemAmountSum, scopedPayable);
+                boolean tabRepaid = Integer.valueOf(BarCreditTabDO.STATUS_REPAID).equals(tab.getStatus());
+                boolean tabUnpaid = Integer.valueOf(BarCreditTabDO.STATUS_UNPAID).equals(tab.getStatus());
+                ord.setTotalAmount(maskAmt ? 0 : scopedTotal);
+                ord.setPayAmount(maskAmt ? 0 : scopedPayable);
+                ord.setDiscountAmount(maskAmt ? 0 : Math.max(0, scopedTotal - scopedPayable));
+                ord.setPaidAmount(maskAmt ? 0 : (scopedPaySum + (tabRepaid ? tabAmt : 0)));
+                ord.setCreditAmount(maskAmt ? 0 : (tabUnpaid ? tabAmt : 0));
+            }
             resp.setOrder(ord);
         }
 

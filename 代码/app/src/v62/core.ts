@@ -25,6 +25,7 @@ export const state = reactive({
   menuCatMeta: {},
   orderDraft: [],
   orderingMode: 'order',
+  orderingAppendBatch: null,
   storeWineScope: 'table',
   tableStoreItems: null,
   giftProductIds: null,
@@ -39,7 +40,10 @@ export const state = reactive({
     splitMode: false,
     splitSelected: [],
     includeLinked: true,
-    waiveMinSpend: false
+    waiveMinSpend: false,
+    targetBatchId: null,
+    targetBatchNo5: '',
+    targetBatchPrepay: false,
   },
 
   bossRange: 'today',
