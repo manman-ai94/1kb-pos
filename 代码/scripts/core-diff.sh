@@ -634,7 +634,7 @@ def parse_java_methods(lines):
         prev_depth = depth
 
         if not in_method and depth == 1:
-            if sig_start is None and s and not s.startswith("}"):
+            if sig_start is None and s and not s.startswith("}") and not s.startswith("@"):
                 sig_start = idx
             if ";" in ns and "{" not in ns:
                 sig_start = None
@@ -646,11 +646,13 @@ def parse_java_methods(lines):
         if not in_method and prev_depth == 1 and opens > 0:
             # 确认这是方法/构造器而不是字段初始化或内部类
             start_i = sig_start if sig_start is not None else idx
-            sig_text = " ".join(no_str_list[k].strip() for k in range(start_i, idx + 1))
-            is_type_decl = bool(re.search(r"\b(class|interface|enum|record)\b", sig_text.split("{")[0]))
-            has_paren = "(" in sig_text.split("{")[0]
+            sig_head = " ".join(no_str_list[k].strip() for k in range(start_i, idx + 1)).split("{")[0]
+            # 剔除行内 @Annotation(...) 避免把 Exception.class 误判为 class 声明或把注解名当方法名
+            sig_clean = re.sub(r"@[A-Za-z0-9_$.]+(?:\s*\([^)]*\))?", " ", sig_head)
+            is_type_decl = bool(re.search(r"(?<!\.)\b(class|interface|enum|record)\b", sig_clean))
+            has_paren = "(" in sig_clean
             if has_paren and not is_type_decl:
-                # 向前吸收紧贴的 @注解
+                # 向前吸收紧贴的 @注解（含多行注解）
                 ann_i = start_i
                 while ann_i > 0:
                     prev_s = no_str_list[ann_i - 1].strip()
@@ -658,7 +660,7 @@ def parse_java_methods(lines):
                         ann_i -= 1
                     else:
                         break
-                m_name_match = re.search(r"([A-Za-z0-9_$]+)\s*\(", sig_text.split("{")[0])
+                m_name_match = re.search(r"([A-Za-z0-9_$]+)\s*\(", sig_clean)
                 cur_m_name = m_name_match.group(1) if m_name_match else "method"
                 cur_m_start = ann_i + 1  # 1-indexed
                 if new_depth <= 1:
