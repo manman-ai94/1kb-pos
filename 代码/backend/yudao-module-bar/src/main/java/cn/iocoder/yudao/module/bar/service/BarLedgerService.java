@@ -498,6 +498,88 @@ public class BarLedgerService {
         return part(BarBizDayService.day(date));
     }
 
+    /** v1.7.0 #7：区间分摊固定开销与扫码手续费结果（分） */
+    public record FixedFeeRange(long fixedExpense, long feeExpense) {
+    }
+
+    /**
+     * v1.7.0 #7：计算任意营业日区间（支持跨月）内分摊的固定开销与支付手续费（分），
+     * 严格复用与 {@link #fill} 完全一致的首笔收款起摊（startDate）、24 月沿用与月内累计手续费差额口径，0 分尾差。
+     */
+    public FixedFeeRange fixedAndFeeForRange(DateRange range) {
+        if (range == null || range.from() == null || range.to() == null || range.from().isAfter(range.to())) {
+            return new FixedFeeRange(0L, 0L);
+        }
+        LocalDate start = startDate();
+        int feeBp = feeRateBp();
+        // Helium P2-6：单次批量查出 [fromMonth - CARRY_MONTHS, toMonth] 全部固定开销行，在内存中按月沿用（消除 13 月循环 N 次查询）
+        YearMonth firstYm = YearMonth.from(range.from());
+        YearMonth lastYm = YearMonth.from(range.to());
+        NavigableMap<YearMonth, Map<Integer, Integer>> fixedByMonth = new TreeMap<>();
+        if (start != null && !YearMonth.from(start).isAfter(lastYm)) {
+            List<BarLedgerFixedDO> allFixed = fixedMapper.selectList(new LambdaQueryWrapperX<BarLedgerFixedDO>()
+                    .ge(BarLedgerFixedDO::getMonth, firstYm.minusMonths(CARRY_MONTHS).toString())
+                    .le(BarLedgerFixedDO::getMonth, lastYm.toString()));
+            for (BarLedgerFixedDO r : allFixed) {
+                if (r.getMonth() == null) continue;
+                try {
+                    YearMonth m = YearMonth.parse(r.getMonth());
+                    fixedByMonth.computeIfAbsent(m, k -> new TreeMap<>()).put(r.getCategory(), r.getAmount());
+                } catch (DateTimeParseException ignored) {
+                }
+            }
+        }
+        long fixedTotal = 0L;
+        long feeTotal = 0L;
+        for (LocalDate d = range.from(); !d.isAfter(range.to()); ) {
+            YearMonth ym = YearMonth.from(d);
+            LocalDate end = d.withDayOfMonth(d.lengthOfMonth());
+            if (end.isAfter(range.to())) {
+                end = range.to();
+            }
+            int days = ym.lengthOfMonth();
+            int sDay = startDay(ym, start);
+            int dayFrom = d.getDayOfMonth() - 1;
+            int dayTo = end.getDayOfMonth();
+            int effFrom = Math.max(dayFrom, sDay - 1);
+            int effTo = Math.max(dayTo, effFrom);
+            if (effTo > effFrom && !fixedByMonth.isEmpty()) {
+                Map.Entry<YearMonth, Map<Integer, Integer>> floorEntry = fixedByMonth.floorEntry(ym);
+                if (floorEntry != null && !floorEntry.getKey().isBefore(ym.minusMonths(CARRY_MONTHS))) {
+                    Map<Integer, Integer> fixed = floorEntry.getValue();
+                    for (int c = FIXED_RENT; c <= FIXED_OTHER; c++) {
+                        long total = fixed.getOrDefault(c, 0);
+                        fixedTotal += total * effTo / days - total * effFrom / days;
+                    }
+                }
+            }
+            if (feeBp > 0) {
+                LocalDate monthStart = d.withDayOfMonth(1);
+                long before = d.equals(monthStart) ? 0L : scanNet(new DateRange(monthStart, d.minusDays(1)));
+                long spanScan = scanNet(new DateRange(d, end));
+                feeTotal += (long) feeOf(before + spanScan, feeBp) - feeOf(before, feeBp);
+            }
+            d = end.plusDays(1);
+        }
+        return new FixedFeeRange(fixedTotal, feeTotal);
+    }
+
+    /**
+     * v1.7.0 #7：读取指定营业日所在月份当前配置的固定开销日均参考额（分/天），用于营业报表今日态原地编辑固定日摊的表单回显。
+     */
+    public long fixedDailyRateFen(LocalDate refDate) {
+        YearMonth ym = YearMonth.from(refDate != null ? refDate : bizDayService.today());
+        Map<Integer, Integer> fixed = fixedOf(ym).amounts();
+        long monthTotal = 0L;
+        for (int c = FIXED_RENT; c <= FIXED_OTHER; c++) {
+            monthTotal += fixed.getOrDefault(c, 0);
+        }
+        if (monthTotal <= 0L) {
+            return 0L;
+        }
+        return Math.round((double) monthTotal / ym.lengthOfMonth());
+    }
+
     /**
      * 一段营业日里零散开销和现金支出，每一类一共多少（不含固定开销和手续费，删掉的不算）。键是类别的代号：stock、fresh、repair、other。
      * 现金支出按它的类别并进来，没有单独的"现金支出"一类（钱箱买的冰块算进"冰块水果"）

@@ -2,7 +2,6 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref, watch } from 'vue'
 import { me, view } from '@/utils/session'
-import { fmtMacro } from '@/utils/devicePrefs'
 import { state as coreState, tmp as coreTmp, fmt, showToast, openOverlay, tableTotalSpend, tableUnpaidSpend } from '../core'
 import {
   live,
@@ -16,14 +15,13 @@ import {
   refreshMore,
   refreshOrders,
   refreshMenu,
-  refreshBossBooks,
   loadClearBoard,
   toggleAutoClearAfterPay,
   saveUnpaidCancelMinutesNow,
 } from '../live'
-import { openLeakSheet, leakCanSee } from '../logic/risk63'
+import { openLeakSheet } from '../logic/risk63'
 import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
-import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
+import { openAuditModal } from '../logic/boss'
 import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import {
   MAX_WB_PINS,
@@ -33,6 +31,8 @@ import {
   WB_PRESET_CARDS,
   WB_ICON_PATH,
   isWbFeatureVisible,
+  canAccessWbFeature,
+  isWbTopModuleVisible,
   loadWbPins,
   saveWbPins,
   loadWbCards,
@@ -58,16 +58,13 @@ const isBoss = computed(() => state.role === 'boss')
 
 function refreshWbLiveData() {
   if (!live.on || !live.ready) return
-  refreshOrders().catch(() => {})
-  refreshApprovalSummary().catch(() => {})
-  refreshMore().catch(() => {})
-  loadClearBoard().catch(() => {})
+  if (canWbOrders.value) refreshOrders().catch(() => {})
+  if (canWbApprovals.value) refreshApprovalSummary().catch(() => {})
+  if (canWbReservations.value || canShiftPill.value || canExpensePill.value) refreshMore().catch(() => {})
+  if (canWbClear.value) loadClearBoard().catch(() => {})
   if (!state.menu.length) refreshMenu().catch(() => {})
   if (shopCan()) refreshShopHome()
-  if (isBoss.value) {
-    if (leakCanSee()) loadLeakBrief()
-    if (view.boardData) refreshBossBooks().catch(() => {})
-  }
+  if (showInsightBar.value) loadLeakBrief()
 }
 
 watch(
@@ -90,10 +87,15 @@ watch(
       ? me.perms.extPerms.workbenchModules.join(',')
       : '__null__',
   ],
-  ([role, liveOn, ready, _m, _c, shopId, userId], [prevRole, prevLiveOn, prevReady, _pm, _pc, prevShopId, prevUserId]) => {
+  ([role, liveOn, ready, _m, _c, shopId, userId, _o, _a, _s, _p, _sh, _ca, ownOrPhone, wbSig],
+    [prevRole, prevLiveOn, prevReady, _pm, _pc, prevShopId, prevUserId, _po, _pa, _ps, _pp, _psh, _pca, prevOwnOrPhone, prevWbSig]) => {
     pinIds.value = loadWbPins()
     enabledCardIds.value = loadWbCards()
-    if (role !== prevRole || liveOn !== prevLiveOn || ready !== prevReady || shopId !== prevShopId || userId !== prevUserId) {
+    if (
+      role !== prevRole || liveOn !== prevLiveOn || ready !== prevReady
+      || shopId !== prevShopId || userId !== prevUserId
+      || ownOrPhone !== prevOwnOrPhone || wbSig !== prevWbSig
+    ) {
       if (role !== prevRole || liveOn !== prevLiveOn || shopId !== prevShopId || userId !== prevUserId) {
         activeGroupId.value = null
         favOpen.value = false
@@ -111,28 +113,34 @@ onMounted(() => {
   refreshWbLiveData()
 })
 
-// 当班快捷与老板今日账本（原 MoreView 收编，全真口径，零假数据）
-const canShiftPill = computed(() => !live.on || !!me.owner || !!me.perms.canShift)
-const canExpensePill = computed(() => !live.on || !!me.owner || (state.canCash !== false && !!me.perms.canCash))
+// v1.7.0 #8：顶部 7 模块严格走 isWbTopModuleVisible 白名单与公用平板锁屏守卫
+const canWbApprovals = computed(() => isWbTopModuleVisible('wb_approvals'))
+const canWbOrders = computed(() => isWbTopModuleVisible('wb_orders'))
+const canWbReservations = computed(() => isWbTopModuleVisible('wb_reservations'))
+const canWbClear = computed(() => isWbTopModuleVisible('wb_clear'))
+const visibleBentoIds = computed(() => {
+  const out: string[] = []
+  if (canWbApprovals.value) out.push('wb_approvals')
+  if (canWbOrders.value) out.push('wb_orders')
+  if (canWbReservations.value) out.push('wb_reservations')
+  if (canWbClear.value) out.push('wb_clear')
+  return out
+})
+const visibleBentoCount = computed(() => visibleBentoIds.value.length)
+const lastVisibleBentoId = computed(() => (visibleBentoIds.value.length ? visibleBentoIds.value[visibleBentoIds.value.length - 1] : ''))
+
+const canShiftPill = computed(() => isWbTopModuleVisible('shift_close'))
+const canExpensePill = computed(() => isWbTopModuleVisible('cash_expense'))
 const shiftCashExp = computed(() =>
-  (state.expenses || []).filter((e: any) => e.isCash).reduce((s: number, e: any) => s + (Number(e.amt) || 0), 0),
+  live.on
+    ? Number((state.shift && state.shift.cashExpense) || 0)
+    : (state.expenses || []).filter((e: any) => e.isCash).reduce((s: number, e: any) => s + (Number(e.amt) || 0), 0),
 )
 const shiftWaiting = computed(() => !!(state.shift && (state.shift.closed || state.shift.pendingAccept)))
-const todayData = computed<any>(() => (state.dashboardData && state.dashboardData.today) || {})
-const totalExp = computed(() =>
-  todayData.value.expTotal != null
-    ? todayData.value.expTotal
-    : (todayData.value.fixedDaily || 0) + (state.expenses || []).reduce((s: number, e: any) => s + (Number(e.amt) || 0), 0),
-)
-const netToday = computed(() => (todayData.value.rev || 0) - totalExp.value)
-const unpaidCredit = computed(() =>
-  (state.creditTabs || []).filter((c: any) => !c.settled).reduce((s: number, c: any) => s + (Number(c.amt) || 0), 0),
-)
-const auditCount = computed(() => (state.auditLogs || []).length)
-const giftUsed = computed(() => (state.shift && state.shift.giftQuotaUsed) || 0)
+const canAcceptShift = computed(() => isBoss.value && shiftWaiting.value && canAccessWbFeature('audit_log'))
 
 function onShiftPillTap() {
-  if (isBoss.value && shiftWaiting.value) {
+  if (canAcceptShift.value) {
     openAuditModal()
   } else {
     openShiftCloseModal()
@@ -218,8 +226,8 @@ const pendingClearSub = computed(() => {
     .join(' · ')
 })
 
-// 独立提醒条（诚实对应现行已可用的「经营体检」LeakCheckSheet）
-const showInsightBar = computed(() => isBoss.value && (leakCanSee() || !live.on))
+// 独立提醒条（诚实对应现行已可用的「经营体检」LeakCheckSheet，受白名单与公用平板锁屏门控）
+const showInsightBar = computed(() => isWbTopModuleVisible('wb_leak_check'))
 const insightText = computed(() => {
   if (!live.on) return '经营体检 · 登录真账号后查看账目与风控'
   const bad = leakBadCount(leakBriefNow())
@@ -503,10 +511,18 @@ async function pickUnpaidCancel(mins: number) {
 
         <!-- 常规主屏态 -->
         <template v-else>
-          <!-- 块 1 · Bento 独立微卡（老板 2×2 / 店员 1×2） -->
-          <view class="k63-wb-bento-grid">
+          <!-- 块 1 · Bento 独立微卡（v1.7.0 #8：严格按白名单与可见数量自适应 0/1/2/3/4 排版，0 项整块隐藏不留空洞） -->
+          <view
+            v-if="visibleBentoCount > 0"
+            class="k63-wb-bento-grid"
+            :class="visibleBentoCount === 1 ? 'wb-bento-grid-one' : ''"
+            :style="visibleBentoCount === 1 ? 'grid-template-columns:minmax(0,1fr);' : ''"
+            data-qa="wb-bento-grid"
+          >
             <view
+              v-if="canWbApprovals"
               class="k63-wb-bento-card"
+              :style="visibleBentoCount === 3 && lastVisibleBentoId === 'wb_approvals' ? 'grid-column:1 / -1;' : ''"
               hover-class="k63-press"
               :hover-stay-time="70"
               data-qa="wb-bento-approvals"
@@ -529,7 +545,9 @@ async function pickUnpaidCancel(mins: number) {
             </view>
 
             <view
+              v-if="canWbOrders"
               class="k63-wb-bento-card"
+              :style="visibleBentoCount === 3 && lastVisibleBentoId === 'wb_orders' ? 'grid-column:1 / -1;' : ''"
               hover-class="k63-press"
               :hover-stay-time="70"
               data-qa="wb-bento-orders"
@@ -556,7 +574,9 @@ async function pickUnpaidCancel(mins: number) {
             </view>
 
             <view
+              v-if="canWbReservations"
               class="k63-wb-bento-card"
+              :style="visibleBentoCount === 3 && lastVisibleBentoId === 'wb_reservations' ? 'grid-column:1 / -1;' : ''"
               hover-class="k63-press"
               :hover-stay-time="70"
               data-qa="wb-bento-reservations"
@@ -576,7 +596,9 @@ async function pickUnpaidCancel(mins: number) {
             </view>
 
             <view
+              v-if="canWbClear"
               class="k63-wb-bento-card"
+              :style="visibleBentoCount === 3 && lastVisibleBentoId === 'wb_clear' ? 'grid-column:1 / -1;' : ''"
               hover-class="k63-press"
               :hover-stay-time="70"
               data-qa="wb-bento-clear"
@@ -596,7 +618,7 @@ async function pickUnpaidCancel(mins: number) {
             </view>
           </view>
 
-          <!-- 块 1.5 · 当班双胶囊条（按交班/现金权限收口，单颗自适应整行防留白） -->
+          <!-- 块 1.5 · 当班双胶囊条（按白名单与交班/现金权限收口，单颗自适应整行防留白） -->
           <view
             v-if="canShiftPill || canExpensePill"
             class="wb-duty-row"
@@ -612,10 +634,10 @@ async function pickUnpaidCancel(mins: number) {
               @click="onShiftPillTap()"
             >
               <view class="wb-duty-l">
-                <view v-if="isBoss && shiftWaiting" class="k63-wb-dot-red"></view>
+                <view v-if="canAcceptShift" class="k63-wb-dot-red"></view>
                 <text class="wb-duty-name">交班对账</text>
               </view>
-              <text class="wb-duty-sub" :class="isBoss && shiftWaiting ? 'wb-duty-sub-red' : ''">{{ isBoss && shiftWaiting ? '待验收 ›' : '去交班 ›' }}</text>
+              <text class="wb-duty-sub" :class="canAcceptShift ? 'wb-duty-sub-red' : ''">{{ canAcceptShift ? '待验收 ›' : '去交班 ›' }}</text>
             </view>
             <view
               v-if="canExpensePill"
@@ -630,7 +652,7 @@ async function pickUnpaidCancel(mins: number) {
             </view>
           </view>
 
-          <!-- 独立 1 行经营体检提醒条（仅老板/有体检权限可见） -->
+          <!-- 独立 1 行经营体检提醒条（店主或白名单授权 wb_leak_check 可见，公用平板锁屏态强制隐藏） -->
           <view
             v-if="showInsightBar"
             class="k63-wb-insight"
@@ -646,59 +668,6 @@ async function pickUnpaidCancel(mins: number) {
               <text class="k63-wb-insight-txt">{{ insightText }}</text>
             </view>
             <text class="k63-wb-chev">›</text>
-          </view>
-
-          <!-- 块 1.8 · 老板今日经营账本（真数据老板可见，从原「更多」收编；3A 金额隐身白名单仅遮此处宏观账目） -->
-          <view v-if="live.on && isBoss" class="wb-books-card" data-qa="wb-boss-books">
-            <view class="wb-books-top">
-              <view
-                class="wb-books-cell"
-                hover-class="k63-press"
-                :hover-stay-time="70"
-                data-qa="wb-expense"
-                @click="openExpenseDetailModal()"
-              >
-                <text class="wb-books-lbl">今日支出 ›</text>
-                <text class="font-mono-num wb-books-val">{{ fmtMacro(totalExp) }}</text>
-              </view>
-              <view class="wb-books-cell wb-books-sep">
-                <text class="wb-books-lbl">今日净结余</text>
-                <text class="font-mono-num wb-books-val" :class="netToday >= 0 ? 'wb-val-plat' : 'wb-val-red'">{{ fmtMacro(netToday) }}</text>
-              </view>
-              <view
-                class="wb-books-cell wb-books-sep"
-                hover-class="k63-press"
-                :hover-stay-time="70"
-                data-qa="wb-credit"
-                @click="openCreditTabsModal()"
-              >
-                <text class="wb-books-lbl">挂账状况 ›</text>
-                <text class="font-mono-num wb-books-val" :class="unpaidCredit > 0 ? 'wb-val-red' : 'wb-val-plat'">{{ fmtMacro(unpaidCredit) }}</text>
-              </view>
-            </view>
-            <view class="wb-books-foot">
-              <view
-                class="wb-books-act wb-books-act-l"
-                hover-class="k63-press"
-                :hover-stay-time="70"
-                data-qa="wb-audit"
-                @click="openAuditModal()"
-              >
-                <view v-if="shiftWaiting" class="k63-wb-dot-red"></view>
-                <text class="wb-books-act-txt" :class="shiftWaiting ? 'wb-val-red' : ''">
-                  {{ shiftWaiting ? '待验收 · ' : '' }}风控 {{ auditCount }} 条 · 赠 {{ fmtMacro(giftUsed) }} ›
-                </text>
-              </view>
-              <view
-                class="wb-books-act wb-books-act-r"
-                hover-class="k63-press"
-                :hover-stay-time="70"
-                data-qa="wb-poster"
-                @click="openClosingPosterModal()"
-              >
-                <text class="wb-books-poster">打烊战报 ›</text>
-              </view>
-            </view>
           </view>
 
           <!-- 块 2 · 常用 8 格 -->
@@ -1002,6 +971,9 @@ async function pickUnpaidCancel(mins: number) {
 </template>
 
 <style scoped>
+.k63-wb-bento-grid.wb-bento-grid-one {
+  grid-template-columns: minmax(0, 1fr);
+}
 .wb-duty-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1060,82 +1032,6 @@ async function pickUnpaidCancel(mins: number) {
   color: #FFFFFF;
   font-size: 10px;
   line-height: 15px;
-}
-.wb-books-card {
-  border-radius: 16px;
-  background: #0F0F14;
-  border: 0.5px solid rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-.wb-books-top {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.wb-books-cell {
-  padding: 12px 10px 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.wb-books-sep {
-  border-left: 0.5px solid rgba(255, 255, 255, 0.06);
-}
-.wb-books-lbl {
-  font-size: 10px;
-  color: #8E93A4;
-  white-space: nowrap;
-}
-.wb-books-val {
-  font-size: 14px;
-  font-weight: 500;
-  color: #E5E8F0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.wb-val-plat {
-  color: #CFD6E6;
-}
-.wb-val-red {
-  color: #E06478;
-}
-.wb-books-foot {
-  border-top: 0.5px solid rgba(255, 255, 255, 0.06);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 12px;
-  height: 38px;
-  gap: 8px;
-}
-.wb-books-act {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  height: 100%;
-}
-.wb-books-act-l {
-  flex: 1;
-}
-.wb-books-act-r {
-  flex-shrink: 0;
-  padding-left: 10px;
-  border-left: 0.5px solid rgba(255, 255, 255, 0.06);
-}
-.wb-books-act-txt {
-  font-size: 11px;
-  color: #9FA5B5;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.wb-books-poster {
-  font-size: 11px;
-  font-weight: 500;
-  color: #CFD6E6;
-  white-space: nowrap;
 }
 .wb-tile-lbl-fit {
   max-width: 100%;

@@ -27,6 +27,7 @@ export function resetShiftState() {
   ;(state.shift as any).actualCash = null
   state.shift.diff = 0
   ;(state.shift as any).closedAt = ''
+  ;(state.shift as any).cashExpense = 0
 }
 export const dayName = (bizDate: string) => { const a = String(bizDate || '').split('-'); return a.length === 3 ? `${Number(a[1])}月${Number(a[2])}日 营业班` : '营业班' }
 export async function refreshShift() {
@@ -37,6 +38,7 @@ export async function refreshShift() {
   SH.id = info.shiftId || 0
   SH.pendingId = info.pendingId || 0
   SH.cashExpense = yuan(info.cashExpense)
+  ;(state.shift as any).cashExpense = SH.cashExpense
   state.shift.name = dayName(info.bizDate || info.pendingBizDate || me.bizDate)
   state.shift.pettyCash = yuan(info.floatAmount)
   state.shift.cashRefunds = yuan(info.cashRefund)

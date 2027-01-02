@@ -293,6 +293,61 @@ public class BarPermService {
         }
     }
 
+    /**
+     * v1.7.0 #8：经营体检只读简报（/bar/ai/brief）权限判定：
+     * - 店主 / 平台只读放行；
+     * - 显式配置了 workbenchModules 白名单时严格按命中 "wb_leak_check" 放行（老职位缺项即使 canSeeSales=true 亦严拦）；
+     * - 未配置白名单（null）时回退 canSeeSales（兼容既有店长与 v67-ai-copilot 回归测试）。
+     */
+    public boolean canLeakBrief() {
+        Perms p = current();
+        if (p == null) {
+            return false;
+        }
+        if (p.isOwner() || p.isReadOnly()) {
+            return true;
+        }
+        if (hasExplicitWbModules(p)) {
+            return hasWbModule(p, "wb_leak_check");
+        }
+        if (!p.isCanSeeSales()) {
+            return false;
+        }
+        if (p.getExtPerms() != null) {
+            if (Boolean.FALSE.equals(p.getExtPerms().getBoardVisible())
+                    || Boolean.FALSE.equals(p.getExtPerms().getBoardShowBizData())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** v1.7.0 #8 (Helium P1-3)：经营体检简报是否允许附带全店今日实收同比结论（仅店主/平台只读、具备看营业数+看板数据权限、或白名单含营业/日汇总报表） */
+    public boolean canSeeBriefRevenue() {
+        Perms p = current();
+        if (p == null) {
+            return false;
+        }
+        if (p.isOwner() || p.isReadOnly()) {
+            return true;
+        }
+        if (hasExplicitWbModules(p)) {
+            return hasWbModule(p, "rpt_biz", "rpt_daily");
+        }
+        if (!p.isCanSeeSales()) {
+            return false;
+        }
+        return p.getExtPerms() == null
+                || (!Boolean.FALSE.equals(p.getExtPerms().getBoardVisible())
+                && !Boolean.FALSE.equals(p.getExtPerms().getBoardShowBizData()));
+    }
+
+    public void requireLeakBrief() {
+        if (!canLeakBrief()) {
+            throw exception(PERM_DENIED, "经营体检");
+        }
+    }
+
     /** 签单未回/风控日志/当日退送日志等“交班或看营业数”类接口的白名单联合校验 */
     public void requireShiftOrReportModule(String label, String... moduleIds) {
         Perms p = current();
@@ -653,6 +708,12 @@ public class BarPermService {
         }
         ExtPerms myExt = me.getExtPerms() != null ? me.getExtPerms() : ExtPerms.defaultsFor(me);
         ExtPerms targetExt = parseExtPerms(p.getExtPermsJson(), p);
+        // v1.7.0 #8 防提权：自身未配工作台白名单且无 canSeeSales 时，严禁通过子岗位白名单授出 wb_leak_check
+        if (myExt.getWorkbenchModules() == null && targetExt.getWorkbenchModules() != null
+                && !me.isCanSeeSales()
+                && targetExt.getWorkbenchModules().stream().anyMatch(m -> m != null && "wb_leak_check".equalsIgnoreCase(m.trim()))) {
+            return exception(PERM_GRANT_SWITCH, "经营体检");
+        }
         boolean pAuditWine = p.getCanAuditWine() != null ? on(p.getCanAuditWine()) : on(p.getCanAdmin());
         boolean targetHasPrivilegedWb = on(p.getCanAdmin()) || on(p.getCanSeeSales()) || on(p.getCanSeeBooks())
                 || on(p.getCanPromo()) || on(p.getCanShift()) || pAuditWine
@@ -748,9 +809,15 @@ public class BarPermService {
         if (json == null || json.isBlank()) return def;
         try {
             ExtPerms parsed = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(json, ExtPerms.class);
-            if (parsed == null) return def;
+            if (parsed == null) {
+                log.error("[parseExtPerms] extPermsJson 解析为空，触发工作台白名单 fail-closed: {}", json);
+                def.setWorkbenchModules(java.util.List.of());
+                return def;
+            }
             return ExtPerms.merge(def, parsed);
         } catch (Exception e) {
+            log.error("[parseExtPerms] extPermsJson 损坏，触发工作台白名单 fail-closed: {}", json, e);
+            def.setWorkbenchModules(java.util.List.of());
             return def;
         }
     }

@@ -235,6 +235,43 @@ export function canAccessWbFeature(id: string): boolean {
   return !!f && isWbFeatureVisible(f)
 }
 
+/** v1.7.0 #8：工作台顶部 7 模块（4 格 Bento + 2 颗当班胶囊 + 1 条经营体检） */
+export type WbTopModuleId =
+  | 'wb_approvals'
+  | 'wb_orders'
+  | 'wb_clear'
+  | 'wb_reservations'
+  | 'shift_close'
+  | 'cash_expense'
+  | 'wb_leak_check'
+
+/**
+ * v1.7.0 #8：统一判定工作台顶部 7 模块可见性：
+ * - 公用平板锁屏红线：经营体检（wb_leak_check）在未解锁（!view.ownOrPhone）前一律强制隐藏；
+ * - 显式配置了 workbenchModules 白名单时严格只渲染白名单内已勾选模块（老职位不自动保留），其中交班/记现金支出仍叠加岗位基础开关；
+ * - 未开启白名单的职位维持默认规则（店主全显，非店主不含经营体检）。
+ */
+export function isWbTopModuleVisible(id: WbTopModuleId): boolean {
+  const s = coreState as any
+  if (!live.on) {
+    if (id === 'wb_leak_check') return s.role === 'boss'
+    return true
+  }
+  if (id === 'wb_leak_check' && !view.ownOrPhone) return false
+  if (me.owner || me.readOnly) return true
+  const wbAllow = shopWbAllow()
+  if (wbAllow !== null) {
+    if (!wbAllow.includes(id)) return false
+    if (id === 'shift_close') return !!me.perms.canShift
+    if (id === 'cash_expense') return s.canCash !== false && !!me.perms.canCash
+    return true
+  }
+  if (id === 'wb_leak_check') return false
+  if (id === 'shift_close') return !!me.perms.canShift
+  if (id === 'cash_expense') return s.canCash !== false && !!me.perms.canCash
+  return true
+}
+
 function pinStorageKey(): string {
   const s = coreState as any
   const shopKey = live.on ? String(me.shopId || me.shopName || 'live') : 'demo'

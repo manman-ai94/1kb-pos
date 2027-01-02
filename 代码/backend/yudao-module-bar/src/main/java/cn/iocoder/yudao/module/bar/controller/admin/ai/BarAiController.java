@@ -57,9 +57,9 @@ public class BarAiController {
     private final Map<String, Integer> localDaily = new ConcurrentHashMap<>();
 
     @GetMapping("/brief")
-    @Operation(summary = "经营简报：隐形漏水体检（leaks）、四大待办（todos）、几句结构化的结论（conclusions）。要开通 AI 管家并有看营业数权限")
+    @Operation(summary = "经营简报：隐形漏水体检（leaks）、四大待办（todos）、几句结构化的结论（conclusions）。要开通 AI 管家并具备经营体检权限")
     public CommonResult<Map<String, Object>> brief() {
-        permService.requireSeeSales();
+        permService.requireLeakBrief();
         moduleService.require(BarModules.AI);
         enforceDailyQuota();
         return success(copilotService.brief());

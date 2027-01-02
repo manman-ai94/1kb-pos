@@ -67,6 +67,29 @@ export interface BizTopupChannelRow {
   count: number
 }
 
+export interface BizExpenseRow {
+  id: number
+  source: 'cash' | 'ledger' | string
+  category: number
+  categoryKey: string
+  categoryName: string
+  amount: number
+  note: string
+  bizDate: string
+  spentAt: number | string | null
+  spentByName: string
+}
+
+export interface BizLedgerFixedResp {
+  month: string
+  filled: boolean
+  fromMonth: string | null
+  rent: number
+  salary: number
+  utility: number
+  other: number
+}
+
 export interface BizReportResp {
   today: string
   fromDate: string
@@ -114,6 +137,19 @@ export interface BizReportResp {
   nonRevItems: BizMethodRow[]
   methodItems: BizMethodRow[]
   topupMethods: BizTopupChannelRow[]
+  ledgerModuleOn?: boolean
+  canSeeBooks?: boolean
+  canEditFixed?: boolean
+  cashExpense?: number
+  ledgerExpense?: number | null
+  manualExpense?: number
+  fixedExpense?: number | null
+  fixedDailyFen?: number | null
+  feeExpense?: number | null
+  totalExpense?: number | null
+  netBalance?: number | null
+  expenseItemCount?: number
+  expenseItems?: BizExpenseRow[]
 }
 
 export interface GoodsCategoryRow {
@@ -1063,3 +1099,18 @@ export const commitEodClose = (body: EodCloseReq) => request<EodCloseResp>('POST
 
 export const closePendingChannelTopup = (txnId: number) =>
   request<any>('POST', '/bar/pay/topup-channel-close', { txnId })
+
+// v1.7.0 #7：营业报表支出模块专用接口（0 占主包体积）
+export const EXPENSE_REQUEST_ID_REUSED_CODE = 1100017001
+
+export const getBizLedgerFixed = (month: string) =>
+  request<BizLedgerFixedResp>('GET', '/bar/ledger/fixed', { month })
+
+export const saveBizLedgerFixed = (body: { month: string; rent: number; salary: number; utility: number; other: number }) =>
+  request<boolean>('POST', '/bar/ledger/fixed-save', body)
+
+export const addBizShiftExpense = (body: { amount: number; category: number; note?: string; requestId?: string }) =>
+  request<number>('POST', '/bar/shift/expense-add', body)
+
+export const addBizLedgerExpense = (body: { amount: number; category: number; note?: string; date?: string; requestId?: string }) =>
+  request<number>('POST', '/bar/ledger/expense-add', body)

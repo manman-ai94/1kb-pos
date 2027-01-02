@@ -164,7 +164,7 @@ const boardData = computed(() => {
 const REPORT_WB_IDS = [
   'rpt_biz', 'rpt_table', 'rpt_goods', 'rpt_sales', 'rpt_output',
   'rpt_mkt', 'rpt_staff', 'rpt_order', 'rpt_gift', 'rpt_daily', 'rpt_promo', 'rpt_discount',
-  'credit_tabs', 'audit_log', 'closing_poster', 'member_txn',
+  'credit_tabs', 'audit_log', 'closing_poster', 'member_txn', 'wb_leak_check',
 ]
 const hasReportWb = computed(() => {
   const wb = me.perms && me.perms.extPerms && me.perms.extPerms.workbenchModules

@@ -53,6 +53,8 @@ public class BarReportService {
     private static final int CHUNK_SIZE = 500;
     /** 单桌详情最多返回订单数 */
     private static final int TABLE_ORDERS_MAX = 40;
+    /** 营业报表零散支出明细最多返回条数 */
+    private static final int EXPENSE_ITEMS_MAX = 200;
     /** 虚拟分类 ID：团购套餐（仅无分类权限限制时出现；避开 BarPermService.FAIL_CLOSED_SENTINEL_ID = -1L） */
     private static final long GROUPON_CATEGORY_ID = -2L;
 
@@ -70,6 +72,8 @@ public class BarReportService {
     private BarShiftService shiftService;
     @Resource
     private BarPayService payService;
+    @Resource
+    private BarLedgerService ledgerService;
     @Resource
     private BarMemberCouponService memberCouponService;
     @Resource
@@ -116,6 +120,10 @@ public class BarReportService {
     private BarAreaMapper areaMapper;
     @Resource
     private BarTableMapper tableMapper;
+    @Resource
+    private BarCashExpenseMapper cashExpenseMapper;
+    @Resource
+    private BarLedgerExpenseMapper ledgerExpenseMapper;
 
     /** 1.4.0 Slice 6：收银日结内部单日财务快照（与 bizReport 严格同源 0 分误差，不卡 rpt_biz 报表看数权限） */
     record DayFinancialSnap(long turnoverFen, long actualRevFen, long totalReceivedFen) {}
@@ -515,7 +523,131 @@ public class BarReportService {
         vo.setNonRevItems(nonRevItems);
         vo.setMethodItems(methodItems);
         vo.setTopupMethods(topupMethods);
+
+        // v1.7.0 #7：营业报表区间支出与净结余（严格权限脱敏：仅店主或具备账本权限者透出固定日摊/手续费/非现金记账/总支出/净结余）
+        fillBizExpenses(vo, range, today, actualRev);
         return vo;
+    }
+
+    private void fillBizExpenses(BizReportVO vo, DateRange range, LocalDate today, long actualRev) {
+        BarPermService.Perms curPerm = permService.current();
+        boolean canSeeBooks = curPerm != null && (curPerm.isOwner() || curPerm.isReadOnly() || curPerm.isCanSeeBooks());
+        boolean ledgerOn = moduleService.isOn(BarModules.LEDGER);
+        boolean canEditFixed = curPerm != null && curPerm.isOwner() && !curPerm.isReadOnly() && ledgerOn;
+
+        vo.setLedgerModuleOn(ledgerOn);
+        vo.setCanSeeBooks(canSeeBooks);
+        vo.setCanEditFixed(canEditFixed);
+
+        List<BarCashExpenseDO> cashRows = cashExpenseMapper.selectList(new LambdaQueryWrapperX<BarCashExpenseDO>()
+                .ge(BarCashExpenseDO::getBizDate, range.from())
+                .le(BarCashExpenseDO::getBizDate, range.to())
+                .isNull(BarCashExpenseDO::getRemovedAt)
+                .orderByDesc(BarCashExpenseDO::getSpentAt)
+                .orderByDesc(BarCashExpenseDO::getId));
+        long cashExpense = cashRows.stream().mapToLong(r -> nz(r.getAmount())).sum();
+        vo.setCashExpense(cashExpense);
+
+        List<BizExpenseRaw> merged = new ArrayList<>(cashRows.size());
+        for (BarCashExpenseDO c : cashRows) {
+            int cat = c.getCategory() == null ? BarCashExpenseDO.CATEGORY_OTHER : c.getCategory();
+            merged.add(new BizExpenseRaw(
+                    c.getId(), BarLedgerService.SOURCE_CASH, cat,
+                    nz(c.getAmount()), c.getNote(),
+                    c.getBizDate() != null ? c.getBizDate().toString() : "",
+                    c.getSpentAt(), c.getSpentBy()));
+        }
+
+        if (canSeeBooks) {
+            long ledgerExpense = 0L;
+            long fixedExpense = 0L;
+            long feeExpense = 0L;
+            long fixedDailyFen = 0L;
+            if (ledgerOn) {
+                List<BarLedgerExpenseDO> ledgerRows = ledgerExpenseMapper.selectList(new LambdaQueryWrapperX<BarLedgerExpenseDO>()
+                        .ge(BarLedgerExpenseDO::getBizDate, range.from())
+                        .le(BarLedgerExpenseDO::getBizDate, range.to())
+                        .isNull(BarLedgerExpenseDO::getRemovedAt)
+                        .orderByDesc(BarLedgerExpenseDO::getSpentAt)
+                        .orderByDesc(BarLedgerExpenseDO::getId));
+                for (BarLedgerExpenseDO e : ledgerRows) {
+                    long amt = nz(e.getAmount());
+                    ledgerExpense += amt;
+                    int cat = e.getCategory() == null ? BarCashExpenseDO.CATEGORY_OTHER : e.getCategory();
+                    merged.add(new BizExpenseRaw(
+                            e.getId(), BarLedgerService.SOURCE_LEDGER, cat,
+                            amt, e.getNote(),
+                            e.getBizDate() != null ? e.getBizDate().toString() : "",
+                            e.getSpentAt(), e.getSpentBy()));
+                }
+                BarLedgerService.FixedFeeRange ff = ledgerService.fixedAndFeeForRange(range);
+                fixedExpense = ff.fixedExpense();
+                feeExpense = ff.feeExpense();
+                fixedDailyFen = ledgerService.fixedDailyRateFen(today);
+            }
+            long manualExpense = cashExpense + ledgerExpense;
+            long totalExpense = fixedExpense + manualExpense + feeExpense;
+            vo.setLedgerExpense(ledgerExpense);
+            vo.setManualExpense(manualExpense);
+            vo.setFixedExpense(fixedExpense);
+            vo.setFixedDailyFen(fixedDailyFen);
+            vo.setFeeExpense(feeExpense);
+            vo.setTotalExpense(totalExpense);
+            vo.setNetBalance(actualRev - totalExpense);
+        } else {
+            // 严格脱敏：非店主且无账本权员工绝不透出固定日摊、手续费、非现金记账、总支出与净结余
+            vo.setLedgerExpense(null);
+            vo.setManualExpense(cashExpense);
+            vo.setFixedExpense(null);
+            vo.setFixedDailyFen(null);
+            vo.setFeeExpense(null);
+            vo.setTotalExpense(null);
+            vo.setNetBalance(null);
+        }
+
+        merged.sort(Comparator.comparing(BizExpenseRaw::spentAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(BizExpenseRaw::source)
+                .thenComparing(BizExpenseRaw::id, Comparator.nullsLast(Comparator.reverseOrder())));
+        vo.setExpenseItemCount(merged.size());
+        int limit = Math.min(merged.size(), EXPENSE_ITEMS_MAX);
+        Map<Long, String> nameCache = new HashMap<>();
+        List<BizExpenseRow> rows = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            BizExpenseRaw raw = merged.get(i);
+            BizExpenseRow row = new BizExpenseRow();
+            row.setId(raw.id());
+            row.setSource(raw.source());
+            row.setCategory(raw.category());
+            row.setCategoryKey(BarLedgerService.keyOf(raw.category()));
+            row.setCategoryName(expenseCategoryName(raw.category()));
+            row.setAmount(raw.amount());
+            row.setNote(raw.note() == null ? "" : raw.note());
+            row.setBizDate(raw.bizDate());
+            row.setSpentAt(raw.spentAt());
+            row.setSpentByName(raw.spentBy() == null ? "" : nameCache.computeIfAbsent(raw.spentBy(), staffNameService::getNickname));
+            rows.add(row);
+        }
+        vo.setExpenseItems(rows);
+    }
+
+    private static String expenseCategoryName(int category) {
+        return switch (category) {
+            case BarCashExpenseDO.CATEGORY_STOCK -> "进货";
+            case BarCashExpenseDO.CATEGORY_FRESH -> "冰块水果";
+            case BarCashExpenseDO.CATEGORY_REPAIR -> "维修";
+            default -> "其他";
+        };
+    }
+
+    private record BizExpenseRaw(
+            Long id,
+            String source,
+            int category,
+            long amount,
+            String note,
+            String bizDate,
+            LocalDateTime spentAt,
+            Long spentBy) {
     }
 
     // =========================================================================
@@ -3987,6 +4119,48 @@ public class BarReportService {
         private List<BizMethodRow> methodItems = List.of();
         /** 会员充值按支付方式明细 */
         private List<BizTopupChannelRow> topupMethods = List.of();
+        /** v1.7.0 #7：记账模块是否开通 */
+        private boolean ledgerModuleOn;
+        /** v1.7.0 #7：当前账号是否具备固定日摊/账本/净结余查看权（店主 / 平台只读 / canSeeBooks） */
+        private boolean canSeeBooks;
+        /** v1.7.0 #7：当前账号是否可原地编辑固定开销日摊（仅店主非只读且已开记账模块） */
+        private boolean canEditFixed;
+        /** v1.7.0 #7：区间现金支出合计（分） */
+        private long cashExpense;
+        /** v1.7.0 #7：区间记账非现金零散开销合计（分；无账本权脱敏为 null） */
+        private Long ledgerExpense;
+        /** v1.7.0 #7：区间零散支出合计（分；有账本权=现金+记账，无账本权仅含现金） */
+        private long manualExpense;
+        /** v1.7.0 #7：区间分摊固定开销（分；无账本权脱敏为 null） */
+        private Long fixedExpense;
+        /** v1.7.0 #7：当前营业日所在月固定开销日摊参考额（分/天；无账本权脱敏为 null） */
+        private Long fixedDailyFen;
+        /** v1.7.0 #7：区间支付手续费（分；无账本权脱敏为 null） */
+        private Long feeExpense;
+        /** v1.7.0 #7：区间总支出（分；无账本权脱敏为 null 防反推固定日摊） */
+        private Long totalExpense;
+        /** v1.7.0 #7：区间净结余 = 营业实收 − 总支出（分；无账本权脱敏为 null） */
+        private Long netBalance;
+        /** v1.7.0 #7：区间零散支出总笔数 */
+        private int expenseItemCount;
+        /** v1.7.0 #7：区间零散支出明细列表（无账本权仅返回现金支出） */
+        private List<BizExpenseRow> expenseItems = List.of();
+    }
+
+    @Data
+    public static class BizExpenseRow {
+        private Long id;
+        /** cash 钱箱现金支出；ledger 记账零散开销 */
+        private String source;
+        private int category;
+        private String categoryKey;
+        private String categoryName;
+        /** 金额（分） */
+        private long amount;
+        private String note;
+        private String bizDate;
+        private LocalDateTime spentAt;
+        private String spentByName;
     }
 
     @Data

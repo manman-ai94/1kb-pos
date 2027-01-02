@@ -9,7 +9,7 @@ import { computed, ref } from 'vue'
 import { closeOverlay } from '../core'
 import { live, loadLeakBrief, leakBriefNow, leakLoad, leakRows, leakTodoRows } from '../live'
 import type { LeakRange, LeakRow, LeakTodoRow } from '../live/risk'
-import { leakTodoCanGo, leakTodoGo } from '../logic/risk63'
+import { leakCanSee, leakTodoCanGo, leakTodoGo } from '../logic/risk63'
 
 const brief = computed(() => leakBriefNow())
 // 今日 / 本班：有开着的班才能切到本班；班没了（交班了）自动回到今日
@@ -23,12 +23,12 @@ const todos = computed(() => leakTodoRows(brief.value).map((t) => ({ ...t, canGo
 // 点开了哪一行的明细（一次只开一行）
 const openKey = ref('')
 function toggle(r: LeakRow) { if (r.details.length) openKey.value = openKey.value === r.key ? '' : r.key }
-function retry() { if (!leakLoad.busy) loadLeakBrief() }
+function retry() { if (!leakLoad.busy && leakCanSee()) loadLeakBrief() }
 function go(t: LeakTodoRow & { canGo: boolean }) { if (t.canGo) leakTodoGo(t.key) }
 </script>
 
 <template>
-  <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+  <view v-if="live.on && leakCanSee()" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @click="closeOverlay()"></view>
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" style="max-height:88%;overflow-y:auto;" data-qa="leak-sheet">
       <view class="flex items-center justify-between">

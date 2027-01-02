@@ -214,7 +214,7 @@ function onBackTap() {
               <view class="k63-op-sub font-mono-num">{{ t.area }} · {{ t.seats }}座{{ t.minSpend > 0 ? ' · 低消 ' + fmt(t.minSpend) : '' }}</view>
             </view>
           </view>
-          <view v-if="!f.editMode && !f.subMode" class="k63-td-top-btn" data-qa="empty-reopen-btn" @click="openReopenTableModal(t.id)">反结账</view>
+          <view v-if="!f.editMode && !f.subMode" class="k63-td-top-btn" data-qa="empty-reopen-btn" @click="openReopenTableModal(t.id)">复台</view>
         </view>
       </view>
 

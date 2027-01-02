@@ -404,8 +404,9 @@ test('6) 前端静态契约：分包路由、跳转入口、改名「挂账状�
   const bossLogic = readFileSync(resolve(root, '代码/app/src/v62/logic/boss.ts'), 'utf8')
   assert.ok(bossLogic.includes('/sub-report/credit/index'), 'openCreditTabsModal live模式必须跳独立挂账状况页')
 
-  const wb = readFileSync(resolve(root, '代码/app/src/v62/views/WorkbenchView.vue'), 'utf8')
-  assert.ok(wb.includes('挂账状况'), '工作台卡片必须改名为「挂账状况」')
+  // v1.7.0 #7 已移除工作台老板账本卡片，挂账状况入口统一收口在工作台目录 registry.ts
+  const wbReg = readFileSync(resolve(root, '代码/app/src/v62/workbench/registry.ts'), 'utf8')
+  assert.ok(wbReg.includes("id: 'credit_tabs'") && wbReg.includes("name: '挂账状况'"), '工作台目录入口必须保持命名为「挂账状况」')
 
   for (const rel of ['代码/app/src/sub-report/credit/index.vue', '代码/app/src/sub-shop/menu-import/index.vue']) {
     const src = readFileSync(resolve(root, rel), 'utf8')

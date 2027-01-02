@@ -147,7 +147,8 @@ public class BarAiCopilotService {
         out.put("shiftId", open == null ? null : open.getId());
         out.put("leaks", leaks);
         out.put("todos", todos);
-        out.put("conclusions", conclusions(today));
+        // v1.7.0 #8 (Helium P1-3)：仅具备营业实收查看权（店主/看营业数/白名单含营业或日汇总报表）时透出全店今日实收同比结论，防仅获 wb_leak_check 员工旁路获知全店实收
+        out.put("conclusions", permService.canSeeBriefRevenue() ? conclusions(today) : List.of());
         return out;
     }
 

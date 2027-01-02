@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { me, view, noteBizDate } from '@/utils/session'
 import { isMoneyMasked } from '@/utils/devicePrefs'
@@ -7,6 +7,10 @@ import { ridKeeper } from '@/utils/rid'
 import { memberTopupUndo } from '@/api/bar/member'
 import {
   getBizReport,
+  getBizLedgerFixed,
+  saveBizLedgerFixed,
+  addBizShiftExpense,
+  addBizLedgerExpense,
   getEodCheck,
   commitEodClose,
   closePendingChannelTopup,
@@ -22,7 +26,9 @@ import {
   EOD_ALREADY_ADVANCED_CODE,
   EOD_SHIFT_CHANGED_CODE,
   EOD_REQUEST_ID_REUSED_CODE,
+  EXPENSE_REQUEST_ID_REUSED_CODE,
   type BizReportResp,
+  type BizExpenseRow,
   type EodCheckResp,
   type EodCloseResp,
   type EodUnsettledTable,
@@ -63,6 +69,181 @@ const eodResult = ref<EodCloseResp | null>(null)
 const eodClosingTxnId = ref<number | null>(null)
 const eodUndoingTxnId = ref<number | null>(null)
 const eodRid = ridKeeper()
+
+// v1.7.0 #7：营业报表支出与净结余模块（今日原地编辑固定日摊 + 记一笔零散开销暗黑弹窗）
+const EXP_CATS: { v: number; label: string }[] = [
+  { v: 1, label: '进货' },
+  { v: 2, label: '冰块水果' },
+  { v: 3, label: '维修' },
+  { v: 4, label: '其他' },
+]
+const fixedDailyInput = ref('')
+const fixedSaving = ref(false)
+const addExpOpen = ref(false)
+const addExpSubmitting = ref(false)
+const expAmtInput = ref('')
+const expNoteInput = ref('')
+const expCat = ref(4)
+const expSource = ref<'cash' | 'ledger'>('cash')
+const expIsCash = computed(() => expSource.value === 'cash')
+const expRid = ridKeeper()
+
+const isTodayView = computed(() =>
+  !!(data.value && data.value.today && data.value.fromDate === data.value.today && data.value.toDate === data.value.today),
+)
+const canAddCashExpense = computed(() =>
+  me.loaded && !me.readOnly && (me.owner || !!(me.perms && me.perms.canCash !== false)),
+)
+const canAddLedgerExpense = computed(() =>
+  me.loaded && !me.readOnly && !!(data.value && data.value.canSeeBooks && data.value.ledgerModuleOn),
+)
+const canAddAnyExpense = computed(() => canAddCashExpense.value || canAddLedgerExpense.value)
+const expenseItemsList = computed<BizExpenseRow[]>(() =>
+  (data.value && Array.isArray(data.value.expenseItems)) ? data.value.expenseItems : [],
+)
+
+function formatFenInput(fen: number | null | undefined): string {
+  if (fen == null || !Number.isFinite(Number(fen))) return ''
+  const v = Math.round(Number(fen)) / 100
+  return String(v)
+}
+
+/** Helium P1-1：按最大余数法（Hamilton）比例分摊月固定开销，保证四项均 >= 0 且总和恒等于 want */
+function allocateFixedMonthFen(
+  cur: { rent?: number; salary?: number; utility?: number; other?: number },
+  want: number,
+): { rent: number; salary: number; utility: number; other: number } {
+  const safeWant = Math.max(0, Math.round(want))
+  const orig = [
+    Math.max(0, Math.round(Number(cur.rent) || 0)),
+    Math.max(0, Math.round(Number(cur.salary) || 0)),
+    Math.max(0, Math.round(Number(cur.utility) || 0)),
+    Math.max(0, Math.round(Number(cur.other) || 0)),
+  ]
+  const had = orig[0] + orig[1] + orig[2] + orig[3]
+  if (had <= 0) return { rent: safeWant, salary: 0, utility: 0, other: 0 }
+  const floors = orig.map((v) => Math.floor((v * safeWant) / had))
+  const rem = safeWant - (floors[0] + floors[1] + floors[2] + floors[3])
+  const order = orig
+    .map((v, i) => ({ i, v, frac: (v * safeWant) % had }))
+    .filter((x) => x.v > 0)
+    .sort((a, b) => (b.frac - a.frac) || (b.v - a.v) || (a.i - b.i))
+  for (let j = 0; j < rem && j < order.length; j++) {
+    floors[order[j].i] += 1
+  }
+  return { rent: floors[0], salary: floors[1], utility: floors[2], other: floors[3] }
+}
+
+watch(isMoneyMasked, (masked) => {
+  if (masked) {
+    fixedDailyInput.value = ''
+  } else if (data.value && data.value.canSeeBooks && data.value.ledgerModuleOn && !fixedSaving.value) {
+    fixedDailyInput.value = formatFenInput(data.value.fixedDailyFen)
+  }
+})
+
+function formatExpTime(spentAt: number | string | null | undefined, bizDate?: string): string {
+  const multiDay = !!(data.value && data.value.fromDate !== data.value.toDate)
+  const dayPrefix = multiDay && bizDate ? `${bizDate.slice(5)} ` : ''
+  if (!spentAt) return dayPrefix.trim()
+  const d = typeof spentAt === 'number' ? new Date(spentAt) : new Date(String(spentAt).replace(' ', 'T'))
+  if (isNaN(d.getTime())) return dayPrefix.trim()
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${dayPrefix}${hh}:${mm}`
+}
+
+async function saveFixedDailyNow() {
+  if (fixedSaving.value || !data.value || !data.value.canEditFixed || !isTodayView.value) return
+  const raw = fixedDailyInput.value.trim()
+  if (raw === '') {
+    toast('请输入固定开销日摊金额（元）')
+    return
+  }
+  const dailyFen = parseYuanStrictToFen(raw)
+  if (dailyFen == null) {
+    toast('固定开销日摊须为非负数字，最多两位小数')
+    return
+  }
+  // Helium P2-5：锁定当前报表回传的 data.today 月键，避免停留跨 06:00 换月漂移
+  const month = String(data.value.today || effectiveToday.value).slice(0, 7)
+  const mMatch = /^(\d{4})-(\d{2})$/.exec(month)
+  if (!mMatch) {
+    toast('当前营业日异常，请刷新后重试')
+    return
+  }
+  const days = new Date(Number(mMatch[1]), Number(mMatch[2]), 0).getDate()
+  const want = dailyFen * days
+  if (want > 1000000000) {
+    toast('月度固定开销超出系统上限（1000 万元），请核对')
+    return
+  }
+  fixedSaving.value = true
+  try {
+    const cur = await getBizLedgerFixed(month)
+    const alloc = allocateFixedMonthFen(cur, want)
+    await saveBizLedgerFixed({ month, ...alloc })
+    toast(isMoneyMasked.value ? '固定开销日摊已更新' : `固定开销日摊已更新为 ${fmtFen(dailyFen)}/天`)
+    await fetchReport(fromDate.value || undefined, toDate.value || undefined)
+  } catch (e: any) {
+    toast((e && (e.msg || e.message)) || '更新固定开销失败，请重试')
+  } finally {
+    fixedSaving.value = false
+  }
+}
+
+function openAddExpModal() {
+  if (!isTodayView.value || !canAddAnyExpense.value) return
+  expAmtInput.value = ''
+  expNoteInput.value = ''
+  expCat.value = 4
+  expSource.value = canAddCashExpense.value ? 'cash' : 'ledger'
+  expRid.done()
+  addExpOpen.value = true
+}
+
+function closeAddExpModal() {
+  if (addExpSubmitting.value) return
+  addExpOpen.value = false
+  expRid.done()
+}
+
+async function submitAddExp() {
+  if (addExpSubmitting.value) return
+  const raw = expAmtInput.value.trim()
+  const amountFen = parseYuanStrictToFen(raw)
+  if (amountFen == null || amountFen <= 0 || amountFen > 1000000000) {
+    toast('请输入大于 0 的支出金额（最多两位小数）')
+    return
+  }
+  const src = expSource.value === 'ledger' && canAddLedgerExpense.value
+    ? 'ledger'
+    : (canAddCashExpense.value ? 'cash' : 'ledger')
+  const cat = EXP_CATS.some((c) => c.v === expCat.value) ? expCat.value : 4
+  const note = expNoteInput.value.trim().slice(0, 50)
+  const sig = `${src}:${cat}:${amountFen}:${note}`
+  const requestId = expRid.get(sig)
+  addExpSubmitting.value = true
+  try {
+    if (src === 'cash') {
+      await addBizShiftExpense({ amount: amountFen, category: cat, note: note || undefined, requestId })
+    } else {
+      await addBizLedgerExpense({ amount: amountFen, category: cat, note: note || undefined, requestId })
+    }
+    expRid.done()
+    addExpOpen.value = false
+    expAmtInput.value = ''
+    expNoteInput.value = ''
+    const kindLbl = src === 'cash' ? '现金支出' : '零散开销'
+    toast(isMoneyMasked.value ? `已记${kindLbl}` : `已记${kindLbl} ${fmtFen(amountFen)}`)
+    await fetchReport(fromDate.value || undefined, toDate.value || undefined)
+  } catch (e: any) {
+    if (e && e.code === EXPENSE_REQUEST_ID_REUSED_CODE) expRid.done()
+    toast((e && (e.msg || e.message)) || '保存支出失败，请重试')
+  } finally {
+    addExpSubmitting.value = false
+  }
+}
 
 const canContinueMemberUndo = computed(() =>
   me.loaded && !me.readOnly && (me.owner || !!(me.perms && me.perms.canRefund && me.perms.canCash)),
@@ -503,6 +684,9 @@ async function fetchReport(qFrom?: string, qTo?: string) {
     const res = await getBizReport(qFrom || qTo ? { fromDate: qFrom, toDate: qTo } : undefined)
     if (seq !== reqSeq) return
     data.value = res
+    if (res && res.canSeeBooks && res.ledgerModuleOn && !fixedSaving.value) {
+      fixedDailyInput.value = isMoneyMasked.value ? '' : formatFenInput(res.fixedDailyFen)
+    }
     if (res && res.today) {
       todayStr.value = res.today
       noteBizDate(res.today)
@@ -865,6 +1049,105 @@ onShow(() => {
             </view>
           </view>
 
+          <!-- v1.7.0 #7：支出与净结余（优惠模块正下方，随营业日区间动态统计；固定开销日摊与净结余仅店主/账本权限可见） -->
+          <view class="rp-card" data-qa="biz-expense-card">
+            <view class="rp-card-head">
+              <text class="rp-card-t">{{ data.canSeeBooks ? '支出与净结余' : '当期现金支出' }}</text>
+              <text class="rp-card-sub">{{ isTodayView ? '今日营业日' : '随区间动态统计' }}</text>
+            </view>
+
+            <!-- 汇总指标：有账本权限显示总支出与净结余；普通授权员工仅展示当期现金支出 -->
+            <view v-if="data.canSeeBooks" class="rp-snap-grid">
+              <view class="rp-snap-cell">
+                <text class="rp-cell-k">当期总支出</text>
+                <text class="rp-snap-v rp-mono" data-qa="biz-total-expense">{{ money(data.totalExpense || 0) }}</text>
+                <text class="rp-exp-sub rp-mono">
+                  固定 {{ money(data.fixedExpense || 0) }} · 零散 {{ money(data.manualExpense || 0) }}{{ (data.feeExpense || 0) !== 0 ? ' · 手续费 ' + money(data.feeExpense || 0) : '' }}
+                </text>
+              </view>
+              <view class="rp-snap-cell">
+                <text class="rp-cell-k">当期净结余</text>
+                <text
+                  class="rp-snap-v rp-mono"
+                  :class="(data.netBalance || 0) < 0 ? 'rp-val-crimson' : 'rp-val-hi'"
+                  data-qa="biz-net-balance"
+                >{{ money(data.netBalance || 0) }}</text>
+                <text class="rp-exp-sub">营业实收 − 总支出</text>
+              </view>
+            </view>
+            <view v-else class="rp-exp-staff-sum" data-qa="biz-manual-expense">
+              <text class="rp-row-k">当期现金支出合计（{{ data.expenseItemCount || 0 }} 笔）</text>
+              <text class="rp-snap-v rp-mono">{{ money(data.manualExpense || 0) }}</text>
+            </view>
+
+            <!-- 固定开销日摊（仅店主/账本权限可见；今日态店主支持原地编辑） -->
+            <view v-if="data.canSeeBooks && data.ledgerModuleOn" class="rp-exp-fixed" data-qa="biz-fixed-row">
+              <view class="rp-exp-fixed-l">
+                <text class="rp-row-k">{{ isTodayView ? '固定开销日摊（房租/工资等）' : '固定开销区间分摊（房租/工资等）' }}</text>
+                <text v-if="isTodayView && (data.fixedExpense || 0) === 0 && (data.fixedDailyFen || 0) > 0" class="rp-row-d">
+                  已设日摊 {{ money(data.fixedDailyFen) }}/天 · 门店首笔收款后自动按天分摊
+                </text>
+                <text v-else-if="isTodayView && data.canEditFixed" class="rp-row-d">
+                  今日已分摊 {{ money(data.fixedExpense || 0) }} · 修改日摊自动按本月天数同步
+                </text>
+              </view>
+              <view v-if="isTodayView && data.canEditFixed && !isMoneyMasked" class="rp-exp-fixed-edit">
+                <input
+                  type="digit"
+                  :value="fixedDailyInput"
+                  placeholder="元/天"
+                  placeholder-style="color:#6F768A"
+                  class="rp-exp-fixed-in rp-mono"
+                  data-qa="biz-fixed-input"
+                  @input="fixedDailyInput = inputVal($event)"
+                />
+                <view
+                  class="rp-exp-fixed-btn"
+                  :class="fixedSaving ? 'rp-eod-btn-busy' : ''"
+                  data-qa="biz-fixed-save-btn"
+                  @click="saveFixedDailyNow()"
+                >{{ fixedSaving ? '保存…' : '更新' }}</view>
+              </view>
+              <text v-else class="rp-row-v rp-mono" data-qa="biz-fixed-amt">{{ money(data.fixedExpense || 0) }}</text>
+            </view>
+            <view v-else-if="data.canSeeBooks && !data.ledgerModuleOn" class="rp-exp-note">
+              门店未开通记账模块，当前仅统计当班现金支出
+            </view>
+
+            <!-- 当期零散支出明细 -->
+            <view class="rp-sub-box" data-qa="biz-expense-list">
+              <view class="rp-sub-head">
+                <text class="rp-sub-title">{{ data.canSeeBooks ? '当期零散支出明细' : '当期现金支出明细' }}（{{ data.expenseItemCount || 0 }} 笔）</text>
+                <text class="rp-sub-v rp-mono">{{ money(data.manualExpense || 0) }}</text>
+              </view>
+              <view v-if="!expenseItemsList.length" class="rp-exp-empty">当前区间暂无零散支出记录</view>
+              <view v-else class="rp-exp-list">
+                <view v-for="(ex, idx) in expenseItemsList" :key="ex.source + '-' + ex.id + '-' + idx" class="rp-exp-item">
+                  <view class="rp-exp-item-l">
+                    <view class="rp-exp-item-top">
+                      <text class="rp-exp-cat">{{ ex.categoryName }}</text>
+                      <text class="rp-exp-src">{{ ex.source === 'cash' ? '钱箱现金' : '记账零散' }}</text>
+                      <text v-if="ex.note" class="rp-exp-memo">{{ ex.note }}</text>
+                    </view>
+                    <text class="rp-exp-meta rp-mono">{{ ex.spentByName || '员工' }} · {{ formatExpTime(ex.spentAt, ex.bizDate) }}</text>
+                  </view>
+                  <text class="rp-exp-amt rp-mono">{{ money(ex.amount) }}</text>
+                </view>
+                <text v-if="(data.expenseItemCount || 0) > expenseItemsList.length" class="rp-exp-more">
+                  仅展示最近 {{ expenseItemsList.length }} 笔（共 {{ data.expenseItemCount }} 笔）
+                </text>
+              </view>
+            </view>
+
+            <!-- 今日态原地记一笔零散开销 -->
+            <view
+              v-if="isTodayView && canAddAnyExpense"
+              class="rp-exp-add-btn"
+              data-qa="biz-add-expense-btn"
+              @click="openAddExpModal()"
+            >+ 记一笔零散开销</view>
+          </view>
+
           <!-- 实时未结与累计签单 -->
           <view class="rp-card" data-qa="biz-snapshot-card">
             <view class="rp-card-head">
@@ -1172,6 +1455,87 @@ onShow(() => {
         <view class="rp-modal-foot">
           <view class="rp-btn-ghost" @click="closeEodResult(false)">留在报表</view>
           <view class="rp-btn-silver" @click="closeEodResult(true)">返回桌台</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- v1.7.0 #7 暗黑自绘：记一笔零散开销弹窗（支持钱箱现金 / 非钱箱记账双通道，禁 uni.showModal） -->
+    <view v-if="addExpOpen" class="rp-modal-mask" data-qa="biz-add-expense-modal">
+      <view class="rp-modal-bg" @click="closeAddExpModal()"></view>
+      <view class="rp-modal-sheet rp-modal-sheet-compact">
+        <view class="rp-modal-head">
+          <view class="rp-modal-head-l">
+            <text class="rp-modal-title">记一笔零散开销</text>
+            <text class="rp-modal-sub">{{ expSource === 'cash' ? '从钱箱支出的现金开销，自动计入当前营业班盲盘扣减' : '非钱箱途径（微信/转账等）零散开销，计入今日营业支出' }}</text>
+          </view>
+          <view class="rp-modal-close" @click="closeAddExpModal()">✕</view>
+        </view>
+
+        <view class="rp-exp-form">
+          <view v-if="canAddCashExpense && canAddLedgerExpense" class="rp-exp-src-row">
+            <view
+              class="rp-exp-src-pill"
+              :class="expIsCash ? 'rp-pill-on' : ''"
+              data-qa="biz-exp-src-cash"
+              @click="expSource = 'cash'"
+            >钱箱现金支出</view>
+            <view
+              class="rp-exp-src-pill"
+              :class="!expIsCash ? 'rp-pill-on' : ''"
+              data-qa="biz-exp-src-ledger"
+              @click="expSource = 'ledger'"
+            >非钱箱零散开销</view>
+          </view>
+
+          <view class="rp-exp-field">
+            <text class="rp-eod-label">支出金额（元）</text>
+            <input
+              type="digit"
+              :value="expAmtInput"
+              placeholder="输入金额（如 50 或 38.5）"
+              placeholder-style="color:#6F768A"
+              class="rp-eod-input rp-mono"
+              data-qa="biz-exp-amt-input"
+              @input="expAmtInput = inputVal($event)"
+            />
+          </view>
+
+          <view class="rp-exp-field">
+            <text class="rp-eod-label">支出类别</text>
+            <view class="rp-exp-cats">
+              <view
+                v-for="c in EXP_CATS"
+                :key="c.v"
+                class="rp-exp-cat-pill"
+                :class="expCat === c.v ? 'rp-pill-on' : ''"
+                :data-qa="'biz-exp-cat-' + c.v"
+                @click="expCat = c.v"
+              >{{ c.label }}</view>
+            </view>
+          </view>
+
+          <view class="rp-exp-field">
+            <text class="rp-eod-label">支出说明（选填）</text>
+            <input
+              :value="expNoteInput"
+              :maxlength="50"
+              placeholder="花在哪（如 买冰块 / 采购水果）"
+              placeholder-style="color:#6F768A"
+              class="rp-exp-note-in"
+              data-qa="biz-exp-note-input"
+              @input="expNoteInput = inputVal($event)"
+            />
+          </view>
+        </view>
+
+        <view class="rp-modal-foot">
+          <view class="rp-btn-ghost" @click="closeAddExpModal()">取消</view>
+          <view
+            class="rp-btn-silver"
+            :class="addExpSubmitting ? 'rp-eod-btn-busy' : ''"
+            data-qa="biz-exp-submit-btn"
+            @click="submitAddExp()"
+          >{{ addExpSubmitting ? '保存中…' : '保存支出' }}</view>
         </view>
       </view>
     </view>
@@ -1962,5 +2326,203 @@ onShow(() => {
   font-size: 13px;
   font-weight: 600;
   text-align: center;
+}
+.rp-exp-sub {
+  font-size: 10px;
+  color: #7D8498;
+  line-height: 1.35;
+}
+.rp-exp-staff-sum {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rp-exp-fixed {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rp-exp-fixed-l {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rp-exp-fixed-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.rp-exp-fixed-in {
+  width: 82px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: #07070B;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12.5px;
+  color: #F4F6FA;
+  text-align: right;
+  box-sizing: border-box;
+}
+.rp-exp-fixed-btn {
+  padding: 0 11px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(229, 232, 240, 0.14);
+  border: 1px solid rgba(229, 232, 240, 0.28);
+  color: #F4F6FA;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.rp-exp-note {
+  font-size: 11px;
+  color: #7D8498;
+  padding: 2px 2px;
+}
+.rp-exp-empty {
+  padding: 8px 0 2px;
+  font-size: 11.5px;
+  color: #6F768A;
+}
+.rp-exp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 2px;
+}
+.rp-exp-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+.rp-exp-item-l {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rp-exp-item-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.rp-exp-cat {
+  font-size: 12px;
+  font-weight: 500;
+  color: #E5E8F0;
+  flex-shrink: 0;
+}
+.rp-exp-src {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(207, 214, 230, 0.1);
+  color: #9DA4B8;
+  font-size: 9.5px;
+  flex-shrink: 0;
+}
+.rp-exp-memo {
+  font-size: 11.5px;
+  color: #B4BCCF;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.rp-exp-meta {
+  font-size: 10px;
+  color: #6F768A;
+}
+.rp-exp-amt {
+  font-size: 13px;
+  font-weight: 600;
+  color: #F4F6FA;
+  flex-shrink: 0;
+}
+.rp-exp-more {
+  font-size: 10.5px;
+  color: #7D8498;
+  padding-top: 4px;
+}
+.rp-exp-add-btn {
+  width: 100%;
+  padding: 10px 0;
+  border-radius: 999px;
+  background: #E5E8F0;
+  color: #09090D;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+}
+.rp-exp-form {
+  padding: 14px 16px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rp-exp-src-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.rp-exp-src-pill {
+  padding: 8px 0;
+  border-radius: 10px;
+  font-size: 12px;
+  color: #9DA4B8;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+.rp-exp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rp-exp-cats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.rp-exp-cat-pill {
+  padding: 7px 0;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: #9DA4B8;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+.rp-exp-note-in {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: #07070B;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+  color: #F4F6FA;
+  box-sizing: border-box;
 }
 </style>

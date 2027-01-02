@@ -61,8 +61,8 @@ async function onConfirm() {
         <view class="k63-op-head-l">
           <view class="k63-op-back" @click="onBack()">‹</view>
           <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F3F4F8]">{{ tid }} · {{ isOccupied ? '选择复台账单' : '选择反结账账单' }}</view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5">本营业日共 {{ candidates ? candidates.length : 0 }} 张已清台账单{{ isOccupied ? '可复台' : '可反结账' }}</view>
+            <view class="text-sm font-semibold text-[#F3F4F8]">{{ tid }} · 选择复台账单</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">本营业日共 {{ candidates ? candidates.length : 0 }} 张已清台账单可复台</view>
           </view>
         </view>
       </view>
@@ -74,7 +74,7 @@ async function onConfirm() {
         data-qa="reopen-confirm-btn"
         @click="onConfirm()"
       >
-        {{ submitting ? '处理中…' : (isOccupied ? '确认复台' : '确认反结账') }}
+        {{ submitting ? '处理中…' : '确认复台' }}
       </view>
 
       <view v-if="isOccupied" class="k63-void-tip">

@@ -736,8 +736,21 @@ const TABLE_PERM_GROUPS: { title: string; items: TablePermItem[] }[] = [
   },
 ]
 
-// #18d & 1.4.0 #17/#18：严格对齐 v62/workbench/registry.ts 的 8 大模块分类（标注 OWNER-only 高危项）
+// #18d & 1.4.0 #17/#18 & 1.7.0 #8：最上方新增工作台顶部 7 项，下接 8 大模块分类（标注 OWNER-only 高危项）
 const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: string; ownerOnly?: boolean }[] }[] = [
+  {
+    id: 'wb_top',
+    title: '工作台顶部入口',
+    items: [
+      { id: 'wb_approvals', label: '待审批' },
+      { id: 'wb_orders', label: '今日订单' },
+      { id: 'wb_clear', label: '待清台' },
+      { id: 'wb_reservations', label: '今晚预订' },
+      { id: 'shift_close', label: '交班对账' },
+      { id: 'cash_expense', label: '记现金支出' },
+      { id: 'wb_leak_check', label: '经营体检' },
+    ],
+  },
   {
     id: 'goods',
     title: '商品',
@@ -1696,9 +1709,15 @@ function isWbModOn(id: string): boolean {
   return false
 }
 
-const selectedWbModCount = computed<number>(() =>
-  WB_MOD_GROUPS.reduce((sum, wg) => sum + countWbGroupOn(wg.items), 0),
-)
+const selectedWbModCount = computed<number>(() => {
+  const seen = new Set<string>()
+  for (const wg of WB_MOD_GROUPS) {
+    for (const it of wg.items) {
+      if (!it.ownerOnly && isWbModOn(it.id)) seen.add(it.id)
+    }
+  }
+  return seen.size
+})
 
 function countWbGroupOn(items: { id: string; ownerOnly?: boolean }[]): number {
   return items.filter((it) => !it.ownerOnly && isWbModOn(it.id)).length
@@ -1708,9 +1727,22 @@ function countWbGroupAssignable(items: { id: string; ownerOnly?: boolean }[]): n
   return items.filter((it) => !it.ownerOnly).length
 }
 
+function canGrantWbMod(id: string): boolean {
+  if (OWNER_ONLY_WB_SET.has(id)) return false
+  if (me.owner) return true
+  if (me.readOnly) return false
+  const myWb = myWbAllowList()
+  if (myWb !== null) {
+    if (id === 'rpt_goods') return myWb.includes('rpt_goods') || myWb.includes('rpt_sales') || myWb.includes('rpt_output')
+    return myWb.includes(id)
+  }
+  if (id === 'wb_leak_check') return !!me.perms.canSeeSales
+  return true
+}
+
 function setWbGroupAll(items: { id: string; ownerOnly?: boolean }[], on: boolean) {
   if (!roleEditable.value) return
-  const ids = items.filter((x) => !x.ownerOnly).map((x) => x.id)
+  const ids = items.filter((x) => !x.ownerOnly && (!on || canGrantWbMod(x.id))).map((x) => x.id)
   if (on) {
     const goodsTok = goodsModTokenForMe()
     const next = roleForm.ext.workbenchModules.slice()
@@ -2077,8 +2109,17 @@ function toggleWbMod(id: string, label?: string) {
     }
     roleForm.ext.workbenchModules = normalizeWbModsForMe(roleForm.ext.workbenchModules.filter((x) => !drop.has(x)))
   } else {
+    if (!canGrantWbMod(id)) {
+      toast(`当前账号无权授出「${label || id}」`)
+      return
+    }
     const addId = id === 'rpt_goods' ? goodsModTokenForMe() : id
     roleForm.ext.workbenchModules = normalizeWbModsForMe([...roleForm.ext.workbenchModules, addId])
+    if (id === 'shift_close' && !roleForm.canShift) {
+      toast('已勾选「交班对账」，需同步在「桌台 → 结账」开启交班对账权才会生效')
+    } else if (id === 'cash_expense' && !roleForm.canCash) {
+      toast('已勾选「记现金支出」，需同步在「桌台 → 结账」开启经手现金权才会生效')
+    }
   }
 }
 

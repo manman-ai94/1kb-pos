@@ -6,10 +6,11 @@
 // 3. 哪一行"要看"只照下面这六条定，不另设阈值：
 //    退单笔数 > 0；免低消桌数 > 0；赠酒占比不是空且 ≥ 0.8；改收款方式次数 > 0；挂起超 20 分钟条数 > 0；空坐桌数 > 0。
 import { reactive } from 'vue'
+import { view } from '@/utils/session'
 import { getLeakBrief } from '@/api/bar'
 import type { LeakBrief, LeakTodos } from '@/api/bar'
 import { state as coreState, fmt } from '../core'
-import { fail, live, yuan } from './shared'
+import { fail, live, onLeaveLive, onPurgeBossSensitive, yuan } from './shared'
 
 /** 简报存在 state.leakBrief 上（没取到、取失败是 null）。core.ts 的 state 没写这一栏的类型，这里单给它一个 */
 interface RiskState { leakBrief: LeakBrief | null }
@@ -22,22 +23,36 @@ let briefWho = ''
 // 连着取了几次：只认最后一次回来的
 let seq = 0
 
-/** 现在能看的简报：没取到、或者是上一个账号取的，都回 null */
+/** Helium P1-2：公用平板锁屏/切人/退登时立即递增 seq 并清空简报缓存，彻底阻断在途回包回填 */
+export function resetLeakBriefState() {
+  seq++
+  briefWho = ''
+  S.leakBrief = null
+  leakLoad.busy = false
+  leakLoad.failed = false
+}
+onPurgeBossSensitive(resetLeakBriefState)
+onLeaveLive(resetLeakBriefState)
+
+/** 现在能看的简报：公用平板未解锁、没取到、或者是上一个账号取的，都回 null */
 export function leakBriefNow(): LeakBrief | null {
   const b = S.leakBrief
-  return live.on && b && briefWho === live.who ? b : null
+  return live.on && view.ownOrPhone && b && briefWho === live.who ? b : null
 }
 
 /** 取一次经营简报放到 state.leakBrief。取不到：提示后端说的原因，并把这一栏清空 */
 export async function loadLeakBrief(): Promise<LeakBrief | null> {
-  if (!live.on) return null
+  if (!live.on || !view.ownOrPhone) {
+    resetLeakBriefState()
+    return null
+  }
   const mine = ++seq
   const who = live.who
   leakLoad.busy = true
   try {
     const b = await getLeakBrief()
-    // 回来的时候已经又取了一次、或者换了人：这一份不要
-    if (mine !== seq || who !== live.who || !live.on) return leakBriefNow()
+    // 回来的时候已经又取了一次、换了人、或公用平板已切回锁屏态：这一份不要
+    if (mine !== seq || who !== live.who || !live.on || !view.ownOrPhone) return leakBriefNow()
     if (!b || !b.leaks) throw new Error('体检的数没取到，再试一次')
     const noTodos: LeakTodos = { wineWake: null, creditUnpaid: null, unpaidTables: null, shiftsToVerify: null }
     briefWho = who
@@ -45,7 +60,7 @@ export async function loadLeakBrief(): Promise<LeakBrief | null> {
     leakLoad.failed = false
     return S.leakBrief
   } catch (e) {
-    if (mine === seq) {
+    if (mine === seq && view.ownOrPhone) {
       S.leakBrief = null
       leakLoad.failed = true
       fail(e)

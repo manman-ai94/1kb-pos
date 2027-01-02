@@ -2,7 +2,7 @@
 import { reactive } from 'vue'
 import { me } from '@/utils/session'
 import { onSessionCleared } from '@/utils/request'
-import { state, tmp, showToast, closeOverlay } from '../core'
+import { state, tmp, ui, showToast, closeOverlay } from '../core'
 
 // 6.2 接真数据的那一层。原型的界面（views、overlays）只认 core.ts 里 state 的那个形状；
 // 这里把后端的真数据取回来、转成那个形状放进 state，界面一个字不用改。
@@ -53,6 +53,10 @@ export const hm = (ms: number) => hhmm(ms)
 import { resetColdStartLock } from '@/utils/devicePrefs'
 // 原型的演示数据，模块刚装进来时照一份：对照页（pages/demo62）要用它，从真数据页回到对照页时放回去
 export const DEMO = JSON.stringify(state)
+const purgeBossHooks: Array<() => void> = []
+export function onPurgeBossSensitive(fn: () => void) {
+  if (!purgeBossHooks.includes(fn)) purgeBossHooks.push(fn)
+}
 export function purgeBossSensitiveCache() {
   if (!live.on) return
   const s = state as any
@@ -69,6 +73,10 @@ export function purgeBossSensitiveCache() {
   s.commissions = []
   s.creditRepayOpt = null
   s.creditRepayCh = ''
+  s.leakBrief = null
+  const ov: any = (ui as any).overlay
+  if (ov && ov.name === 'LeakCheckSheet') closeOverlay()
+  purgeBossHooks.forEach((fn) => { try { fn() } catch (_) {} })
 }
 const leaveHooks: Array<() => void> = []
 export function onLeaveLive(fn: () => void) {

@@ -827,9 +827,7 @@ export async function openReopenTableModal(tid) {
       }));
   }
   if (!candidates.length) {
-    const srcTbl = (state.tables || []).find(x => x.id === tid);
-    const isOcc = !!(srcTbl && srcTbl.status !== 'empty');
-    showToast(`${tid} 当营业日没有可${isOcc ? '复台' : '反结账'}账单`, true);
+    showToast(`${tid} 当营业日没有可复台账单`, true);
     return;
   }
   openOverlay('ReopenTableModal', { tid, candidates });
@@ -873,7 +871,7 @@ export async function commitReopenTable(candidate, tid) {
   state.activeTableId = targetId;
   state.activeSubBillIdx = 0;
   openOverlay('TableDetailSheet', {});
-  showToast(isBusy ? `原桌已占 · 已反结账至临时桌「${targetId}」` : `${targetId} 反结账成功`);
+  showToast(isBusy ? `原桌已占 · 已复台至临时桌「${targetId}」` : `${targetId} 复台成功`);
 }
 
 export function declineCrossTableGift(itemUid) {
