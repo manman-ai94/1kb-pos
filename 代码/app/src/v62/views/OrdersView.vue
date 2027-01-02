@@ -8,8 +8,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { openOrderDetailModal } from '../logic/orders'
 import { startCheckout } from '../logic/checkout'
+import { openGrouponScanModal } from '../logic/tables'
 import { buildStaffChoices, filterStaffChoices, pinyinInitials, type StaffChoice } from '../logic/staffSearch'
-import { live as liveMode, refreshOrders, refreshOrdersForDate, refreshTables, refreshStaff, startQuickCheckout } from '../live'
+import { live as liveMode, refreshOrders, refreshOrderReportTabs, refreshTables, refreshStaff, startQuickCheckout } from '../live'
 import { me, bizToday } from '@/utils/session'
 
 const hideOrderAmount = computed(() => !!(liveMode.on && me.perms && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
@@ -25,6 +26,8 @@ const fStaff = ref('')
 const fPay = ref('')
 const marketingQuery = ref('')
 const showMarketingDrop = ref(false)
+/** v1.7.0 #2：订单报表三栏（默认选中「订单已收」） */
+const activeTab = ref<'pending' | 'paid' | 'cleared'>('paid')
 /** asc = 按下单顺序正序（先下单在前），desc = 最新下单在前 */
 const sortDir = ref<'asc' | 'desc'>('asc')
 
@@ -48,12 +51,13 @@ const isCustomBizDate = computed<boolean>(() =>
   && fBizDate.value !== yestBizDate.value
   && fBizDate.value !== prev2BizDate.value,
 )
-const histLoading = computed<boolean>(() => !!(isHistoricalDay.value && state.histOrdersLoading))
+const tabLoading = computed<boolean>(() => !!(liveMode.on && state.orderReportTabsLoading))
 watch(currentBizDate, (nextCur, prevCur) => {
   if (!fBizDate.value || fBizDate.value === prevCur) {
     fBizDate.value = nextCur
     state.histOrdersBizDate = ''
     if (liveMode.on) {
+      refreshOrderReportTabs(undefined).catch(() => {})
       refreshOrders().catch(() => {})
     }
   }
@@ -62,15 +66,22 @@ function selectBizDate(dateStr: string) {
   const clean = String(dateStr || '').trim()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return
   const clamped = clean > currentBizDate.value ? currentBizDate.value : (clean < minBizDate.value ? minBizDate.value : clean)
+  const prevDate = fBizDate.value
   fBizDate.value = clamped
   const isToday = clamped === currentBizDate.value
-  if (!isToday && fPay.value === 'unpaid') fPay.value = ''
   if (liveMode.on) {
     if (isToday) {
       state.histOrdersBizDate = ''
+      refreshOrderReportTabs(undefined).catch((e: any) => {
+        fBizDate.value = prevDate
+        showToast((e && (e.msg || e.message)) || '加载订单报表失败，请重试', true)
+      })
       refreshOrders().catch(() => {})
     } else {
-      refreshOrdersForDate(clamped).catch(() => {})
+      refreshOrderReportTabs(clamped).catch((e: any) => {
+        fBizDate.value = prevDate
+        showToast((e && (e.msg || e.message)) || '加载历史营业日订单失败，请重试', true)
+      })
     }
   }
 }
@@ -81,14 +92,13 @@ function onBizDatePickerChange(ev: any) {
 
 const PAY_OPTIONS = [
   { key: '', label: '全部方式' },
-  { key: 'unpaid', label: '待收款' },
   { key: 'wx', label: '微信' },
   { key: 'ali', label: '支付宝' },
   { key: 'cash', label: '现金' },
   { key: 'member', label: '会员卡' },
   { key: 'group', label: '团购' },
   { key: 'voucher', label: '代金券' },
-  { key: 'credit', label: '签单' },
+  { key: 'credit', label: '挂账' },
   { key: 'mix', label: '混合支付' },
 ]
 
@@ -102,56 +112,17 @@ function parseClockOrder(hhmmStr: any): number {
   return hh * 60 + mm
 }
 
-const closedOrders = computed<any[]>(() => (isHistoricalDay.value ? (state.histOrders || []) : (state.orders || [])))
-const validOrders = computed(() => closedOrders.value.filter((o: any) => !o.reversed))
-// 红线：顶部大数字始终保持本班实收总计，绝不混入未结待收款金额，也不因筛选乱跳
-const sum = computed(() => validOrders.value.reduce((s: number, o: any) => s + (o._got != null ? o._got : o.tag === '签单' ? 0 : o.total), 0))
-
-// 1.0.6 #1a：汇总在桌未结清的待收款订单（与已结单统一展示，点击直进结账界面）
-const unpaidOrders = computed<any[]>(() => {
+// v1.7.0 #2：三栏独立数据源（真数据直读后端 /bar/order/report-tabs，演示模式本地等价推导）
+const pendingOrders = computed<any[]>(() => {
+  if (liveMode.on) {
+    return isHistoricalDay.value ? [] : ((state.orderReportTabs && state.orderReportTabs.pendingItems) || [])
+  }
+  if (isHistoricalDay.value) return []
   const out: any[] = []
   ;(state.tables || []).forEach((t: any) => {
     if (!t || !t.id) return
     if (t.status !== 'occupied' && t.status !== 'precheck' && t.status !== 'claim') return
     const subs: any[] = Array.isArray(t.subBills) ? t.subBills : []
-    if (liveMode.on) {
-      const sb = subs[0]
-      if (!sb || sb._settled) return
-      const unpaidYuan = Math.max(0, Number(t._unpaid != null ? t._unpaid : 0))
-      if (!(unpaidYuan > 0) && !t._hasUnpaid) return
-      const payableYuan = Math.max(unpaidYuan, Number(t._payable != null ? t._payable : t._total || 0))
-      const paidYuan = Math.max(0, Number(t._paid || 0))
-      const itemCnt = Number(t._itemCount || 0) || (Array.isArray(sb.items) ? sb.items.filter((i: any) => !i.voided && !i._wine).length : 0)
-      const parentTbl = String(t.parentTableNo || t.id)
-      out.push({
-        id: 'open_' + (t._orderId || sb._orderId || t.id),
-        isUnpaid: true,
-        _tableCardId: t.id,
-        _subBillIdx: 0,
-        _orderId: Number(t._orderId || sb._orderId || 0),
-        _amountMasked: !!(t._amountMasked || sb._amountMasked),
-        table: t.id,
-        parentTable: parentTbl,
-        time: '',
-        openedAt: Number(t._openedAtMs || 0) || parseClockOrder(t.openedAt),
-        openedTime: t.openedAt || '',
-        staff: String(t._openedByName || '').trim(),
-        marketing: String(t._marketingName || '').trim(),
-        tag: t.cashCall ? '待收现金' : (t.pendingVoidCount > 0 ? '待审批' : ''),
-        reversed: false,
-        _got: 0,
-        total: payableYuan,
-        unpaidAmount: unpaidYuan,
-        paidAmount: paidYuan,
-        itemCount: itemCnt,
-        pay: '待收款',
-        channel: 'unpaid',
-        methods: [],
-        lines: [],
-      })
-      return
-    }
-    // 演示模式兜底：支持每张未结搭台子单作为待收款展示
     subs.forEach((sb: any, sbIdx: number) => {
       if (!sb || sb._settled) return
       const active = (sb.items || []).filter((i: any) => !i.gifted && !i.paidOnline && !i.voided && !i._wine)
@@ -175,7 +146,6 @@ const unpaidOrders = computed<any[]>(() => {
         marketing: t.staff && t.staff !== '自来客' ? t.staff : '',
         tag: t.cashCall ? '待收现金' : '',
         reversed: false,
-        _got: 0,
         total: raw,
         unpaidAmount: unpaid,
         paidAmount: paid,
@@ -187,41 +157,72 @@ const unpaidOrders = computed<any[]>(() => {
       })
     })
   })
-  // 1.0.14：合入「仅点单」模式下未付款的吧台直点单（不占物理桌，点击直进结账）
-  if (liveMode.on && Array.isArray(state.quickOpenOrders)) {
-    state.quickOpenOrders.forEach((q: any) => {
-      if (!q || !q.id) return
-      out.push({
-        id: 'quick_' + q.id,
-        isUnpaid: true,
-        _isQuick: true,
-        _orderId: Number(q.id),
-        _amountMasked: !!q._amountMasked,
-        table: q.tableNo || '吧台直点',
-        parentTable: q.tableNo || '吧台直点',
-        time: '',
-        openedAt: Number(q.openedAtMs || 0),
-        openedTime: q.openedTime || '',
-        staff: String(q.staff || '').trim(),
-        marketing: String(q.marketing || '').trim(),
-        tag: q.tag || '吧台直点',
-        reversed: false,
-        _got: 0,
-        total: Number(q.payable != null ? q.payable : (q.total || 0)),
-        unpaidAmount: Number(q.unpaid != null ? q.unpaid : (q.payable || 0)),
-        paidAmount: Number(q.paid || 0),
-        itemCount: Number(q.itemCount || 0),
-        pay: '待收款',
-        channel: 'unpaid',
-        methods: [],
-        lines: [],
-      })
-    })
-  }
   return out
 })
 
-const allOrders = computed<any[]>(() => (isHistoricalDay.value ? closedOrders.value : [...closedOrders.value, ...unpaidOrders.value]))
+const paidOrders = computed<any[]>(() => {
+  if (liveMode.on) {
+    return (state.orderReportTabs && state.orderReportTabs.paidItems) || []
+  }
+  const base = (state.orders || []).map((o: any) => ({
+    ...o,
+    isUnpaid: false,
+    cleared: true,
+    onTable: false,
+    itemCount: (o.lines || []).length,
+    orderBatchCount: 1,
+  }))
+  if (!isHistoricalDay.value) {
+    ;(state.tables || []).forEach((t: any) => {
+      if (!t || !t.id || (t.status !== 'occupied' && t.status !== 'precheck' && t.status !== 'claim' && t.status !== 'pending_clear')) return
+      ;(t.subBills || []).forEach((sb: any, sbIdx: number) => {
+        const isPendingClear = t.status === 'pending_clear' || !!sb._settled
+        const paidItems = (sb.items || []).filter((i: any) => i && (isPendingClear ? (!i.gifted && !i.voided && !i._wine) : (i.paidOnline && !i.voided && !i._wine)))
+        if (!paidItems.length) return
+        const amt = paidItems.reduce((s: number, i: any) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0)
+        base.push({
+          id: 'demo_ontbl_' + t.id + '_' + sbIdx,
+          isUnpaid: false,
+          cleared: false,
+          onTable: true,
+          orderStatus: isPendingClear ? 1 : 0,
+          table: t.id,
+          parentTable: t.id,
+          time: t.openedAt || '',
+          openedAt: parseClockOrder(t.openedAt),
+          openedTime: t.openedAt || '',
+          staff: t.staff || '',
+          marketing: t.staff && t.staff !== '自来客' ? t.staff : '',
+          tag: '在桌已收',
+          reversed: false,
+          total: amt,
+          pay: isPendingClear ? '已结待清' : '扫码已付',
+          channel: 'wx',
+          methods: [1],
+          itemCount: paidItems.reduce((s: number, i: any) => s + (Number(i.qty) || 1), 0),
+          lines: paidItems,
+        })
+      })
+    })
+  }
+  return base
+})
+
+const clearedOrders = computed<any[]>(() => {
+  if (liveMode.on) {
+    return (state.orderReportTabs && state.orderReportTabs.clearedOrders) || []
+  }
+  return (state.orders || []).filter((o: any) => o && o.cleared !== false)
+})
+
+const allOrders = computed<any[]>(() => [...pendingOrders.value, ...paidOrders.value, ...clearedOrders.value])
+const currentTabOrders = computed<any[]>(() =>
+  activeTab.value === 'pending'
+    ? pendingOrders.value
+    : activeTab.value === 'cleared'
+      ? clearedOrders.value
+      : paidOrders.value,
+)
 
 // 1.0.6 #1b：合并门店全部物理桌台 + 订单中出现的桌台，新增桌台无需结过账即可直接筛选
 const tableOptions = computed<string[]>(() => {
@@ -339,8 +340,8 @@ const filteredOrders = computed<any[]>(() => {
   const ft = fTable.value
   const mk = fMarketing.value
   const st = fStaff.value
-  const py = fPay.value
-  const list = allOrders.value.filter((o: any) => {
+  const py = activeTab.value === 'pending' ? '' : fPay.value
+  const list = currentTabOrders.value.filter((o: any) => {
     if (ft) {
       const matchTable = String(o.table || '') === ft || (o.parentTable && String(o.parentTable) === ft)
       if (!matchTable) return false
@@ -351,11 +352,7 @@ const filteredOrders = computed<any[]>(() => {
     }
     if (st && String(o.staff || '') !== st) return false
     if (py) {
-      if (py === 'unpaid') {
-        if (!o.isUnpaid) return false
-      } else if (o.isUnpaid) {
-        return false
-      } else if (py === 'mix') {
+      if (py === 'mix') {
         const isVoucherMix = (Number(o.voucherOff) || 0) > 0 && Array.isArray(o.methods) && o.methods.length > 0
         if (o.channel !== 'mix' && !isVoucherMix) return false
       } else if (py === 'voucher') {
@@ -378,6 +375,16 @@ const filteredOrders = computed<any[]>(() => {
   })
 })
 
+const emptyTabText = computed<string>(() => {
+  if (activeTab.value === 'pending') {
+    return isHistoricalDay.value ? '历史营业日无待收订单' : '当前暂无待收订单'
+  }
+  if (activeTab.value === 'cleared') {
+    return isHistoricalDay.value ? `${fBizDate.value} 营业日暂无已清台订单` : '当前营业日暂无已清台订单'
+  }
+  return isHistoricalDay.value ? `${fBizDate.value} 营业日暂无已收订单` : '当前营业日暂无已收订单'
+})
+
 function resetFilters() {
   const wasHist = isHistoricalDay.value
   fBizDate.value = currentBizDate.value
@@ -389,8 +396,14 @@ function resetFilters() {
   marketingQuery.value = ''
   showMarketingDrop.value = false
   if (wasHist && liveMode.on) {
+    refreshOrderReportTabs(undefined).catch(() => {})
     refreshOrders().catch(() => {})
   }
+}
+
+const TAB_KEYS: ('pending' | 'paid' | 'cleared')[] = ['pending', 'paid', 'cleared']
+function tabCls(idx: number) {
+  return activeTab.value === TAB_KEYS[idx] ? 'ord-seg-item-on' : ''
 }
 
 function toggleSort() {
@@ -402,47 +415,115 @@ function onBackOrders() {
   state.subScreen = null
 }
 
+function findTableSlotForOrder(o: any): { table: any; sbIdx: number } | null {
+  const tables: any[] = Array.isArray(state.tables) ? state.tables : []
+  const oid = Number(o._orderId || 0)
+  if (oid > 0) {
+    for (const tb of tables) {
+      if (!tb || (tb.status !== 'occupied' && tb.status !== 'precheck' && tb.status !== 'claim')) continue
+      const subs: any[] = Array.isArray(tb.subBills) ? tb.subBills : []
+      const hitIdx = subs.findIndex((sb: any) => Number(sb && sb._orderId) === oid)
+      if (hitIdx >= 0) return { table: tb, sbIdx: hitIdx }
+      if (Number(tb._orderId || 0) === oid) return { table: tb, sbIdx: 0 }
+    }
+  }
+  const byId = tables.find((x: any) => x && (x.id === o._tableCardId || x.id === o.table))
+  if (byId && (byId.status === 'occupied' || byId.status === 'precheck' || byId.status === 'claim')) {
+    const sbIdx = Math.min(Math.max(0, Number(o._subBillIdx || 0)), Math.max(0, (byId.subBills || []).length - 1))
+    return { table: byId, sbIdx }
+  }
+  return null
+}
+
 function onTapOrderRow(o: any) {
   if (!o) return
   if (liveMode.on && liveMode.busy) return
-  if (!o.isUnpaid) {
-    openOrderDetailModal(o.id)
-    return
-  }
-  if (o._isQuick && o._orderId) {
-    if (qrOnlyStaff.value || o._amountMasked) {
-      showToast('当前账号仅支持亮码收款，请交吧台处理直点单', true)
+  if (activeTab.value === 'pending' || o.isUnpaid) {
+    if (o._isQuick && o._orderId) {
+      if (qrOnlyStaff.value || o._amountMasked) {
+        showToast('当前账号仅支持亮码收款，请交吧台处理直点单', true)
+        return
+      }
+      tmp.returnToPendingCash = null
+      tmp.returnToWorkClearBoard = null
+      tmp.returnToOrders = true
+      startQuickCheckout(Number(o._orderId), false)
+      return
+    }
+    const slot = findTableSlotForOrder(o)
+    if (!slot) {
+      showToast('该订单状态已变动，已为您刷新', true)
+      if (liveMode.on) {
+        refreshTables().catch(() => {})
+        refreshOrderReportTabs(isHistoricalDay.value ? fBizDate.value : undefined).catch(() => {})
+      }
       return
     }
     tmp.returnToPendingCash = null
     tmp.returnToWorkClearBoard = null
+    state.activeTableId = slot.table.id
+    state.activeSubBillIdx = slot.sbIdx
     tmp.returnToOrders = true
-    startQuickCheckout(Number(o._orderId), false)
-    return
-  }
-  const t = (state.tables || []).find((x: any) => x.id === o._tableCardId)
-  if (!t || (t.status !== 'occupied' && t.status !== 'precheck' && t.status !== 'claim')) {
-    showToast('该订单状态已变动，已为您刷新', true)
-    if (liveMode.on) {
-      refreshTables().catch(() => {})
-      refreshOrders().catch(() => {})
+    const sb = (slot.table.subBills || [])[slot.sbIdx]
+    const bid = Number(o._batchId || 0)
+    if (bid > 0 && sb && Array.isArray(sb.items)) {
+      const batchUnpaidNormal = sb.items
+        .filter((i: any) => Number(i._batchId || 0) === bid && !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i.isGroupPkg)
+        .map((i: any) => i.uid)
+      const batchUnpaidGroupon = sb.items
+        .filter((i: any) => Number(i._batchId || 0) === bid && i.isGroupPkg && !i.paidOnline && !i.voided)
+      const hasOtherBatchUnpaid = sb.items
+        .some((i: any) => Number(i._batchId || 0) !== bid && !i.paidOnline && !i.gifted && !i._wine && !i.voided)
+      // L3 Helium P1-8：纯团购待核销批次直开该批次核券弹窗，避免静默落入整桌合结
+      if (!batchUnpaidNormal.length && batchUnpaidGroupon.length) {
+        tmp.returnToOrders = null
+        openGrouponScanModal(slot.table.id, { targetItem: batchUnpaidGroupon[0], pendingGrouponItems: batchUnpaidGroupon })
+        return
+      }
+      // L3 Carbon P2-2：保留同桌其他轮次团购未核销判据，确保本轮普通酒水直接按轮分账结账
+      if (batchUnpaidNormal.length > 0 && hasOtherBatchUnpaid && !(qrOnlyStaff.value || o._amountMasked)) {
+        startCheckout(batchUnpaidNormal)
+        return
+      }
     }
+    startCheckout()
     return
   }
-  const sbIdx = Math.min(Math.max(0, Number(o._subBillIdx || 0)), Math.max(0, (t.subBills || []).length - 1))
-  tmp.returnToPendingCash = null
-  tmp.returnToWorkClearBoard = null
-  state.activeTableId = t.id
-  state.activeSubBillIdx = sbIdx
-  tmp.returnToOrders = true
-  startCheckout()
+  if (activeTab.value === 'paid') {
+    const wholeOid = o._settleId ? ('s' + o._settleId) : ''
+    if (!o.onTable && wholeOid && (Number(o.orderBatchCount) || 1) <= 1) {
+      const wholeHit = clearedOrders.value.find((x: any) => x.id === wholeOid)
+        || (state.orders || []).find((x: any) => x.id === wholeOid)
+      if (wholeHit) {
+        openOrderDetailModal(wholeOid)
+        return
+      }
+    }
+    if (!liveMode.on && o.onTable) {
+      const slot = findTableSlotForOrder(o)
+      if (slot) {
+        state.subScreen = null
+        state.tab = 'tables'
+        state.activeTableId = slot.table.id
+        state.activeSubBillIdx = slot.sbIdx
+        return
+      }
+    }
+    openOrderDetailModal(o.id, {
+      batchId: o._batchId || null,
+      wholeOrderOid: wholeOid || null,
+    })
+    return
+  }
+  openOrderDetailModal(o.id)
 }
 
 onMounted(() => {
-  // 1.6.0 L3 Carbon P1-3：每次进入订单页默认回到当前营业日，并保持 state.orders 纯净不污染工作台与桌台翻台详情
+  // 1.6.0 L3 Carbon P1-3 & v1.7.0 #2：每次进入订单页默认回到当前营业日，默认停在「订单已收」，不污染 state.orders
   fBizDate.value = currentBizDate.value
   state.histOrdersBizDate = ''
   if (liveMode.on) {
+    refreshOrderReportTabs(undefined).catch(() => {})
     refreshOrders().catch(() => {})
     refreshTables().catch(() => {})
     refreshStaff().catch(() => {})
@@ -452,21 +533,20 @@ onMounted(() => {
 
 <template>
   <view class="flex-1 flex flex-col overflow-hidden fade-in bg-[#09090D]" data-qa="orders-view">
-    <view class="px-5 pt-1 pb-2.5 border-b border-white/[0.06]" style="padding-right:var(--cap-right, 112px)">
-      <view class="flex items-center gap-2.5">
-        <view v-if="state.subScreen === 'orders'" class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" hover-class="k63-press" :hover-stay-time="70" data-qa="orders-back" @click="onBackOrders()">‹</view>
-        <view class="min-w-0">
-          <view class="flex items-baseline flex-wrap gap-2">
-            <text class="font-mono-num text-[24px] font-medium silver-text">{{ hideOrderAmount ? '--' : fmt(sum) }}</text>
-            <text class="text-[11px] text-[#8E93A4] font-mono-num">{{ activeFilterCount > 0 ? '筛选 ' + filteredOrders.length + ' / ' + allOrders.length + ' 笔' : (isHistoricalDay ? fBizDate + ' ' : '本班 ') + validOrders.length + ' 笔实收' }}</text>
-            <text v-if="!isHistoricalDay && unpaidOrders.length > 0" class="ord-top-unpaid font-mono-num" data-qa="orders-unpaid-pill" @click="fPay = fPay === 'unpaid' ? '' : 'unpaid'">待收款 {{ unpaidOrders.length }}</text>
-          </view>
-          <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ isHistoricalDay ? ('历史营业日 ' + fBizDate + ' · 不可反结账/整单退款，点击订单可修改营销与下单人') : (state.shift.name + ' · ' + (liveMode.on ? '大数字仅计已结实收，点待收款直进收款页' : '支持点待收款去结账，或已结单改收款方式/反结账/整单退款')) }}</view>
+    <!-- v1.7.0 #2：顶部精简上移，仅保留返回键与小字当前营业日标签 -->
+    <view class="px-4 pt-1 pb-2 border-b border-white/[0.06] shrink-0" style="padding-right:var(--cap-right, 112px)">
+      <view class="flex items-center justify-between gap-2">
+        <view class="flex items-center gap-2.5 min-w-0">
+          <view v-if="state.subScreen === 'orders'" class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" hover-class="k63-press" :hover-stay-time="70" data-qa="orders-back" @click="onBackOrders()">‹</view>
+          <text class="font-mono-num text-[12px] text-[#CFD6E6] truncate" data-qa="orders-bizdate-label">
+            {{ isHistoricalDay ? ('营业日 ' + fBizDate) : ('当前营业日 ' + currentBizDate) }}
+          </text>
         </view>
+        <view v-if="isHistoricalDay" class="ord-hist-back" data-qa="orders-hist-today" @click="selectBizDate(currentBizDate)">回今日</view>
       </view>
     </view>
 
-    <!-- 1.0.4 #2 & 1.0.6 #1 直接筛选桌台 + 多维筛选（营销下拉检索）与下单时间排序 -->
+    <!-- 1.0.4 #2 & 1.0.6 #1 直接筛选桌台 + 多维筛选 + v1.7.0 #2 三栏切换（订单待收 / 订单已收 / 已清台） -->
     <view class="px-4 py-2 border-b border-white/[0.06] shrink-0 space-y-2">
       <view class="flex items-center gap-2">
         <view
@@ -500,10 +580,40 @@ onMounted(() => {
         </view>
       </scroll-view>
 
-      <!-- 1.6.0 #16/#17：历史营业日提示条（醒目区分当前营业日，一键回今日） -->
+      <!-- v1.7.0 #2：三栏水平标签栏（订单待收 ｜ 订单已收（默认） ｜ 已清台） -->
+      <view class="ord-seg-bar" data-qa="orders-tabs">
+        <view
+          class="ord-seg-item"
+          :class="tabCls(0)"
+          data-qa="orders-tab-pending"
+          @click="activeTab = 'pending'"
+        >
+          <text>订单待收</text>
+          <text v-if="!tabLoading && pendingOrders.length > 0" class="ord-seg-cnt font-mono-num">{{ pendingOrders.length }}</text>
+        </view>
+        <view
+          class="ord-seg-item"
+          :class="tabCls(1)"
+          data-qa="orders-tab-paid"
+          @click="activeTab = 'paid'"
+        >
+          <text>订单已收</text>
+          <text v-if="!tabLoading && paidOrders.length > 0" class="ord-seg-cnt font-mono-num">{{ paidOrders.length }}</text>
+        </view>
+        <view
+          class="ord-seg-item"
+          :class="tabCls(2)"
+          data-qa="orders-tab-cleared"
+          @click="activeTab = 'cleared'"
+        >
+          <text>已清台</text>
+          <text v-if="!tabLoading && clearedOrders.length > 0" class="ord-seg-cnt font-mono-num">{{ clearedOrders.length }}</text>
+        </view>
+      </view>
+
+      <!-- 1.6.0 #16/#17：历史营业日提示条（醒目区分当前营业日） -->
       <view v-if="isHistoricalDay" class="ord-hist-bar" data-qa="orders-hist-banner">
-        <text class="font-mono-num text-[11px] text-[#F4F6FA]">营业日 {{ fBizDate }}（历史单禁反结/禁全退）</text>
-        <view class="ord-hist-back" data-qa="orders-hist-today" @click="selectBizDate(currentBizDate)">回今日</view>
+        <text class="font-mono-num text-[11px] text-[#F4F6FA]">历史营业日 {{ fBizDate }} · 禁反结/禁全退，可改营销与下单人</text>
       </view>
 
       <!-- 展开多维筛选：营业日（最上方） / 桌台 / 支付方式 / 营销（可搜工号姓名首拼下拉） / 下单人 -->
@@ -557,7 +667,7 @@ onMounted(() => {
             </view>
 
             <view class="space-y-1.5">
-              <view class="ord-flbl">支付方式 / 状态</view>
+              <view class="ord-flbl">支付方式{{ activeTab === 'pending' ? '（适用于订单已收 / 已清台）' : '' }}</view>
               <view class="flex flex-wrap gap-1.5">
                 <view
                   v-for="p in PAY_OPTIONS"
@@ -641,48 +751,61 @@ onMounted(() => {
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-4 py-3 space-y-2.5 pb-6">
-        <view v-if="histLoading" class="text-xs text-[#8E95A8] text-center py-6">正在加载 {{ fBizDate }} 营业日订单…</view>
-        <view v-else-if="liveMode.on && liveMode.ready && !allOrders.length" class="text-xs text-[#6A6E80] text-center py-6">{{ isHistoricalDay ? (fBizDate + ' 营业日暂无订单记录') : '这一班还没有订单记录' }}</view>
-        <view v-else-if="!filteredOrders.length" class="text-xs text-[#6A6E80] text-center py-6">当前筛选条件下没有匹配订单</view>
+        <view v-if="tabLoading" class="text-xs text-[#8E95A8] text-center py-6">正在加载 {{ fBizDate }} 营业日订单…</view>
+        <view v-else-if="!currentTabOrders.length" class="text-xs text-[#6A6E80] text-center py-8" data-qa="orders-empty">{{ emptyTabText }}</view>
+        <view v-else-if="!filteredOrders.length" class="text-xs text-[#6A6E80] text-center py-8">当前筛选条件下没有匹配订单</view>
 
         <view
-          v-for="o in (histLoading ? [] : filteredOrders)"
+          v-for="o in (tabLoading ? [] : filteredOrders)"
           :key="o.id"
           class="p-3.5 rounded-2xl card-metal flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-transform"
-          :class="o.isUnpaid ? 'ord-unpaid-card' : ''"
+          :class="o.isUnpaid ? 'ord-pending-card' : ''"
           :data-qa="'order-row-' + o.id"
           @click="onTapOrderRow(o)"
         >
           <view class="flex items-center gap-3 min-w-0 flex-1">
-            <view class="ord-tno-badge" :class="o.isUnpaid ? 'ord-tno-badge-unpaid' : ''">
+            <view class="ord-tno-badge" :class="o.isUnpaid ? 'ord-tno-badge-pending' : ''">
               <text class="font-display ord-tno-txt">{{ o.table }}</text>
             </view>
             <view class="min-w-0 flex-1">
               <view class="flex items-center flex-wrap gap-1.5">
-                <text v-if="o.isUnpaid" class="ord-tag-unpaid">待收款</text>
+                <text v-if="o.isUnpaid" class="ord-tag-red">待收款</text>
                 <text v-else class="text-[11.5px] font-medium" style="color:#DCE1EC;">{{ o.pay }}</text>
                 <text v-if="!o.isUnpaid" class="text-[10.5px] font-mono-num text-[#CFD6E6] underline" data-qa="order-row-no5">单号 {{ o.orderNo5 || String(o._orderId || o.id || '').replace(/\D/g, '').slice(-5).padStart(5, '0') }} ›</text>
+                <text v-if="o._batchNo && (o.isUnpaid || (o.orderBatchCount || 1) > 1)" class="ord-tag-silver font-mono-num">第{{ o._batchNo }}轮</text>
+                <text v-if="!o.isUnpaid && o.onTable" class="ord-tag-silver">在桌已收</text>
+                <text v-if="o.isUnpaid && o.prepayPending" class="ord-tag-silver">先付未出票</text>
                 <text v-if="o.isUnpaid && !(o._isQuick && (qrOnlyStaff || o._amountMasked))" class="ord-go-pay">{{ (qrOnlyStaff || o._amountMasked) ? '去亮码 ›' : '去结账 ›' }}</text>
                 <text v-if="o.reversed" class="ord-tag-red">已全退</text>
                 <text v-else-if="o._refunded > 0" class="ord-tag-red">部分退</text>
-                <text v-if="o.tag" class="ord-tag-silver">{{ o.tag }}</text>
+                <text v-if="o.creditUnpaid" class="ord-tag-red">挂账</text>
+                <text v-else-if="o.tag && o.tag !== '在桌已收' && o.tag !== '在桌已结'" class="ord-tag-silver">{{ o.tag }}</text>
               </view>
               <view class="text-[10.5px] text-[#8E95A8] mt-1 truncate">
                 营销 {{ o.marketing || '自来客' }} · 下单 {{ o.staff || '—' }}
               </view>
               <view class="text-[10px] mt-0.5 font-mono-num" style="color:#6E7588;">
-                {{ o.isUnpaid ? ('下单 ' + (o.openedTime || '—') + ' · 未结清 · ' + (o.itemCount || 0) + ' 项') : ('下单 ' + (o.openedTime || o.time) + ' · 结清 ' + o.time + ' · ' + (o.lines || []).length + ' 项') }}
+                <template v-if="o.isUnpaid">
+                  下单 {{ o.openedTime || '—' }} · 待收 · {{ o.itemCount || (o.lines || []).length || 0 }} 项
+                </template>
+                <template v-else-if="activeTab === 'paid'">
+                  下单 {{ o.openedTime || o.time }} · 收款 {{ o.time }} · {{ o.itemCount || (o.lines || []).length || 0 }} 项{{ o.creditUnpaid ? ' · 不计实收' : '' }}
+                </template>
+                <template v-else>
+                  下单 {{ o.openedTime || o.time }} · 清台 {{ o.time }} · {{ (o.lines || []).length }} 项
+                </template>
               </view>
             </view>
           </view>
           <view class="text-right shrink-0">
             <template v-if="o.isUnpaid">
-              <view class="font-mono-num text-[17px] font-medium" style="color:#FFB76B;">{{ (hideOrderAmount || o._amountMasked) ? '--' : fmt(o.unpaidAmount) }}</view>
-              <view class="text-[10px] font-mono-num" style="color:#D89854;">{{ (hideOrderAmount || o._amountMasked) ? '待收款' : (o.paidAmount > 0 ? ('已付 ' + fmt(o.paidAmount)) : '待收款') }}</view>
+              <view class="font-mono-num text-[17px] font-medium" style="color:#F08093;">{{ (hideOrderAmount || o._amountMasked) ? '--' : fmt(o.unpaidAmount) }}</view>
+              <view class="text-[10px] font-mono-num text-[#9DA4B8]">{{ (hideOrderAmount || o._amountMasked) ? '待收款' : (o.paidAmount > 0 ? ('已付 ' + fmt(o.paidAmount)) : '待收款') }}</view>
             </template>
             <template v-else>
-              <view class="font-mono-num text-[17px] font-medium" :class="o.reversed ? 'line-through text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ hideOrderAmount ? '--' : fmt(o.total) }}</view>
-              <view v-if="!hideOrderAmount && !o.reversed && o._refunded > 0" class="text-[10px] font-mono-num text-[#E06478]">已退 {{ fmt(o._refunded) }}</view>
+              <view class="font-mono-num text-[17px] font-medium" :class="o.reversed ? 'line-through text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ (hideOrderAmount || o._amountMasked || o.amountMasked) ? '--' : fmt(o.total) }}</view>
+              <view v-if="!(hideOrderAmount || o._amountMasked || o.amountMasked) && !o.reversed && o._refunded > 0" class="text-[10px] font-mono-num text-[#E06478]">已退 {{ fmt(o._refunded) }}</view>
+              <view v-else-if="o.creditUnpaid" class="text-[10px] font-mono-num text-[#E06478]">挂账未回</view>
             </template>
           </view>
         </view>
@@ -789,14 +912,38 @@ onMounted(() => {
   color: #757D92;
   letter-spacing: 0.04em;
 }
-.ord-top-unpaid {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(245, 158, 11, 0.16);
-  border: 0.5px solid rgba(245, 158, 11, 0.45);
-  color: #FFB76B;
-  font-size: 10.5px;
+.ord-seg-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+}
+.ord-seg-item {
+  height: 32px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
   font-weight: 500;
+  color: #9DA4B8;
+}
+.ord-seg-item-on {
+  background: rgba(196, 37, 61, 0.24);
+  border: 0.5px solid rgba(224, 100, 120, 0.52);
+  color: #FFF5F7;
+  font-weight: 600;
+}
+.ord-seg-cnt {
+  font-size: 10px;
+  padding: 0.5px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #F4F6FA;
 }
 .ord-tool-btn {
   height: 34px;
@@ -860,9 +1007,9 @@ onMounted(() => {
   font-size: 11px;
   font-weight: 500;
 }
-.ord-unpaid-card {
-  border-color: rgba(245, 158, 11, 0.34);
-  background: linear-gradient(155deg, rgba(245, 158, 11, 0.09) 0%, rgba(16, 16, 22, 0.96) 55%);
+.ord-pending-card {
+  border-color: rgba(224, 100, 120, 0.34);
+  background: linear-gradient(155deg, rgba(196, 37, 61, 0.10) 0%, rgba(16, 16, 22, 0.96) 55%);
 }
 .ord-tno-badge {
   min-width: 54px;
@@ -875,24 +1022,15 @@ onMounted(() => {
   justify-content: center;
   flex-shrink: 0;
 }
-.ord-tno-badge-unpaid {
-  background: linear-gradient(165deg, rgba(245, 158, 11, 0.22) 0%, rgba(245, 158, 11, 0.05) 100%);
-  border-color: rgba(245, 158, 11, 0.44);
+.ord-tno-badge-pending {
+  background: linear-gradient(165deg, rgba(196, 37, 61, 0.24) 0%, rgba(196, 37, 61, 0.06) 100%);
+  border-color: rgba(224, 100, 120, 0.46);
 }
 .ord-tno-txt {
   font-size: 19px;
   font-weight: 700;
   color: #F4F6FA;
   line-height: 1.1;
-}
-.ord-tag-unpaid {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1.5px 7px;
-  border-radius: 6px;
-  background: rgba(245, 158, 11, 0.20);
-  border: 0.5px solid rgba(245, 158, 11, 0.48);
-  color: #FFB76B;
 }
 .ord-go-pay {
   font-size: 10.5px;

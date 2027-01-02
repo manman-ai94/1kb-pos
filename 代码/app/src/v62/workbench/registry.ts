@@ -188,6 +188,10 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   if (live.on && REPORT_SENSITIVE_IDS.has(f.id) && !view.ownOrPhone) {
     return false
   }
+  // v1.7.0 #5 (L3 Carbon P1-5)：无桌直存入口「存酒(wine_vault)」严格要求桌台存酒 + 其他存酒双权，免向默认无权员工露出必报错磁贴
+  if (f.id === 'wine_vault' && live.on && !me.owner && !(me.perms && me.perms.extPerms && me.perms.extPerms.tableWineStore !== false && me.perms.extPerms.tableWineStoreOther === true)) {
+    return false
+  }
   // 1.4.0 #18：职位自定义工作台模块白名单（非店主且显式配置了数组时生效；向下兼容旧 rpt_sales/rpt_output 映射 rpt_goods）
   const wbAllow = live.on && !me.owner && !me.readOnly && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
     ? me.perms.extPerms.workbenchModules

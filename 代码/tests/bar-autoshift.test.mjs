@@ -40,7 +40,7 @@ before(async () => {
   const cat = ok(await post(A, '/bar/category/create', { name: '招牌' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
   cashier = await addStaff(A, '小周', { canVoid: true, canGift: true, discountFloor: 10, canRefund: true, canShift: true })
-  waiter = await addStaff(A, '阿杰', {})
+  waiter = await addStaff(A, '阿杰', { extPerms: { tableWineStoreOther: true } })
 })
 after(async () => { await ctx.cleanup() })
 

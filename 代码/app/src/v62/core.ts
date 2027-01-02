@@ -25,6 +25,8 @@ export const state = reactive({
   menuCatMeta: {},
   orderDraft: [],
   orderingMode: 'order',
+  storeWineScope: 'table',
+  tableStoreItems: null,
   giftProductIds: null,
   giftQuota: null,
   approvalSummary: { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 },
@@ -169,6 +171,9 @@ export const state = reactive({
   histOrders: [],
   histOrdersBizDate: '',
   histOrdersLoading: false,
+  orderReportTabs: { bizDate: '', currentBizDate: '', isCurrentBizDay: true, pendingItems: [], paidItems: [], clearedOrders: [] },
+  orderReportTabsBizDate: '',
+  orderReportTabsLoading: false,
 
   lockers: [
     { slot: 'A01', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '麦卡伦 12 年双桶', remain: 6, expireDays: 42, code: '1KB-8842', cardNo: 'JK884201', takeCode: '668842', pref: '偏爱少糖老冰' },

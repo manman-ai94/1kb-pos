@@ -539,6 +539,7 @@ test('5) L3 红队终审回归：P1-1 存酒快照对称防双扣 + P1-3 CG反�
     canRefund: false, canShift: false, canCash: false,
     canStoreWineDirect: false, canAuditWine: false, canViewAllWine: false,
     canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false,
+    extPerms: { tableWineStoreOther: true },
   }), '建需审存酒岗')
   const staffNeedAudit = await addStaff(A, 'b3wa_' + Date.now().toString().slice(-5), '存酒待审员', posNeedAudit)
   const wBeforeCross = ok(await get(A, '/bar/stock/overview'), '跨班存酒前山崎').items.find((x) => x.productId === prodWhiskyId).qty

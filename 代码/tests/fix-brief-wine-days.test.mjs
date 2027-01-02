@@ -52,7 +52,7 @@ before(async () => {
   tables.push(...ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'W', start: 1, count: 10, seats: 4 }), '建桌台'))
   const cat = ok(await post(A, '/bar/category/create', { name: '威士忌' }), '建分类')
   p.mac = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '麦卡伦 12 年', price: 128000 }), '建商品')
-  jie = await addStaff(A, '阿杰', {})
+  jie = await addStaff(A, '阿杰', { extPerms: { tableWineStoreOther: true } })
   // 这家店的"今天"：结清时自动开的那一班的营业日（在第一张单结清以后取）
 })
 after(async () => { await ctx.cleanup() })

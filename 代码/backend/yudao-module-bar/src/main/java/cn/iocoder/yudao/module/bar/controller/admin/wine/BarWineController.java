@@ -270,7 +270,7 @@ public class BarWineController {
     @Operation(summary = "1.0.1 PM-Bug#1 取酒回存原柜：锁定原存酒记录清空在桌饮用状态，保留原余量（允许按实测调低或换格口），杜绝新增重复存酒与虚增整支")
     public CommonResult<Long> returnLocker(@Valid @RequestBody ReturnLockerVO r) {
         moduleService.require(BarModules.WINE);
-        return success(wineService.returnToLocker(r.getId(), r.getRemain(), r.getLocker(), r.getRequestId()));
+        return success(wineService.returnToLocker(r.getId(), r.getOrderId(), r.getRemain(), r.getLocker(), r.getRequestId()));
     }
 
     @GetMapping("/order-items")
@@ -290,8 +290,31 @@ public class BarWineController {
             pv.setQuantity(p.quantity());
             pv.setStored(p.stored());
             pv.setRefunded(p.refunded());
+            pv.setLeft(p.left());
+            pv.setStoragePolicy(p.storagePolicy());
+            pv.setCategoryId(p.categoryId());
+            pv.setCategoryName(p.categoryName());
+            pv.setUnitName(p.unitName());
+            pv.setPrice(p.price());
             return pv;
         }).toList());
+        vo.setInUseWines(items.inUseWines().stream().map(w -> {
+            InUseWineVO iw = new InUseWineVO();
+            iw.setWineId(w.wineId());
+            iw.setProductId(w.productId());
+            iw.setProductName(w.productName());
+            iw.setSpecText(w.specText());
+            iw.setPicUrl(w.picUrl());
+            iw.setRemain(w.remain());
+            iw.setLocker(w.locker());
+            iw.setCardNo(w.cardNo());
+            iw.setCustomerName(w.customerName());
+            iw.setPhoneTail(w.phoneTail());
+            iw.setStoragePolicy(w.storagePolicy());
+            return iw;
+        }).toList());
+        vo.setCanStoreOther(items.canStoreOther());
+        vo.setHasStorable(items.hasStorable());
         if (items.customer() != null) {
             OrderCustomerVO cv = new OrderCustomerVO();
             cv.setWineId(items.customer().wineId());
@@ -700,8 +723,29 @@ public class BarWineController {
         private String tableNo;
         /** 单上能存的酒：一款酒的一个规格一行（"麦卡伦 12 年 · 单杯"和"整瓶"是两行） */
         private List<OrderProductVO> products;
+        /** v1.7.0 #5：本桌已取酒未归柜（在饮中）酒水，支持原瓶回存 */
+        private List<InUseWineVO> inUseWines;
+        /** v1.7.0 #5：当前操作员是否拥有「其他存酒」权限 */
+        private Boolean canStoreOther;
+        /** v1.7.0 #5：本桌是否存在任意剩余可存酒水或可回存的在饮取酒 */
+        private Boolean hasStorable;
         /** 从这张单存过、还存着的那几瓶里最近的那一瓶的客人；没有（没存过、存过的都取完或作废了）是空 */
         private OrderCustomerVO customer;
+    }
+
+    @Data
+    public static class InUseWineVO {
+        private Long wineId;
+        private Long productId;
+        private String productName;
+        private String specText;
+        private String picUrl;
+        private Integer remain;
+        private String locker;
+        private String cardNo;
+        private String customerName;
+        private String phoneTail;
+        private Integer storagePolicy;
     }
 
     @Data
@@ -723,6 +767,14 @@ public class BarWineController {
          * 商家端还能存 0 瓶、又是退款拿掉的，灰着写"已退款"（不是"已存满"）
          */
         private Integer refunded;
+        /** v1.7.0 #5：本桌该款剩余可存数量 = max(0, quantity - stored) */
+        private Integer left;
+        /** v1.7.0 #5：商品存酒策略（1 仅整支 2 全部可存） */
+        private Integer storagePolicy;
+        private Long categoryId;
+        private String categoryName;
+        private String unitName;
+        private Integer price;
     }
 
     @Data
@@ -838,6 +890,8 @@ public class BarWineController {
     public static class ReturnLockerVO {
         @NotNull(message = "请选要回存的那一瓶酒")
         private Long id;
+        /** v1.7.0 #5 (L3 Helium P1-7)：当前操作桌台订单 ID，无「其他存酒」权限时须与在饮订单一致防跨桌越权 */
+        private Long orderId;
         /** 回存余量（10-100 整十，不能高于原余量；不传则保持原余量不变） */
         private Integer remain;
         /** 回存格口（不传或留空则保持原格口） */

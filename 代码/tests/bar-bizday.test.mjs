@@ -33,7 +33,7 @@ async function setup(owner, modules = []) {
   const cat = ok(await post(owner, '/bar/category/create', { name: '酒水' }), '建分类')
   s.p.gt = ok(await post(owner, '/bar/product/create', { categoryId: cat, name: '金汤力', price: GT }), '建商品')
   s.p.negroni = ok(await post(owner, '/bar/product/create', { categoryId: cat, name: '尼格罗尼', price: NEGRONI }), '建商品')
-  s.jie = await addStaff(owner, '阿杰', {})
+  s.jie = await addStaff(owner, '阿杰', { extPerms: { tableWineStoreOther: true } })
   if (modules.length) await setModules(ctx.root, owner, modules)
   return s
 }

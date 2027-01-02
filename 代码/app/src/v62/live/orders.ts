@@ -505,6 +505,7 @@ export function finishQuickCheckout(msg: string) {
   resetPayState()
   closeOverlay()
   refreshOrders().catch(() => {})
+  refreshOrderReportTabs((state as any).orderReportTabsBizDate || undefined).catch(() => {})
   refreshTables().catch(() => {})
   if (retOrd) {
     ;(state as any).subScreen = 'orders'
@@ -764,6 +765,7 @@ export function leaveLostCheckout() {
   if (retOrd) {
     ;(state as any).subScreen = 'orders'
     refreshOrders().catch(() => {})
+    refreshOrderReportTabs((state as any).orderReportTabsBizDate || undefined).catch(() => {})
     refreshTables().catch(() => {})
     showToast('这张单已在别处结清或变动，已刷新订单列表', true)
     return
@@ -1113,6 +1115,7 @@ export async function afterMoney(tid: string, label: string, amount: number) {
     closeOverlay()
     ;(state as any).subScreen = 'orders'
     refreshOrders().catch(() => {})
+    refreshOrderReportTabs((state as any).orderReportTabsBizDate || undefined).catch(() => {})
     showToast(!autoClear && still && still.status === 'pending_clear'
       ? `${tid} 已付清 ${fmt(amount)} · 客人离开后请手动清台`
       : `${tid} 结清成功 · ${label} ${fmt(amount)}`)
@@ -1187,6 +1190,8 @@ function mapClosedOrders(list: any[], fallbackBizDate = '') {
       orderNo: (r as any).orderNo || '',
       orderNo5: String((r as any).orderNo || r.id || '').replace(/\D/g, '').slice(-5).padStart(5, '0'),
       table: r.tableNo,
+      parentTable: String(r.tableNo || '').replace(/-(拼|复)\d+$/, ''),
+      cleared: r.cleared !== false,
       time: hhmm(r.closedAt),
       openedAt: r.openedAt || r.closedAt || 0,
       openedTime: hhmm(r.openedAt || r.closedAt),
@@ -1243,10 +1248,121 @@ function mapClosedOrders(list: any[], fallbackBizDate = '') {
   })
 }
 
-function findClosedOrderById(oid: string): any {
+function mapReportItem(r: Api.ReportOrderItem, fallbackBizDate = '') {
+  const isPending = r.tab === 'pending'
+  const ms = Array.isArray(r.methods) ? [...r.methods] : []
+  if ((r.creditUnpaid || r.creditRepaid || (r.creditAmount || 0) > 0 || (r.voidedCredit || 0) > 0) && !ms.includes(6)) {
+    ms.push(6)
+  }
+  const mNames = Array.isArray(r.methodNames) ? r.methodNames.filter(Boolean) : []
+  const hasVoucher = (r.voucherOff || 0) > 0 || mNames.includes('代金券')
+  const realNames = mNames.filter((n: any) => n !== '代金券')
+  const payLabel = (() => {
+    if (isPending) return '待收款'
+    if (r.creditUnpaid) return r.paySummary || '挂账'
+    if (r.paySummary) return r.paySummary
+    if (hasVoucher && mNames.length > 0) return mNames.join('+')
+    if (hasVoucher) return '代金券'
+    if (realNames.length > 1 || ms.length > 1) return '混合支付'
+    if (ms[0] === 6) return '挂账'
+    return realNames[0] || LABEL[ms[0]] || '已收'
+  })()
+  const channel = isPending
+    ? 'unpaid'
+    : (realNames.length > 1 || ms.length > 1)
+      ? 'mix'
+      : (ms.length === 0 && hasVoucher)
+        ? 'voucher'
+        : (CH[ms[0]] || '')
+  const lines = Array.isArray(r.lines)
+    ? r.lines.filter((l) => (l.quantity || 0) > 0).map((l) => ({
+        name: l.name,
+        qty: l.quantity,
+        price: l.quantity > 0 ? yuan(l.amount) / l.quantity : yuan(l.amount),
+        recipeText: l.recipeText || '',
+        unitName: l.unitName || '',
+        skuName: l.skuName || '',
+        isCombo: !!l.isCombo,
+        isGroupPkg: !!l.isGroupPkg,
+      }))
+    : []
+  const rawLineSumFen = (r.lines || []).filter((l) => (l.quantity || 0) > 0).reduce((s, l) => s + (l.amount || 0), 0)
+  const isForfeit = r.reserveKind === 2
+  const amountMasked = !!r.amountMasked
+  return {
+    id: r.rowKey,
+    tab: r.tab,
+    isUnpaid: isPending,
+    _orderId: r.orderId,
+    _batchId: r.batchId || null,
+    _batchNo: r.batchNo || null,
+    _settleId: r.settleId || null,
+    _tableId: r.tableId || 0,
+    _isQuick: !!r.quickOrder,
+    _amountMasked: amountMasked,
+    amountMasked,
+    cleared: !!r.cleared,
+    onTable: !!r.onTable,
+    orderStatus: r.orderStatus != null ? Number(r.orderStatus) : 0,
+    orderNo5: r.orderNo5 || String(r.orderId || '').replace(/\D/g, '').slice(-5).padStart(5, '0'),
+    table: r.tableNo,
+    parentTable: String(r.tableNo || '').replace(/-(拼|复)\d+$/, ''),
+    bizDate: r.bizDate || fallbackBizDate || '',
+    isCurrentBizDay: r.isCurrentBizDay !== false,
+    openedAt: r.openedAt || r.paidAt || 0,
+    openedTime: hhmm(r.openedAt || r.paidAt || 0),
+    time: hhmm(r.paidAt || r.openedAt || 0),
+    staffId: r.staffId != null ? Number(r.staffId) : null,
+    marketing: r.staffName || '',
+    openedBy: r.orderedBy != null ? Number(r.orderedBy) : null,
+    staff: r.selfOrder ? '客人扫码' : (r.orderedByName || ''),
+    selfOrder: !!r.selfOrder,
+    itemCount: Number(r.itemCount || lines.length || 0),
+    total: yuan(r.amount || 0),
+    paidAmount: yuan(r.paidAmount || 0),
+    revenueAmount: yuan(r.revenueAmount != null ? r.revenueAmount : (r.paidAmount || 0)),
+    unpaidAmount: yuan(r.unpaidAmount || 0),
+    _refunded: r.reversed ? 0 : yuan(r.refundAmount || 0),
+    creditAmount: yuan(r.creditAmount || 0),
+    creditUnpaid: !!r.creditUnpaid,
+    creditRepaid: !!r.creditRepaid,
+    countedInRevenue: r.countedInRevenue !== false,
+    voucherOff: yuan(r.voucherOff || 0),
+    reversed: !!r.reversed,
+    prepayPending: !!r.prepayPending,
+    cashCall: !!r.cashCall,
+    pendingVoidCount: Number(r.pendingVoidCount || 0),
+    tag: r.tag || (r.creditUnpaid ? '挂账' : (r.creditRepaid ? '挂账已回' : '')),
+    pay: payLabel,
+    realPayLabel: realNames[0] || LABEL[ms[0]] || '',
+    channel,
+    methods: ms,
+    methodNames: mNames,
+    payDetails: Array.isArray(r.payDetails) ? r.payDetails : [],
+    wholeOrderPay: !!r.wholeOrderPay,
+    canEditAttribution: r.canEditAttribution != null ? !!r.canEditAttribution : undefined,
+    orderBatchCount: Number(r.orderBatchCount || 1),
+    lines,
+    // L3 Helium P1-3 / Carbon P0-2：_gap 基于退前实结额（amount + refundAmount），严禁将部分退款重复计为优惠/抹零
+    _gap: (isForfeit || amountMasked || isPending) ? 0 : yuan(rawLineSumFen - ((r.amount || 0) + (r.reversed ? 0 : (r.refundAmount || 0)))),
+    // L3 Helium P0-2：_got 严格取扣除挂账与代金券后的实收净额 revenueAmount/paidAmount
+    _got: (r.reversed || isPending || r.creditUnpaid) ? 0 : yuan(r.revenueAmount != null ? r.revenueAmount : (r.paidAmount != null ? r.paidAmount : Math.max(0, (r.amount || 0) - (r.creditAmount || 0)))),
+  }
+}
+
+export function findClosedOrderById(oid: string): any {
   const cur = (state.orders || []).find((x: any) => x.id === oid)
   if (cur) return cur
-  return (((state as any).histOrders || []) as any[]).find((x: any) => x.id === oid)
+  const hist = (((state as any).histOrders || []) as any[]).find((x: any) => x.id === oid)
+  if (hist) return hist
+  const tabs: any = (state as any).orderReportTabs
+  if (tabs) {
+    const cl = (tabs.clearedOrders || []).find((x: any) => x.id === oid)
+    if (cl) return cl
+    const pd = (tabs.paidItems || []).find((x: any) => x.id === oid)
+    if (pd) return pd
+  }
+  return null
 }
 
 let ordersSeq = 0
@@ -1257,6 +1373,33 @@ export async function refreshOrders() {
   const list = await Api.getClosedOrders(undefined)
   if (seq !== ordersSeq || gen !== sessionGen() || !live.on) return
   state.orders = mapClosedOrders(list, '')
+}
+
+let reportTabsSeq = 0
+/** v1.7.0 #2：订单报表三栏独立拉取（订单待收 / 订单已收 / 已清台），不污染 state.orders */
+export async function refreshOrderReportTabs(date?: string) {
+  const clean = String(date || '').trim()
+  const seq = ++reportTabsSeq
+  const gen = sessionGen()
+  ;(state as any).orderReportTabsBizDate = clean
+  ;(state as any).orderReportTabsLoading = true
+  try {
+    const res = await Api.getOrderReportTabs(clean || undefined)
+    if (seq !== reportTabsSeq || gen !== sessionGen() || !live.on) return
+    const biz = (res && res.bizDate) || clean || ''
+    ;(state as any).orderReportTabs = {
+      bizDate: biz,
+      currentBizDate: (res && res.currentBizDate) || '',
+      isCurrentBizDay: !!(res && res.isCurrentBizDay),
+      pendingItems: ((res && res.pendingItems) || []).map((r) => mapReportItem(r, biz)),
+      paidItems: ((res && res.paidItems) || []).map((r) => mapReportItem(r, biz)),
+      clearedOrders: mapClosedOrders((res && res.clearedOrders) || [], biz),
+    }
+  } finally {
+    if (seq === reportTabsSeq) {
+      ;(state as any).orderReportTabsLoading = false
+    }
+  }
 }
 
 let histOrdersSeq = 0
@@ -1455,9 +1598,11 @@ export async function updateOrderAttributionNow(
   try {
     await Api.updateOrderAttribution({ orderId: Number(o._orderId), ...payload })
     const histDate = String((state as any).histOrdersBizDate || '').trim()
+    const tabDate = String((state as any).orderReportTabsBizDate || '').trim()
     await Promise.all([
       refreshOrders(),
       histDate ? refreshOrdersForDate(histDate) : Promise.resolve(),
+      refreshOrderReportTabs(tabDate || undefined).catch(() => {}),
     ])
     await loadOrderDetailExtra(oid)
     refreshBoard().catch(() => {})
@@ -1476,7 +1621,7 @@ export async function updateOrderAttributionNow(
 
 export const methodRid = ridKeeper()
 export async function changeOrderChannel(oid: string, newCh: string, newLabel: string, payMethodId?: number, paymentId?: number): Promise<boolean> {
-  const o: any = state.orders.find((x: any) => x.id === oid)
+  const o: any = findClosedOrderById(oid)
   if (!o || o.reversed || live.busy) return false
   if (!payMethodId && !paymentId && o.channel === newCh) return false
   live.busy = true
@@ -1506,10 +1651,10 @@ export async function changeOrderChannel(oid: string, newCh: string, newLabel: s
     await Api.changePayMethod(targetPay.id, targetMethod, methodRid.get(), payMethodId)
     methodRid.done()
     await refreshOrders()
-    // 1.6.0 #13：同步刷新订单详情 payDetails 与在桌批次卡，杜绝改方式后详情块残留旧支付方式名
     await Promise.all([
       loadOrderDetailExtra(oid).catch(() => {}),
       refreshTables().catch(() => {}),
+      refreshOrderReportTabs(String((state as any).orderReportTabsBizDate || '').trim() || undefined).catch(() => {}),
     ])
     showToast(`已改为 ${newLabel} · 渠道与现金账同步修正`)
     return true
@@ -1526,7 +1671,7 @@ export async function changeOrderChannel(oid: string, newCh: string, newLabel: s
 }
 
 export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean> {
-  const o: any = state.orders.find((x: any) => x.id === oid)
+  const o: any = findClosedOrderById(oid)
   if (!o || !o._orderId || live.busy) return false
   if (!live.on) {
     showToast('演示模式暂不支持反结账')
@@ -1535,7 +1680,8 @@ export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean>
   live.busy = true
   try {
     const res = await Api.reopenOrderToTable(o._orderId, o._tableId || undefined)
-    await Promise.all([refreshOrders().catch(() => {}), refreshTables()])
+    const tabDate = String((state as any).orderReportTabsBizDate || '').trim()
+    await Promise.all([refreshOrders().catch(() => {}), refreshOrderReportTabs(tabDate || undefined).catch(() => {}), refreshTables()])
     ;(tmp as any)._tdReturnState = null
     closeOverlay()
     state.subScreen = null
@@ -1562,14 +1708,15 @@ export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean>
 
 export const reverseRid = ridKeeper()
 export async function reverseOrderInPlace(oid: string) {
-  const o: any = state.orders.find((x: any) => x.id === oid)
+  const o: any = findClosedOrderById(oid)
   if (!o || o.reversed || live.busy) return
   live.busy = true
   try {
     const back = await Api.refundAll(o._orderId, '整单退款', reverseRid.get())
     reverseRid.done()
     markStale()
-    await refreshOrders()
+    const tabDate = String((state as any).orderReportTabsBizDate || '').trim()
+    await Promise.all([refreshOrders(), refreshOrderReportTabs(tabDate || undefined).catch(() => {})])
     ;(tmp as any)._tdReturnState = null
     closeOverlay()
     showToast(back > 0 ? `已原位冲回 ${fmt(yuan(back))} · 渠道实收已扣减` : '已原位冲回 · 代金券/签单已释放', true)
@@ -1621,6 +1768,7 @@ export async function commitCreditTab(creditStaffUserId: number, signerName: str
     if (retOrd) {
       ;(state as any).subScreen = 'orders'
       refreshOrders().catch(() => {})
+      refreshOrderReportTabs((state as any).orderReportTabsBizDate || undefined).catch(() => {})
     } else if (!autoClear && still && still.status === 'pending_clear') {
       state.subScreen = null
       state.tab = 'tables'
@@ -1690,6 +1838,7 @@ export async function verifyGroupVouchersNow() {
       closeOverlay()
       ;(state as any).subScreen = 'orders'
       refreshOrders().catch(() => {})
+      refreshOrderReportTabs((state as any).orderReportTabsBizDate || undefined).catch(() => {})
       showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`)
     } else if (P.info.status === 1 && wcb && wcb.mode === 'table' && wcb.tid === tid) {
       ;(tmp as any).returnToWorkClearBoard = null
@@ -1729,4 +1878,9 @@ onLeaveLive(() => {
   ;(state as any).histOrdersBizDate = ''
   ;(state as any).histOrders = []
   ;(state as any).histOrdersLoading = false
+  ;(state as any).orderReportTabsBizDate = ''
+  ;(state as any).orderReportTabsLoading = false
+  ;(state as any).orderReportTabs = { bizDate: '', currentBizDate: '', isCurrentBizDay: true, pendingItems: [], paidItems: [], clearedOrders: [] }
+  ;(state as any).tableStoreItems = null
+  ;(state as any).storeWineScope = 'table'
 })

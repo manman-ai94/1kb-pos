@@ -23,7 +23,7 @@ import { openOrderDetailModal } from '../logic/orders'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
 import { live as liveOn, live, memberCanUndo, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders, revokeOnTableCreditNow } from '../live'
-import { checkPrepayCancel, waiveMinSpend } from '@/api/bar'
+import { checkPrepayCancel, getWineOrderItems, waiveMinSpend } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
 import { parseDateMs } from '../logic/couponCombo'
@@ -33,6 +33,21 @@ const tmp = coreTmp as any
 const hideOrderAmt = computed(() => !!(liveOn.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
 const hideTopupAmt = computed(() => !!(liveOn.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideTopupAmount))
 const hideGiftAmt = computed(() => !!(liveOn.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideGiftAmount))
+const canStoreWine = computed(() => !liveOn.on || !!(me.owner || !me.perms || !me.perms.extPerms || me.perms.extPerms.tableWineStore !== false))
+const canStoreOtherWine = computed(() => (liveOn.on
+  ? !!(me.owner || (me.perms && me.perms.extPerms && me.perms.extPerms.tableWineStore !== false && me.perms.extPerms.tableWineStoreOther === true))
+  : state.role === 'boss'))
+const storeOtherConfirmOpen = ref(false)
+const storeLoading = ref(false)
+
+watch(() => [state.activeTableId, state.activeSubBillIdx], () => {
+  storeOtherConfirmOpen.value = false
+})
+
+function confirmEnterOtherStore() {
+  storeOtherConfirmOpen.value = false
+  startOrdering('store', { storeScope: 'other' })
+}
 
 // 1.0.1 PM-Bug#2 + 1.0.4 #1：优先按待收现金返回栈回跳，其次若从「待清台总览」跳转进来则返回待清台总览并自动刷新
 function closeTableDetail() {
@@ -1360,23 +1375,164 @@ function doTopup() {
   openMemberSheet(t.value.id, t.value.staff || state.currentStaff || '')
 }
 
-function doStoreWine() {
-  if (!t.value) return
+function buildDemoTableStoreItems() {
+  const items: any[] = (sb.value && Array.isArray(sb.value.items)) ? sb.value.items : []
+  const menuList: any[] = Array.isArray(state.menu) ? state.menu : []
+  const hasConfiguredStorable = menuList.some((m: any) => m && !m.isGroupPkg && !m.isCombo && (Number(m.storagePolicy) > 0 || m.canStore || m.isBottle))
+  const inUseWines: any[] = []
+  const prodMap = new Map<string, any>()
+  items.filter((i: any) => i && !i.voided && !i._prepayPending && !i.swapDiffPending).forEach((i: any, idx: number) => {
+    if (i._wine) {
+      inUseWines.push({
+        wineId: Number(i._lockerId || (9000 + idx)),
+        productId: Number(i._pid || 0),
+        productName: cleanTakeName(i.name),
+        specText: i._specText || '',
+        remain: i._remain != null ? Number(i._remain) : 100,
+        locker: i._lockerSlot || '',
+        storagePolicy: 2,
+      })
+      return
+    }
+    if (i.isGroupPkg || i.isCombo) return
+    const matched = menuList.find((m: any) => m && !m.isGroupPkg && !m.isCombo && (m.name === i.name || (i._pid && Number(m._id) === Number(i._pid))))
+    const storable = hasConfiguredStorable ? !!(i.isBottle || (matched && (Number(matched.storagePolicy) > 0 || matched.canStore || matched.isBottle))) : true
+    if (!storable) return
+    const pid = Number((matched && matched._id) || i._pid || (1000 + idx))
+    const specTxt = String(i._specText || '').trim()
+    const k = `${pid}|${specTxt}`
+    const qty = Math.max(1, Number(i.qty) || 1)
+    const exist = prodMap.get(k)
+    if (exist) {
+      exist.quantity += qty
+      exist.left += qty
+    } else {
+      prodMap.set(k, {
+        productId: pid,
+        productName: i.name,
+        specText: specTxt || null,
+        quantity: qty,
+        stored: 0,
+        left: qty,
+        storagePolicy: matched && matched.storagePolicy != null ? Number(matched.storagePolicy) : 2,
+        categoryName: (matched && matched.cat) || '本桌可存酒水',
+        price: Math.round((Number(i.price) || 0) * 100),
+      })
+    }
+  })
+  const products = Array.from(prodMap.values())
+  return {
+    orderId: Number((sb.value && sb.value._orderId) || 0),
+    tableNo: t.value ? t.value.id : '',
+    products,
+    inUseWines,
+    customer: null,
+    canStoreOther: canStoreOtherWine.value,
+    hasStorable: products.length > 0 || inUseWines.length > 0,
+  }
+}
+
+async function doStoreWine() {
+  if (!t.value || storeLoading.value) return
   if (liveOn.on && !me.modules.includes('wine')) {
     return showToast('本店未开通存酒模块，无法登记存酒', true)
   }
-  // 0.9.0 #5 未勾选商品直接进入「存酒选品」界面，只展示可存酒商品，选完填客人信息存柜
+  if (!canStoreWine.value) {
+    return showToast('当前职位没有桌台存酒权限', true)
+  }
+  const orderId = Number((sb.value && sb.value._orderId) || (t.value && t.value._orderId) || 0)
+  // v1.7.0 #5：未勾选商品时，拉取本桌实际可存酒水（含已付/后结可存单品、套餐拆解、赠酒、本桌取酒回存，排除未出票先付/不可存/已存满）
   if (!checkedItems.value.length) {
-    startOrdering('store')
+    if (liveOn.on) {
+      if (!orderId) {
+        if (canStoreOtherWine.value) storeOtherConfirmOpen.value = true
+        else showToast('当前桌台没有可存酒水', true)
+        return
+      }
+      storeLoading.value = true
+      try {
+        const data: any = await getWineOrderItems(orderId)
+        state.tableStoreItems = data
+        const hasStorable = data && data.hasStorable != null
+          ? !!data.hasStorable
+          : (((data && data.products) || []).some((p: any) => (p.left != null ? Number(p.left) : (Number(p.quantity || 0) - Number(p.stored || 0))) > 0)
+            || ((data && data.inUseWines) || []).length > 0)
+        const allowOther = data && data.canStoreOther != null ? !!data.canStoreOther : canStoreOtherWine.value
+        if (!hasStorable) {
+          if (allowOther) {
+            storeOtherConfirmOpen.value = true
+          } else {
+            showToast('当前桌台没有可存酒水', true)
+          }
+          return
+        }
+        startOrdering('store', { storeScope: 'table' })
+      } catch (e: any) {
+        showToast((e && (e.msg || e.message)) || '加载本桌可存酒水失败', true)
+      } finally {
+        storeLoading.value = false
+      }
+      return
+    }
+    const demoBox = buildDemoTableStoreItems()
+    state.tableStoreItems = demoBox
+    if (!demoBox.hasStorable) {
+      if (canStoreOtherWine.value) storeOtherConfirmOpen.value = true
+      else showToast('当前桌台没有可存酒水', true)
+      return
+    }
+    startOrdering('store', { storeScope: 'table' })
     return
   }
-  // #11 存酒多选 + 套餐拆解 + 0.9.11 #5 取酒回存（上限 ≤ 当次取出量）
+  // #11 存酒多选 + 套餐拆解 + 0.9.11 #5 取酒回存 + v1.7.0 #5 严格排除未出票先付/不可存并按后端剩余可存量封顶
   const menuList: any[] = Array.isArray(state.menu) ? state.menu : []
   const menuById = new Map<number, any>()
-  menuList.forEach((m: any) => { if (m && !m.isGroupPkg && m._id) menuById.set(Number(m._id), m) })
+  let hasConfiguredStorable = false
+  menuList.forEach((m: any) => {
+    if (m && !m.isGroupPkg && m._id) menuById.set(Number(m._id), m)
+    if (m && !m.isGroupPkg && !m.isCombo && (Number(m.storagePolicy) > 0 || m.canStore)) hasConfiguredStorable = true
+  })
+  const isMenuStorable = (m: any, skuId?: any, unitRatio?: any) => {
+    if (!hasConfiguredStorable) return true
+    if (!m || !(Number(m.storagePolicy) > 0 || m.canStore)) return false
+    // L3 Carbon P0-1：仅整支可存(storagePolicy=1)商品须核验下单 SKU.isWholeBottle，散杯不可兑存整支
+    if (Number(m.storagePolicy) === 1 && skuId && Array.isArray(m._skus) && m._skus.length) {
+      const sk = m._skus.find((x: any) => Number(x.id) === Number(skuId))
+      if (sk) return !!sk.isWholeBottle || Number(sk.unitRatio) > 1 || Number(unitRatio) > 1
+    }
+    return true
+  }
+
+  let serverOrderItems: any = null
+  if (liveOn.on && orderId > 0) {
+    storeLoading.value = true
+    try {
+      serverOrderItems = await getWineOrderItems(orderId)
+      state.tableStoreItems = serverOrderItems
+    } catch (e: any) {
+      showToast((e && (e.msg || e.message)) || '加载本桌可存酒水失败', true)
+      return
+    } finally {
+      storeLoading.value = false
+    }
+  }
+  const serverLeftMap = new Map<string, number>()
+  const serverProdPolicy = new Map<number, number>()
+  if (serverOrderItems && Array.isArray(serverOrderItems.products)) {
+    serverOrderItems.products.forEach((p: any) => {
+      const pid = Number(p.productId || 0)
+      const spec = String(p.specText || '').trim()
+      const left = p.left != null ? Number(p.left) : Math.max(0, Number(p.quantity || 0) - Number(p.stored || 0))
+      if (pid > 0) {
+        serverLeftMap.set(`${pid}|${spec}`, (serverLeftMap.get(`${pid}|${spec}`) || 0) + Math.max(0, left))
+        if (p.storagePolicy != null) serverProdPolicy.set(pid, Number(p.storagePolicy))
+      }
+    })
+  }
   const pickedList: any[] = []
+  let skippedUnstorable = false
   checkedItems.value
-    .filter((i: any) => !i.voided)
+    .filter((i: any) => !i.voided && !i._prepayPending && !i.swapDiffPending)
     .forEach((i: any) => {
       if (i._wine) {
         const cleanName = cleanTakeName(i.name)
@@ -1408,41 +1564,75 @@ function doStoreWine() {
           })).filter((c: any) => c.name)
         }
         if (children.length) {
-          // 优先过滤出已开启可存酒的套餐子单品；店内套餐若无任何可存酒单品直接友好提醒，防把不可存父壳塞进存酒弹窗
           const storable = children.filter((c: any) => {
             const m = c.productId ? menuById.get(Number(c.productId)) : menuList.find((x: any) => !x.isGroupPkg && !x.isCombo && x.name === c.name)
-            return m && m.canStore
+            return isMenuStorable(m, c.skuId, c.unitRatio)
           })
-          if (i.isCombo && !storable.length) {
-            showToast('「' + i.name + '」内不含可存酒单品', true)
+          if (!storable.length) {
+            skippedUnstorable = true
             return
           }
-          const finalChildren = storable.length ? storable : children
-          finalChildren.forEach((c: any) => {
+          storable.forEach((c: any) => {
             const cRatio = Math.max(1, Number(c.unitRatio) || 1)
+            const pid = c.productId ? Number(c.productId) : 0
+            const spec = String(c.specText || '').trim()
+            let want = Math.min(99, Math.max(1, Number(c.qty) || 1) * cRatio)
+            let maxQty = want
+            if (serverOrderItems && pid > 0) {
+              const rem = serverLeftMap.get(`${pid}|${spec}`) ?? 0
+              if (rem <= 0) { skippedUnstorable = true; return }
+              maxQty = rem
+              want = Math.min(want, rem)
+              serverLeftMap.set(`${pid}|${spec}`, Math.max(0, rem - want))
+            }
+            const m = pid ? menuById.get(pid) : null
             pickedList.push({
-              productId: c.productId || undefined,
+              productId: pid || undefined,
               name: c.name,
-              qty: Math.min(99, Math.max(1, Number(c.qty) || 1) * cRatio),
-              specText: c.specText || undefined,
+              qty: want,
+              maxQty,
+              specText: spec || undefined,
               fromOrder: true,
+              storagePolicy: serverProdPolicy.get(pid) ?? (m && m.storagePolicy != null ? Number(m.storagePolicy) : undefined),
             })
           })
           return
         }
-        showToast('「' + i.name + '」未配置套餐内酒水明细，请在存酒单中手动选酒', true)
+        skippedUnstorable = true
+        return
+      }
+      const matched = i._pid ? menuById.get(Number(i._pid)) : menuList.find((x: any) => !x.isGroupPkg && !x.isCombo && x.name === i.name)
+      if (!isMenuStorable(matched, i._skuId, i._unitRatio)) {
+        skippedUnstorable = true
         return
       }
       const itemRatio = Math.max(1, Number(i._unitRatio) || 1)
+      const pid = Number(i._pid || (matched && matched._id) || 0)
+      const spec = String(i._specText || '').trim()
+      let want = Math.min(99, Math.max(1, Number(i.qty) || 1) * itemRatio)
+      let maxQty = want
+      if (serverOrderItems && pid > 0) {
+        const rem = serverLeftMap.get(`${pid}|${spec}`) ?? 0
+        if (rem <= 0) { skippedUnstorable = true; return }
+        maxQty = rem
+        want = Math.min(want, rem)
+        serverLeftMap.set(`${pid}|${spec}`, Math.max(0, rem - want))
+      }
       pickedList.push({
-        productId: i._pid || undefined,
+        productId: pid || undefined,
         name: i.name,
-        qty: Math.min(99, Math.max(1, Number(i.qty) || 1) * itemRatio),
-        specText: i._specText || undefined,
+        qty: want,
+        maxQty,
+        specText: spec || undefined,
         fromOrder: true,
+        storagePolicy: serverProdPolicy.get(pid) ?? (matched && matched.storagePolicy != null ? Number(matched.storagePolicy) : undefined),
       })
     })
-  quickBottleCheckInFromTable(t.value.id, pickedList.length ? pickedList : undefined)
+  if (!pickedList.length) {
+    showToast(skippedUnstorable ? '所选商品不可存酒或已存满' : '所选商品暂不可存酒（未出票先付或不可存）', true)
+    return
+  }
+  quickBottleCheckInFromTable(t.value.id, pickedList)
 }
 
 function doTakeWine() {
@@ -2721,6 +2911,21 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view class="grid grid-cols-2 gap-2 pt-1">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!revokeCreditBusy && (revokeCreditConfirmOpen = false)">取消</view>
           <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" :class="revokeCreditBusy ? 'opacity-50' : ''" data-qa="td-revoke-credit-confirm" @click="doRevokeOnTableCredit()">{{ revokeCreditBusy ? '撤销中…' : '确认撤销' }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- v1.7.0 #5：本桌无可存酒水时，具备「其他存酒」权限弹出自绘暗黑确认框（禁 uni.showModal） -->
+    <view v-if="storeOtherConfirmOpen" class="k63-cfm-mask" data-qa="td-store-other-confirm">
+      <view class="absolute inset-0 bg-black/80" @click="storeOtherConfirmOpen = false"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F4F6FA]">当前桌台暂无可存酒水</view>
+        <view class="text-xs text-[#CFD6E6] leading-relaxed">
+          当前桌台暂无可存酒水，是否进入其他存酒？
+        </view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="td-store-other-cancel" @click="storeOtherConfirmOpen = false">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="td-store-other-ok" @click="confirmEnterOtherStore()">其他存酒</view>
         </view>
       </view>
     </view>

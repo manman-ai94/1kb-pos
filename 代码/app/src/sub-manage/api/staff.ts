@@ -25,6 +25,7 @@ export interface ExtPermsDTO {
   tableVerifyCoupon?: boolean
   tableTopup?: boolean
   tableWineStore?: boolean
+  tableWineStoreOther?: boolean
   tableWineTake?: boolean
   tableCheckout?: boolean
   tableOps?: boolean

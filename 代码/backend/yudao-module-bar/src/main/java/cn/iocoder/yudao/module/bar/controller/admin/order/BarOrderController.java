@@ -671,6 +671,883 @@ public class BarOrderController {
     @Operation(summary = "某个营业日的订单：一行是一次结清或一次反结账，晚的在前。不填日期是当前营业日，支持回溯最多 90 天")
     public CommonResult<List<ClosedOrderRespVO>> closedList(@RequestParam(value = "date", required = false) String date) {
         LocalDate day = orderService.requireClosedListDay(date);
+        BarPermService.Perms cpClosed = permService.current();
+        boolean maskClosedAmt = !cpClosed.isOwner() && cpClosed.getExtPerms() != null
+                && Boolean.TRUE.equals(cpClosed.getExtPerms().getHideOrderAmount());
+        return success(buildClosedOrderList(day, maskClosedAmt));
+    }
+
+    @GetMapping("/report-tabs")
+    @Operation(summary = "v1.7.0 #2 订单报表三栏（订单待收 / 订单已收 / 已清台）：支持按营业日回溯最多 90 天，严格区分未清台已结批次与已清台整单并隔离未回款挂账")
+    public CommonResult<OrderReportTabsRespVO> reportTabs(@RequestParam(value = "date", required = false) String date) {
+        LocalDate day = orderService.requireClosedListDay(date);
+        LocalDate currentBizDate = orderService.currentBizDate();
+        boolean isCurrentBizDay = currentBizDate != null && day.equals(currentBizDate);
+        if (isCurrentBizDay && !permService.visiting()) {
+            orderService.sweepExpiredPrepayForCurrentTenant();
+        }
+        BarPermService.Perms curP = permService.current();
+        BarPermService.ExtPerms extP = curP.getExtPerms();
+        boolean maskOrdAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideOrderAmount());
+        boolean maskCardAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideTableCardAmount());
+        boolean maskPendingAmt = maskOrdAmt || maskCardAmt;
+
+        // 1) 读取所选营业日有效结清记录（先取未脱敏整数分供批次拆分核算，最终统一脱敏）
+        List<ClosedOrderRespVO> rawClosed = buildClosedOrderList(day, false);
+        List<ClosedOrderRespVO> effectiveSettles = rawClosed.stream()
+                .filter(c -> "settle".equals(c.getKind()) && !Boolean.TRUE.equals(c.getReopened()))
+                .toList();
+        List<ClosedOrderRespVO> clearedOrders = new ArrayList<>();
+        Set<Long> settledOrderIds = new LinkedHashSet<>();
+        for (ClosedOrderRespVO c : effectiveSettles) {
+            if (c.getId() != null) {
+                settledOrderIds.add(c.getId());
+            }
+            if (Boolean.TRUE.equals(c.getCleared())) {
+                clearedOrders.add(c);
+            }
+        }
+
+        // 2) 读取当前进行中订单（含占桌与吧台直点），用于「订单待收」（仅当营业日）与「订单已收」在桌未清台已付批次
+        List<BarOrderDO> openOrders = orderService.getTableOrderList().stream()
+                .filter(o -> o != null && Objects.equals(o.getStatus(), BarOrderDO.STATUS_OPEN))
+                .toList();
+        Set<Long> allOrderIds = new LinkedHashSet<>(settledOrderIds);
+        Map<Long, BarOrderDO> allOrderMap = new HashMap<>(orderService.getOrderMap(settledOrderIds));
+        List<Long> openOrderIds = new ArrayList<>();
+        for (BarOrderDO o : openOrders) {
+            if (o.getId() != null) {
+                allOrderIds.add(o.getId());
+                allOrderMap.putIfAbsent(o.getId(), o);
+                openOrderIds.add(o.getId());
+            }
+        }
+
+        Map<Long, String> names = new HashMap<>();
+        List<BarOrderBatchDO> rawBatches = allOrderIds.isEmpty() ? List.of() : orderService.getBatchList(allOrderIds);
+        Map<Long, BarOrderBatchDO> rawBatchById = new HashMap<>();
+        for (BarOrderBatchDO rb : rawBatches) {
+            if (rb != null && rb.getId() != null) {
+                rawBatchById.put(rb.getId(), rb);
+            }
+        }
+        OrderPayContext payCtx = loadOrderPayContext(allOrderIds, null);
+        List<BatchRespVO> batchVOs = rawBatches.isEmpty() ? List.of() : toBatchVOs(rawBatches, allOrderMap, names, payCtx);
+        Map<Long, List<BatchRespVO>> batchesByOrder = batchVOs.stream()
+                .collect(Collectors.groupingBy(BatchRespVO::getOrderId));
+
+        // 3) 栏 1：订单待收（仅当前营业日返回；历史营业日恒为空态）
+        List<ReportOrderItemVO> pendingItems = new ArrayList<>();
+        if (isCurrentBizDay && !openOrders.isEmpty()) {
+            Set<Long> cashCalled = new HashSet<>(cashCallService.calledOrderIds());
+            Map<Long, Integer> pendingVoids = voidApprovalService.pendingCounts(openOrderIds);
+            for (BarOrderDO ord : openOrders) {
+                BarPayService.Quote q = payService.quote(ord);
+                int remaining = Math.max(0, q.getRemaining());
+                if (remaining <= 0) {
+                    continue;
+                }
+                List<BatchRespVO> obList = batchesByOrder.getOrDefault(ord.getId(), List.of());
+                List<BatchRespVO> unpaidBatches = obList.stream()
+                        .filter(b -> !Boolean.TRUE.equals(b.getPrepayCanceled()) && b.getUnpaidAmount() != null && b.getUnpaidAmount() > 0)
+                        .toList();
+                int activeBatchCount = (int) obList.stream().filter(b -> !Boolean.TRUE.equals(b.getPrepayCanceled())).count();
+                String ordNo5 = String.format("%05d", ord.getId() % 100000);
+                boolean isCashCall = cashCalled.contains(ord.getId());
+                int pvCnt = pendingVoids.getOrDefault(ord.getId(), 0);
+                String staffNm = ord.getStaffId() == null ? "" : userName(ord.getStaffId(), names);
+                if (!unpaidBatches.isEmpty()) {
+                    Set<Long> unpaidBatchIdSet = new LinkedHashSet<>();
+                    Map<Long, Long> weightMap = new HashMap<>();
+                    for (BatchRespVO ub : unpaidBatches) {
+                        unpaidBatchIdSet.add(ub.getId());
+                        weightMap.put(ub.getId(), Math.max(1L, ub.getUnpaidAmount() == null ? 1L : ub.getUnpaidAmount()));
+                    }
+                    // L3 Helium NEW-P1-1：遍历整单全部有效批次 obList 扣除已归属各轮（含已付清批次）的非券实收，防将他轮已付额串加到未付轮
+                    int sumDirectPaid = 0;
+                    for (BatchRespVO ob : obList) {
+                        if (Boolean.TRUE.equals(ob.getPrepayCanceled())) {
+                            continue;
+                        }
+                        int bp = ob.getPaidAmount() == null ? 0 : Math.max(0, ob.getPaidAmount());
+                        int bv = ob.getPayDetails() == null ? 0 : ob.getPayDetails().stream()
+                                .filter(pd -> pd != null && Boolean.TRUE.equals(pd.getVoucher()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        sumDirectPaid += Math.max(0, bp - bv);
+                    }
+                    int extraWholePaid = Math.max(0, q.getPaid() - sumDirectPaid);
+                    for (BatchRespVO ub : unpaidBatches) {
+                        int allocUnpaid = unpaidBatches.size() == 1
+                                ? remaining
+                                : allocateFenByWeight(remaining, unpaidBatchIdSet, weightMap, ub.getId());
+                        if (allocUnpaid <= 0) {
+                            continue;
+                        }
+                        int allocWholePaid = extraWholePaid > 0
+                                ? (unpaidBatches.size() == 1 ? extraWholePaid : allocateFenByWeight(extraWholePaid, unpaidBatchIdSet, weightMap, ub.getId()))
+                                : 0;
+                        ReportOrderItemVO row = new ReportOrderItemVO();
+                        row.setRowKey("p_o" + ord.getId() + "_b" + ub.getId());
+                        row.setTab("pending");
+                        row.setOrderId(ord.getId());
+                        row.setBatchId(ub.getId());
+                        row.setBatchNo(ub.getBatchNo());
+                        row.setSettleId(null);
+                        row.setTableId(ord.getTableId());
+                        row.setTableNo(ord.getTableNo());
+                        row.setQuickOrder(ord.isQuickOrder());
+                        row.setCleared(false);
+                        row.setOnTable(ord.getOpenKey() != null);
+                        row.setOrderStatus(ord.getStatus());
+                        row.setOrderNo5(ordNo5);
+                        row.setBizDate(day.toString());
+                        row.setIsCurrentBizDay(true);
+                        row.setOpenedAt(ub.getOrderedAt() != null ? ub.getOrderedAt() : (ord.getOpenedAt() != null ? ord.getOpenedAt() : ord.getCreateTime()));
+                        row.setPaidAt(null);
+                        row.setStaffId(ord.getStaffId());
+                        row.setStaffName(staffNm);
+                        row.setOrderedBy(ub.getOrderedBy());
+                        row.setOrderedByName(Boolean.TRUE.equals(ub.getSelfOrder()) ? "客人扫码" : ub.getOrderedByName());
+                        row.setSelfOrder(Boolean.TRUE.equals(ub.getSelfOrder()));
+                        List<ClosedLine> uLines = extractBatchLines(ub, false);
+                        row.setLines(uLines);
+                        row.setItemCount(uLines.stream().mapToInt(l -> l.getQuantity() == null ? 0 : l.getQuantity()).sum());
+                        row.setAmount(allocUnpaid);
+                        row.setUnpaidAmount(allocUnpaid);
+                        row.setPaidAmount(Math.max(0, (ub.getPaidAmount() == null ? 0 : ub.getPaidAmount()) + allocWholePaid));
+                        row.setRevenueAmount(0);
+                        row.setRefundAmount(0);
+                        row.setCreditAmount(0);
+                        row.setVoidedCredit(0);
+                        row.setCreditUnpaid(false);
+                        row.setCreditRepaid(false);
+                        row.setCountedInRevenue(false);
+                        row.setVoucherOff(0);
+                        row.setReversed(false);
+                        row.setPrepayPending(Boolean.TRUE.equals(ub.getPrepayPending()));
+                        row.setCashCall(isCashCall);
+                        row.setPendingVoidCount(pvCnt);
+                        row.setReserveKind(ord.getReserveKind() == null ? 0 : ord.getReserveKind());
+                        String tg = ord.isQuickOrder() ? "吧台直点"
+                                : (isCashCall ? "待收现金"
+                                : (pvCnt > 0 ? "待审批"
+                                : (Boolean.TRUE.equals(ub.getPrepayPending()) ? "待付款" : "")));
+                        row.setTag(tg);
+                        row.setMethods(List.of());
+                        row.setMethodNames(List.of());
+                        row.setPaySummary("待收款");
+                        row.setPayDetails(List.of());
+                        row.setWholeOrderPay(false);
+                        row.setCanEditAttribution(false);
+                        row.setOrderBatchCount(activeBatchCount);
+                        row.setAmountMasked(false);
+                        pendingItems.add(row);
+                    }
+                } else {
+                    // 仅剩低消补差等整单级待收款项
+                    ReportOrderItemVO row = new ReportOrderItemVO();
+                    row.setRowKey("p_o" + ord.getId());
+                    row.setTab("pending");
+                    row.setOrderId(ord.getId());
+                    row.setBatchId(null);
+                    row.setBatchNo(null);
+                    row.setSettleId(null);
+                    row.setTableId(ord.getTableId());
+                    row.setTableNo(ord.getTableNo());
+                    row.setQuickOrder(ord.isQuickOrder());
+                    row.setCleared(false);
+                    row.setOnTable(ord.getOpenKey() != null);
+                    row.setOrderStatus(ord.getStatus());
+                    row.setOrderNo5(ordNo5);
+                    row.setBizDate(day.toString());
+                    row.setIsCurrentBizDay(true);
+                    row.setOpenedAt(ord.getOpenedAt() != null ? ord.getOpenedAt() : ord.getCreateTime());
+                    row.setPaidAt(null);
+                    row.setStaffId(ord.getStaffId());
+                    row.setStaffName(staffNm);
+                    row.setOrderedBy(ord.getOpenedBy());
+                    row.setOrderedByName(userName(ord.getOpenedBy(), names));
+                    row.setSelfOrder(false);
+                    row.setLines(List.of());
+                    row.setItemCount(0);
+                    row.setAmount(remaining);
+                    row.setUnpaidAmount(remaining);
+                    row.setPaidAmount(Math.max(0, q.getPaid()));
+                    row.setRevenueAmount(0);
+                    row.setRefundAmount(0);
+                    row.setCreditAmount(0);
+                    row.setVoidedCredit(0);
+                    row.setCreditUnpaid(false);
+                    row.setCreditRepaid(false);
+                    row.setCountedInRevenue(false);
+                    row.setVoucherOff(0);
+                    row.setReversed(false);
+                    row.setPrepayPending(false);
+                    row.setCashCall(isCashCall);
+                    row.setPendingVoidCount(pvCnt);
+                    row.setReserveKind(ord.getReserveKind() == null ? 0 : ord.getReserveKind());
+                    row.setTag(q.getMinDiff() > 0 ? "低消补差" : (ord.isQuickOrder() ? "吧台直点" : (isCashCall ? "待收现金" : "")));
+                    row.setMethods(List.of());
+                    row.setMethodNames(List.of());
+                    row.setPaySummary("待收款");
+                    row.setPayDetails(List.of());
+                    row.setWholeOrderPay(false);
+                    row.setCanEditAttribution(false);
+                    row.setOrderBatchCount(activeBatchCount);
+                    row.setAmountMasked(false);
+                    pendingItems.add(row);
+                }
+            }
+        }
+
+        // 4) 栏 2：订单已收（所选营业日全部已收款单笔订单/批次：含已结清整单各批次 + 在桌未清台已付批次；未回款挂账单明确打标不混实收）
+        List<ReportOrderItemVO> paidItems = new ArrayList<>();
+        // 4A：已结清订单（含仍在桌未清台 STATUS_PAID 与已清台离桌 STATUS_PAID）
+        for (ClosedOrderRespVO s : effectiveSettles) {
+            BarOrderDO ord = allOrderMap.get(s.getId());
+            boolean isFullRev = Boolean.TRUE.equals(s.getFullReversed());
+            boolean isForfeit = Integer.valueOf(2).equals(s.getReserveKind());
+            boolean isCleared = Boolean.TRUE.equals(s.getCleared());
+            int ordUnpaidCredit = payCtx.creditOf(s.getId());
+            int ordVoidedCredit = s.getVoidedCredit() == null ? 0 : Math.max(0, s.getVoidedCredit());
+            boolean ordCreditRepaid = Boolean.TRUE.equals(s.getCreditRepaid());
+            String ordNo5 = String.format("%05d", s.getId() % 100000);
+            List<BatchRespVO> activeBatches = batchesByOrder.getOrDefault(s.getId(), List.of()).stream()
+                    .filter(b -> !Boolean.TRUE.equals(b.getPrepayCanceled()) && !Boolean.TRUE.equals(b.getPrepayPending()))
+                    .toList();
+            List<BatchRespVO> emitBatches = new ArrayList<>();
+            if (!isForfeit) {
+                for (BatchRespVO b : activeBatches) {
+                    List<ClosedLine> pLines = extractBatchLines(b, true);
+                    int bPaid = b.getPaidAmount() == null ? 0 : Math.max(0, b.getPaidAmount());
+                    boolean hasPay = bPaid > 0 || (b.getPayDetails() != null && !b.getPayDetails().isEmpty());
+                    if (hasPay || (isFullRev && !pLines.isEmpty())) {
+                        emitBatches.add(b);
+                    }
+                }
+            }
+            if (!emitBatches.isEmpty()) {
+                // 多批次合付场景下，按各批次权重守恒分摊整单实结净额、整单挂账额与整单代金券抵扣额，确保 sum(paidItems.amount) == s.amount（零分误差）
+                Set<Long> wholeBatchIds = new LinkedHashSet<>();
+                Map<Long, Long> wholeWeights = new HashMap<>();
+                int nonWholeNetSettledSum = 0;
+                for (BatchRespVO b : emitBatches) {
+                    if (Boolean.TRUE.equals(b.getWholeOrderPay())) {
+                        wholeBatchIds.add(b.getId());
+                        wholeWeights.put(b.getId(), Math.max(1L, b.getPaidAmount() == null ? 1L : b.getPaidAmount()));
+                    } else {
+                        List<PayDetailLineVO> bd = b.getPayDetails() != null ? b.getPayDetails() : List.of();
+                        int bp = b.getPaidAmount() == null ? 0 : Math.max(0, b.getPaidAmount());
+                        int bv = bd.stream().filter(pd -> Boolean.TRUE.equals(pd.getVoucher()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        nonWholeNetSettledSum += Math.max(0, bp - bv);
+                    }
+                }
+                int orderNetSettled = s.getAmount() == null ? 0 : Math.max(0, s.getAmount());
+                int wholeNetPool = Math.max(0, orderNetSettled - nonWholeNetSettledSum);
+                // L3 Helium P0-1：多批次整单合付代金券总额严格按整单券扣除独享批次券精确汇总（禁止取单批最大值）
+                int sharedVoucherTotal = 0;
+                if (wholeBatchIds.size() > 1) {
+                    Set<String> nonWholeVoucherCodes = new HashSet<>();
+                    int nonWholeVoucherSum = 0;
+                    for (BatchRespVO b : emitBatches) {
+                        if (!Boolean.TRUE.equals(b.getWholeOrderPay()) && b.getPayDetails() != null) {
+                            for (PayDetailLineVO pd : b.getPayDetails()) {
+                                if (pd != null && Boolean.TRUE.equals(pd.getVoucher())) {
+                                    nonWholeVoucherSum += pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount());
+                                    if (pd.getCodes() != null) {
+                                        nonWholeVoucherCodes.addAll(pd.getCodes());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult> ordVouchers =
+                            payCtx.vouchersByOrder().getOrDefault(s.getId(), List.of());
+                    boolean allHaveCodes = !ordVouchers.isEmpty() && ordVouchers.stream()
+                            .allMatch(v -> v != null && v.code() != null && !v.code().isBlank());
+                    if (allHaveCodes) {
+                        for (cn.iocoder.yudao.module.bar.service.BarMemberCouponService.VoucherRedeemResult v : ordVouchers) {
+                            if (!nonWholeVoucherCodes.contains(v.code().trim())) {
+                                sharedVoucherTotal += Math.max(0, v.actualDiscount());
+                            }
+                        }
+                    } else {
+                        sharedVoucherTotal = Math.max(0, payCtx.voucherOffOf(s.getId()) - nonWholeVoucherSum);
+                    }
+                }
+                Set<Long> allEmitIds = new LinkedHashSet<>();
+                Map<Long, Long> allEmitWeights = new HashMap<>();
+                for (BatchRespVO b : emitBatches) {
+                    allEmitIds.add(b.getId());
+                    int lineSum = extractBatchLines(b, true).stream().mapToInt(l -> l.getAmount() == null ? 0 : Math.max(0, l.getAmount())).sum();
+                    allEmitWeights.put(b.getId(), Math.max(1L, lineSum > 0 ? lineSum : (b.getPaidAmount() == null ? 1L : b.getPaidAmount())));
+                }
+                for (BatchRespVO b : emitBatches) {
+                    List<PayDetailLineVO> bDetails = b.getPayDetails() != null ? b.getPayDetails() : List.of();
+                    int bPaid = b.getPaidAmount() == null ? 0 : Math.max(0, b.getPaidAmount());
+                    int bCredit;
+                    int bVoucher;
+                    int netSettled;
+                    if (Boolean.TRUE.equals(b.getWholeOrderPay()) && wholeBatchIds.size() > 1) {
+                        bCredit = allocateFenByWeight(ordUnpaidCredit, wholeBatchIds, wholeWeights, b.getId());
+                        bVoucher = allocateFenByWeight(sharedVoucherTotal, wholeBatchIds, wholeWeights, b.getId());
+                        netSettled = allocateFenByWeight(wholeNetPool, wholeBatchIds, wholeWeights, b.getId());
+                    } else if (Boolean.TRUE.equals(b.getWholeOrderPay()) && wholeBatchIds.size() == 1) {
+                        bCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCredit()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        bVoucher = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getVoucher()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        netSettled = wholeNetPool;
+                    } else {
+                        bCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCredit()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        bVoucher = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getVoucher()))
+                                .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                        netSettled = Math.max(0, bPaid - bVoucher);
+                    }
+                    int bRefund = emitBatches.size() == 1
+                            ? (s.getRefundAmount() == null ? 0 : Math.max(0, s.getRefundAmount()))
+                            : allocateFenByWeight(s.getRefundAmount() == null ? 0 : Math.max(0, s.getRefundAmount()), allEmitIds, allEmitWeights, b.getId());
+                    int bVoidedCred = emitBatches.size() == 1
+                            ? ordVoidedCredit
+                            : allocateFenByWeight(ordVoidedCredit, allEmitIds, allEmitWeights, b.getId());
+                    boolean bCreditUnpaid = !isFullRev && bCredit > 0;
+                    boolean bCreditRepaid = !isFullRev && !bCreditUnpaid && ordCreditRepaid
+                            && (emitBatches.size() == 1 || Boolean.TRUE.equals(b.getWholeOrderPay()) || Boolean.TRUE.equals(b.getSettledMark()));
+                    List<ClosedLine> pLines = extractBatchLines(b, true);
+                    int revLineSum = pLines.stream().mapToInt(l -> l.getAmount() == null ? 0 : Math.max(0, l.getAmount())).sum();
+                    // L3 Helium P0-2 & Carbon P0-2：门店代金券属纯优惠抵扣，严禁计入实结 amount 与 paidAmount（对齐已清台 ClosedOrderRespVO.amount）
+                    int displayAmt = isFullRev
+                            ? (emitBatches.size() == 1 ? (s.getPayAmount() == null ? revLineSum : s.getPayAmount()) : allocateFenByWeight(s.getPayAmount() == null ? 0 : Math.max(0, s.getPayAmount()), allEmitIds, allEmitWeights, b.getId()))
+                            : netSettled;
+                    int cashLikeNet = isFullRev ? 0 : Math.max(0, netSettled - bCredit);
+                    ReportOrderItemVO row = new ReportOrderItemVO();
+                    row.setRowKey("d_s" + s.getSettleId() + "_b" + b.getId());
+                    row.setTab("paid");
+                    row.setOrderId(s.getId());
+                    row.setBatchId(b.getId());
+                    row.setBatchNo(b.getBatchNo());
+                    row.setSettleId(s.getSettleId());
+                    row.setTableId(s.getTableId());
+                    row.setTableNo(s.getTableNo());
+                    row.setQuickOrder(ord != null && ord.isQuickOrder());
+                    row.setCleared(isCleared);
+                    row.setOnTable(!isCleared);
+                    row.setOrderStatus(ord == null ? BarOrderDO.STATUS_PAID : ord.getStatus());
+                    row.setOrderNo5(ordNo5);
+                    row.setBizDate(s.getBizDate() != null ? s.getBizDate() : day.toString());
+                    row.setIsCurrentBizDay(Boolean.TRUE.equals(s.getIsCurrentBizDay()));
+                    row.setOpenedAt(b.getOrderedAt() != null ? b.getOrderedAt() : s.getOpenedAt());
+                    row.setPaidAt(s.getClosedAt());
+                    row.setStaffId(s.getStaffId());
+                    row.setStaffName(s.getStaffName() == null ? "" : s.getStaffName());
+                    row.setOrderedBy(b.getOrderedBy());
+                    row.setOrderedByName(Boolean.TRUE.equals(b.getSelfOrder()) ? "客人扫码" : b.getOrderedByName());
+                    row.setSelfOrder(Boolean.TRUE.equals(b.getSelfOrder()));
+                    row.setLines(pLines);
+                    row.setItemCount(pLines.stream().mapToInt(l -> l.getQuantity() == null ? 0 : l.getQuantity()).sum());
+                    row.setAmount(displayAmt);
+                    row.setPaidAmount(isFullRev ? 0 : cashLikeNet);
+                    row.setRevenueAmount(cashLikeNet);
+                    row.setUnpaidAmount(0);
+                    row.setRefundAmount(bRefund);
+                    row.setCreditAmount(bCredit);
+                    row.setVoidedCredit(bVoidedCred);
+                    row.setCreditUnpaid(bCreditUnpaid);
+                    row.setCreditRepaid(bCreditRepaid);
+                    row.setCountedInRevenue(!isFullRev && !bCreditUnpaid && cashLikeNet > 0);
+                    row.setVoucherOff(bVoucher);
+                    row.setReversed(isFullRev);
+                    row.setPrepayPending(false);
+                    row.setCashCall(false);
+                    row.setPendingVoidCount(0);
+                    row.setReserveKind(s.getReserveKind() == null ? 0 : s.getReserveKind());
+                    String tg = bCreditUnpaid ? "挂账"
+                            : (bCreditRepaid ? "挂账已回"
+                            : (bVoidedCred > 0 ? "挂账已作废"
+                            : (!isCleared ? "在桌已收" : "")));
+                    row.setTag(tg);
+                    fillPayMetaFromDetails(row, isFullRev ? List.of() : bDetails, bCreditUnpaid, isFullRev ? s.getMethods() : null, isFullRev ? s.getMethodNames() : null, b.getPaidMethodSummary());
+                    row.setWholeOrderPay(Boolean.TRUE.equals(b.getWholeOrderPay()));
+                    row.setCanEditAttribution(Boolean.TRUE.equals(s.getCanEditAttribution()));
+                    row.setOrderBatchCount(emitBatches.size());
+                    row.setAmountMasked(false);
+                    paidItems.add(row);
+                }
+            } else if (isForfeit || isFullRev || (s.getPayAmount() != null && s.getPayAmount() > 0)
+                    || (s.getVoucherOff() != null && s.getVoucherOff() > 0) || ordUnpaidCredit > 0) {
+                // 没收定金单 / 纯低消补差整单 / 无有效批次快照的已结单兜底（s.getAmount() 已扣代金券，禁止二次扣 vOff）
+                boolean bCreditUnpaid = !isFullRev && ordUnpaidCredit > 0;
+                int vOff = s.getVoucherOff() == null ? 0 : Math.max(0, s.getVoucherOff());
+                int amt = isFullRev ? (s.getPayAmount() == null ? 0 : s.getPayAmount()) : (s.getAmount() == null ? 0 : Math.max(0, s.getAmount()));
+                int cashLikeNet = isFullRev ? 0 : Math.max(0, amt - ordUnpaidCredit);
+                ReportOrderItemVO row = new ReportOrderItemVO();
+                row.setRowKey("d_s" + s.getSettleId());
+                row.setTab("paid");
+                row.setOrderId(s.getId());
+                row.setBatchId(null);
+                row.setBatchNo(null);
+                row.setSettleId(s.getSettleId());
+                row.setTableId(s.getTableId());
+                row.setTableNo(s.getTableNo());
+                row.setQuickOrder(ord != null && ord.isQuickOrder());
+                row.setCleared(isCleared);
+                row.setOnTable(!isCleared);
+                row.setOrderStatus(ord == null ? BarOrderDO.STATUS_PAID : ord.getStatus());
+                row.setOrderNo5(ordNo5);
+                row.setBizDate(s.getBizDate() != null ? s.getBizDate() : day.toString());
+                row.setIsCurrentBizDay(Boolean.TRUE.equals(s.getIsCurrentBizDay()));
+                row.setOpenedAt(s.getOpenedAt() != null ? s.getOpenedAt() : s.getClosedAt());
+                row.setPaidAt(s.getClosedAt());
+                row.setStaffId(s.getStaffId());
+                row.setStaffName(s.getStaffName() == null ? "" : s.getStaffName());
+                row.setOrderedBy(s.getOpenedBy());
+                row.setOrderedByName(s.getOpenedByName());
+                row.setSelfOrder(false);
+                if (isForfeit) {
+                    ClosedLine fl = new ClosedLine();
+                    fl.setName("预订爽约 · 没收定金");
+                    fl.setQuantity(1);
+                    fl.setAmount(s.getPayAmount() == null ? 0 : s.getPayAmount());
+                    row.setLines(List.of(fl));
+                    row.setItemCount(1);
+                } else {
+                    row.setLines(s.getLines() == null ? List.of() : s.getLines());
+                    row.setItemCount(row.getLines().stream().mapToInt(l -> l.getQuantity() == null ? 0 : l.getQuantity()).sum());
+                }
+                row.setAmount(amt);
+                row.setPaidAmount(isFullRev ? 0 : cashLikeNet);
+                row.setRevenueAmount(cashLikeNet);
+                row.setUnpaidAmount(0);
+                row.setRefundAmount(s.getRefundAmount() == null ? 0 : Math.max(0, s.getRefundAmount()));
+                row.setCreditAmount(ordUnpaidCredit);
+                row.setVoidedCredit(ordVoidedCredit);
+                row.setCreditUnpaid(bCreditUnpaid);
+                row.setCreditRepaid(!isFullRev && !bCreditUnpaid && ordCreditRepaid);
+                row.setCountedInRevenue(!isFullRev && !bCreditUnpaid && cashLikeNet > 0);
+                row.setVoucherOff(vOff);
+                row.setReversed(isFullRev);
+                row.setPrepayPending(false);
+                row.setCashCall(false);
+                row.setPendingVoidCount(0);
+                row.setReserveKind(s.getReserveKind() == null ? 0 : s.getReserveKind());
+                String tg = isForfeit ? "没收定金"
+                        : (bCreditUnpaid ? "挂账"
+                        : (ordCreditRepaid ? "挂账已回"
+                        : (ordVoidedCredit > 0 ? "挂账已作废"
+                        : (!isCleared ? "在桌已收" : ""))));
+                row.setTag(tg);
+                fillPayMetaFromDetails(row, s.getPayDetails() == null ? List.of() : s.getPayDetails(), bCreditUnpaid, s.getMethods(), s.getMethodNames(), null);
+                row.setWholeOrderPay(false);
+                row.setCanEditAttribution(Boolean.TRUE.equals(s.getCanEditAttribution()));
+                row.setOrderBatchCount(1);
+                row.setAmountMasked(false);
+                paidItems.add(row);
+            }
+        }
+
+        // 4B：在桌未结清整单（STATUS_OPEN）内已经收款的独立批次（如按品分账已付、先付已付、复台保留已结批次）与在桌整单预收款
+        for (BarOrderDO ord : openOrders) {
+            if (settledOrderIds.contains(ord.getId())) {
+                continue;
+            }
+            List<BatchRespVO> obList = batchesByOrder.getOrDefault(ord.getId(), List.of());
+            int activeBatchCount = (int) obList.stream().filter(b -> !Boolean.TRUE.equals(b.getPrepayCanceled())).count();
+            List<BarPaymentDO> orderPays = payCtx.paymentsByOrder().getOrDefault(ord.getId(), List.of());
+            String ordNo5 = String.format("%05d", ord.getId() % 100000);
+            String staffNm = ord.getStaffId() == null ? "" : userName(ord.getStaffId(), names);
+            boolean wholePaysClaimedBySettledBatch = false;
+            for (BatchRespVO b : obList) {
+                if (Boolean.TRUE.equals(b.getPrepayCanceled()) || Boolean.TRUE.equals(b.getPrepayPending())) {
+                    continue;
+                }
+                int bPaid = b.getPaidAmount() == null ? 0 : Math.max(0, b.getPaidAmount());
+                List<PayDetailLineVO> bDetails = b.getPayDetails() != null ? b.getPayDetails() : List.of();
+                if (bPaid <= 0 && bDetails.isEmpty()) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(b.getSettledMark())) {
+                    wholePaysClaimedBySettledBatch = true;
+                }
+                // 精准核验该在桌已付批次的收款营业日（防跨日营业日误串）
+                Set<Long> bItemIds = b.getItems() == null ? Set.of()
+                        : b.getItems().stream().map(ItemRespVO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+                Set<Long> matchedMarkItemIds = new HashSet<>();
+                LocalDate payBizDate = null;
+                LocalDateTime payAt = null;
+                for (BarPaymentDO p : orderPays) {
+                    if (p == null) continue;
+                    if (Integer.valueOf(6).equals(p.getMethod())) continue;
+                    int net = Math.max(0, (p.getAmount() == null ? 0 : p.getAmount()) - (p.getRefundedAmount() == null ? 0 : p.getRefundedAmount()));
+                    if (net <= 0) continue;
+                    boolean matched = false;
+                    List<Long> marks = BarPayService.parseMarkItemIdList(p.getMarkItems());
+                    if (!marks.isEmpty()) {
+                        for (Long mid : marks) {
+                            if (bItemIds.contains(mid)) {
+                                matched = true;
+                                matchedMarkItemIds.add(mid);
+                            }
+                        }
+                    } else if (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(p.getMethod()) && p.getGrouponItemId() != null) {
+                        if (bItemIds.contains(p.getGrouponItemId())) {
+                            matched = true;
+                            matchedMarkItemIds.add(p.getGrouponItemId());
+                        }
+                    } else if (Boolean.TRUE.equals(b.getSettledMark())) {
+                        matched = true;
+                    }
+                    if (matched) {
+                        if (p.getBizDate() != null && (payBizDate == null || p.getBizDate().isAfter(payBizDate))) {
+                            payBizDate = p.getBizDate();
+                        }
+                        if (p.getPaidAt() != null && (payAt == null || p.getPaidAt().isAfter(payAt))) {
+                            payAt = p.getPaidAt();
+                        }
+                    }
+                }
+                BarOrderBatchDO rawB = rawBatchById.get(b.getId());
+                if (payBizDate == null) {
+                    payBizDate = rawB != null && rawB.getBizDate() != null ? rawB.getBizDate() : currentBizDate;
+                }
+                if (!day.equals(payBizDate)) {
+                    continue;
+                }
+                int bCredit = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getCredit()))
+                        .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                int bVoucher = bDetails.stream().filter(pd -> Boolean.TRUE.equals(pd.getVoucher()))
+                        .mapToInt(pd -> pd.getAmount() == null ? 0 : Math.max(0, pd.getAmount())).sum();
+                boolean bCreditUnpaid = bCredit > 0;
+                int netSettled = Math.max(0, bPaid - bVoucher);
+                int cashLikeNet = Math.max(0, netSettled - bCredit);
+                List<ClosedLine> paidLines = extractBatchLines(b, true);
+                if (paidLines.isEmpty() && !matchedMarkItemIds.isEmpty()) {
+                    // L3 Carbon P1-1：按品部分扣款尚未置 paidMark 时，按 markItems 命中项回显明细，绝不出现 0 项幽灵单
+                    paidLines = extractMarkedBatchLines(b, matchedMarkItemIds);
+                }
+                ReportOrderItemVO row = new ReportOrderItemVO();
+                row.setRowKey("d_o" + ord.getId() + "_b" + b.getId());
+                row.setTab("paid");
+                row.setOrderId(ord.getId());
+                row.setBatchId(b.getId());
+                row.setBatchNo(b.getBatchNo());
+                row.setSettleId(null);
+                row.setTableId(ord.getTableId());
+                row.setTableNo(ord.getTableNo());
+                row.setQuickOrder(ord.isQuickOrder());
+                row.setCleared(false);
+                row.setOnTable(ord.getOpenKey() != null);
+                row.setOrderStatus(ord.getStatus());
+                row.setOrderNo5(ordNo5);
+                row.setBizDate(day.toString());
+                row.setIsCurrentBizDay(isCurrentBizDay);
+                row.setOpenedAt(b.getOrderedAt() != null ? b.getOrderedAt() : ord.getOpenedAt());
+                row.setPaidAt(payAt != null ? payAt : b.getOrderedAt());
+                row.setStaffId(ord.getStaffId());
+                row.setStaffName(staffNm);
+                row.setOrderedBy(b.getOrderedBy());
+                row.setOrderedByName(Boolean.TRUE.equals(b.getSelfOrder()) ? "客人扫码" : b.getOrderedByName());
+                row.setSelfOrder(Boolean.TRUE.equals(b.getSelfOrder()));
+                row.setLines(paidLines);
+                row.setItemCount(paidLines.stream().mapToInt(l -> l.getQuantity() == null ? 0 : l.getQuantity()).sum());
+                row.setAmount(netSettled);
+                row.setPaidAmount(cashLikeNet);
+                row.setRevenueAmount(cashLikeNet);
+                row.setUnpaidAmount(0);
+                row.setRefundAmount(0);
+                row.setCreditAmount(bCredit);
+                row.setVoidedCredit(0);
+                row.setCreditUnpaid(bCreditUnpaid);
+                row.setCreditRepaid(false);
+                row.setCountedInRevenue(!bCreditUnpaid && cashLikeNet > 0);
+                row.setVoucherOff(bVoucher);
+                row.setReversed(false);
+                row.setPrepayPending(false);
+                row.setCashCall(false);
+                row.setPendingVoidCount(0);
+                row.setReserveKind(ord.getReserveKind() == null ? 0 : ord.getReserveKind());
+                row.setTag(bCreditUnpaid ? "挂账" : "在桌已收");
+                fillPayMetaFromDetails(row, bDetails, bCreditUnpaid, null, null, b.getPaidMethodSummary());
+                row.setWholeOrderPay(Boolean.TRUE.equals(b.getWholeOrderPay()));
+                row.setCanEditAttribution(false);
+                row.setOrderBatchCount(activeBatchCount);
+                row.setAmountMasked(false);
+                paidItems.add(row);
+            }
+            // L3 Carbon P1-1 & Helium P1-6：在桌未结单的整单预收款/定金/反结账原已收款（未绑定 markItems 且无 settledMark 批次承接）
+            if (!wholePaysClaimedBySettledBatch && !orderPays.isEmpty()) {
+                List<BarPaymentDO> dayWholePays = new ArrayList<>();
+                LocalDateTime lastWpAt = null;
+                int wpNetSum = 0;
+                for (BarPaymentDO p : orderPays) {
+                    if (p == null) continue;
+                    if (Integer.valueOf(6).equals(p.getMethod())) continue;
+                    int net = Math.max(0, (p.getAmount() == null ? 0 : p.getAmount()) - (p.getRefundedAmount() == null ? 0 : p.getRefundedAmount()));
+                    if (net <= 0) continue;
+                    List<Long> marks = BarPayService.parseMarkItemIdList(p.getMarkItems());
+                    if (!marks.isEmpty() || p.getGrouponItemId() != null) continue;
+                    LocalDate pDay = p.getBizDate() != null ? p.getBizDate() : currentBizDate;
+                    if (!day.equals(pDay)) continue;
+                    dayWholePays.add(p);
+                    wpNetSum += net;
+                    if (p.getPaidAt() != null && (lastWpAt == null || p.getPaidAt().isAfter(lastWpAt))) {
+                        lastWpAt = p.getPaidAt();
+                    }
+                }
+                if (wpNetSum > 0) {
+                    List<PayDetailLineVO> wpDetails = aggregatePayDetails(dayWholePays, payCtx.memberSplitByPayId(), List.of(), 0);
+                    ClosedLine wpLine = new ClosedLine();
+                    wpLine.setName("在桌预收款 / 整单部分已付");
+                    wpLine.setQuantity(1);
+                    wpLine.setAmount(wpNetSum);
+                    ReportOrderItemVO row = new ReportOrderItemVO();
+                    row.setRowKey("d_o" + ord.getId() + "_wp");
+                    row.setTab("paid");
+                    row.setOrderId(ord.getId());
+                    row.setBatchId(null);
+                    row.setBatchNo(null);
+                    row.setSettleId(null);
+                    row.setTableId(ord.getTableId());
+                    row.setTableNo(ord.getTableNo());
+                    row.setQuickOrder(ord.isQuickOrder());
+                    row.setCleared(false);
+                    row.setOnTable(ord.getOpenKey() != null);
+                    row.setOrderStatus(ord.getStatus());
+                    row.setOrderNo5(ordNo5);
+                    row.setBizDate(day.toString());
+                    row.setIsCurrentBizDay(isCurrentBizDay);
+                    row.setOpenedAt(ord.getOpenedAt() != null ? ord.getOpenedAt() : ord.getCreateTime());
+                    row.setPaidAt(lastWpAt != null ? lastWpAt : ord.getOpenedAt());
+                    row.setStaffId(ord.getStaffId());
+                    row.setStaffName(staffNm);
+                    row.setOrderedBy(ord.getOpenedBy());
+                    row.setOrderedByName(userName(ord.getOpenedBy(), names));
+                    row.setSelfOrder(false);
+                    row.setLines(List.of(wpLine));
+                    row.setItemCount(1);
+                    row.setAmount(wpNetSum);
+                    row.setPaidAmount(wpNetSum);
+                    row.setRevenueAmount(wpNetSum);
+                    row.setUnpaidAmount(0);
+                    row.setRefundAmount(0);
+                    row.setCreditAmount(0);
+                    row.setVoidedCredit(0);
+                    row.setCreditUnpaid(false);
+                    row.setCreditRepaid(false);
+                    row.setCountedInRevenue(true);
+                    row.setVoucherOff(0);
+                    row.setReversed(false);
+                    row.setPrepayPending(false);
+                    row.setCashCall(false);
+                    row.setPendingVoidCount(0);
+                    row.setReserveKind(ord.getReserveKind() == null ? 0 : ord.getReserveKind());
+                    row.setTag("在桌预收");
+                    fillPayMetaFromDetails(row, wpDetails, false, null, null, null);
+                    row.setWholeOrderPay(true);
+                    row.setCanEditAttribution(false);
+                    row.setOrderBatchCount(Math.max(1, activeBatchCount));
+                    row.setAmountMasked(false);
+                    paidItems.add(row);
+                }
+            }
+        }
+
+        // 5) 统一按时间排序并执行金额隐私遮罩
+        Comparator<ReportOrderItemVO> timeOrder = Comparator
+                .comparing((ReportOrderItemVO r) -> r.getOpenedAt() == null ? LocalDateTime.MIN : r.getOpenedAt())
+                .thenComparing(r -> r.getOrderId() == null ? 0L : r.getOrderId())
+                .thenComparing(r -> r.getBatchNo() == null ? 0 : r.getBatchNo());
+        pendingItems.sort(timeOrder);
+        paidItems.sort(timeOrder);
+
+        if (maskPendingAmt) {
+            pendingItems.forEach(BarOrderController::maskReportOrderItem);
+        }
+        if (maskOrdAmt) {
+            paidItems.forEach(BarOrderController::maskReportOrderItem);
+            clearedOrders.forEach(BarOrderController::maskClosedOrder);
+        }
+
+        OrderReportTabsRespVO resp = new OrderReportTabsRespVO();
+        resp.setBizDate(day.toString());
+        resp.setCurrentBizDate(currentBizDate == null ? day.toString() : currentBizDate.toString());
+        resp.setIsCurrentBizDay(isCurrentBizDay);
+        resp.setPendingItems(pendingItems);
+        resp.setPaidItems(paidItems);
+        resp.setClearedOrders(clearedOrders);
+        return success(resp);
+    }
+
+    private static List<ClosedLine> extractBatchLines(BatchRespVO b, boolean paidOnly) {
+        if (b == null || b.getItems() == null || b.getItems().isEmpty()) {
+            return List.of();
+        }
+        boolean batchSettled = Boolean.TRUE.equals(b.getSettledMark());
+        List<ClosedLine> out = new ArrayList<>();
+        for (ItemRespVO it : b.getItems()) {
+            if (it == null || BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                continue;
+            }
+            int left = Math.max(0, (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()));
+            int gift = Math.min(it.getGiftQuantity() == null ? 0 : it.getGiftQuantity(), left);
+            int charged = Math.max(0, left - gift);
+            if (charged <= 0) {
+                continue;
+            }
+            int kind = BarOrderItemDO.kindOf(it.getKind());
+            int qty;
+            if (kind == BarOrderItemDO.KIND_SET) {
+                int usedC = Math.min(charged, it.getCouponCount() == null ? 0 : it.getCouponCount());
+                qty = paidOnly ? (batchSettled ? charged : usedC) : (batchSettled ? 0 : Math.max(0, charged - usedC));
+            } else {
+                boolean itemPaid = Boolean.TRUE.equals(it.getPaidMark()) || batchSettled;
+                qty = paidOnly ? (itemPaid ? charged : 0) : (itemPaid ? 0 : charged);
+            }
+            if (qty <= 0) {
+                continue;
+            }
+            int unit = it.getUnitPrice() == null ? 0 : it.getUnitPrice();
+            long rawAmt = Math.multiplyExact((long) unit, (long) qty);
+            if (qty == charged && kind == BarOrderItemDO.KIND_NORMAL) {
+                long off = (it.getPromoOff() == null ? 0L : it.getPromoOff()) + (it.getMemberPriceOff() == null ? 0L : it.getMemberPriceOff());
+                rawAmt = Math.max(0L, rawAmt - off);
+            }
+            ClosedLine ln = new ClosedLine();
+            ln.setName(it.getProductName());
+            ln.setQuantity(qty);
+            ln.setAmount((int) Math.min(Integer.MAX_VALUE, rawAmt));
+            if (it.getRecipeText() != null && !it.getRecipeText().isBlank()) {
+                ln.setRecipeText(it.getRecipeText());
+            }
+            ln.setUnitName(it.getUnitName());
+            if (it.getSkuName() != null && !it.getSkuName().isBlank() && !"份".equals(it.getSkuName().trim())) {
+                ln.setSkuName(it.getSkuName().trim());
+            }
+            if (Boolean.TRUE.equals(it.getIsCombo())) {
+                ln.setIsCombo(true);
+            }
+            if (kind == BarOrderItemDO.KIND_SET) {
+                ln.setIsGroupPkg(true);
+            }
+            out.add(ln);
+        }
+        return out;
+    }
+
+    /** L3 Carbon P1-1：按品部分扣款尚未置 paidMark 时，按 markItems 命中项回显明细，避免 0 项幽灵卡片 */
+    private static List<ClosedLine> extractMarkedBatchLines(BatchRespVO b, Set<Long> markedItemIds) {
+        if (b == null || b.getItems() == null || markedItemIds == null || markedItemIds.isEmpty()) {
+            return List.of();
+        }
+        List<ClosedLine> out = new ArrayList<>();
+        for (ItemRespVO it : b.getItems()) {
+            if (it == null || it.getId() == null || !markedItemIds.contains(it.getId())
+                    || BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                continue;
+            }
+            int left = Math.max(0, (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()));
+            int gift = Math.min(it.getGiftQuantity() == null ? 0 : it.getGiftQuantity(), left);
+            int charged = Math.max(0, left - gift);
+            if (charged <= 0) {
+                continue;
+            }
+            int unit = it.getUnitPrice() == null ? 0 : it.getUnitPrice();
+            long rawAmt = Math.multiplyExact((long) unit, (long) charged);
+            if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_NORMAL) {
+                long off = (it.getPromoOff() == null ? 0L : it.getPromoOff()) + (it.getMemberPriceOff() == null ? 0L : it.getMemberPriceOff());
+                rawAmt = Math.max(0L, rawAmt - off);
+            }
+            ClosedLine ln = new ClosedLine();
+            ln.setName(it.getProductName());
+            ln.setQuantity(charged);
+            ln.setAmount((int) Math.min(Integer.MAX_VALUE, rawAmt));
+            if (it.getRecipeText() != null && !it.getRecipeText().isBlank()) {
+                ln.setRecipeText(it.getRecipeText());
+            }
+            ln.setUnitName(it.getUnitName());
+            if (it.getSkuName() != null && !it.getSkuName().isBlank() && !"份".equals(it.getSkuName().trim())) {
+                ln.setSkuName(it.getSkuName().trim());
+            }
+            if (Boolean.TRUE.equals(it.getIsCombo())) {
+                ln.setIsCombo(true);
+            }
+            if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_SET) {
+                ln.setIsGroupPkg(true);
+            }
+            out.add(ln);
+        }
+        return out;
+    }
+
+    private static void fillPayMetaFromDetails(ReportOrderItemVO row, List<PayDetailLineVO> details, boolean creditUnpaid,
+                                               List<Integer> fallbackMethods, List<String> fallbackNames, String fallbackSummary) {
+        List<Integer> methods = new ArrayList<>();
+        List<String> methodNames = new ArrayList<>();
+        if (details != null && !details.isEmpty()) {
+            for (PayDetailLineVO pd : details) {
+                if (pd == null) continue;
+                if (pd.getMethod() != null && !methods.contains(pd.getMethod())) {
+                    methods.add(pd.getMethod());
+                }
+                String lbl = Boolean.TRUE.equals(pd.getCredit()) ? "挂账" : pd.getLabel();
+                if (lbl != null && !lbl.isBlank() && !methodNames.contains(lbl)) {
+                    methodNames.add(lbl);
+                }
+            }
+            row.setPayDetails(details);
+        } else {
+            if (fallbackMethods != null) methods.addAll(fallbackMethods);
+            if (fallbackNames != null) methodNames.addAll(fallbackNames);
+            if (creditUnpaid && !methods.contains(6)) {
+                methods.add(6);
+            }
+            if (creditUnpaid && !methodNames.contains("挂账")) {
+                methodNames.add("挂账");
+            }
+            row.setPayDetails(List.of());
+        }
+        row.setMethods(methods);
+        row.setMethodNames(methodNames);
+        String summary = !methodNames.isEmpty() ? String.join("+", methodNames)
+                : (fallbackSummary != null && !fallbackSummary.isBlank() ? fallbackSummary : (creditUnpaid ? "挂账" : "已收款"));
+        row.setPaySummary(summary);
+    }
+
+    private static void maskReportOrderItem(ReportOrderItemVO vo) {
+        if (vo == null) return;
+        vo.setAmountMasked(true);
+        vo.setAmount(0);
+        vo.setPaidAmount(0);
+        vo.setRevenueAmount(0);
+        vo.setUnpaidAmount(0);
+        vo.setRefundAmount(0);
+        vo.setCreditAmount(0);
+        vo.setVoidedCredit(0);
+        vo.setVoucherOff(0);
+        vo.setPayDetails(List.of());
+        if (vo.getLines() != null) {
+            vo.getLines().forEach(ln -> ln.setAmount(0));
+        }
+    }
+
+    private static void maskClosedOrder(ClosedOrderRespVO vo) {
+        if (vo == null) return;
+        vo.setAmountMasked(true);
+        vo.setPayAmount(0);
+        vo.setAmount(0);
+        vo.setRefundAmount(0);
+        vo.setCredit(0);
+        vo.setVoidedCredit(0);
+        vo.setVoucherOff(0);
+        vo.setMethodBreakdown(List.of());
+        vo.setPayDetails(List.of());
+        if (vo.getLines() != null) {
+            vo.getLines().forEach(ln -> ln.setAmount(0));
+        }
+    }
+
+    private List<ClosedOrderRespVO> buildClosedOrderList(LocalDate day, boolean maskClosedAmt) {
         LocalDate currentBizDate = orderService.currentBizDate();
         // 签单没回款的那一条也要列出来（单子要看得到、找得到）。同一天里签了又回了款的：只留没被反结账冲掉的正常结清那一条，免得一张单两行
         List<BarOrderSettleDO> records = new ArrayList<>(settleService.listByDatesAll(BarBizDayService.day(day)));
@@ -728,9 +1605,7 @@ public class BarOrderController {
         Map<Long, String> names = new HashMap<>();
         BarPermService.Perms cpClosed = permService.current();
         Set<Long> allowedAttrDeptUsers = cpClosed.isOwner() ? null : deptService.allowedDeptUserIds(cpClosed);
-        boolean maskClosedAmt = !cpClosed.isOwner() && cpClosed.getExtPerms() != null
-                && Boolean.TRUE.equals(cpClosed.getExtPerms().getHideOrderAmount());
-        return success(records.stream().map(r -> {
+        return records.stream().map(r -> {
             boolean settle = BarSettleService.isSettle(r);
             ClosedOrderRespVO vo = new ClosedOrderRespVO();
             vo.setId(r.getOrderId());
@@ -775,6 +1650,7 @@ public class BarOrderController {
             vo.setReserveKind(rk);
             // 1.0.2 #6 补齐物理桌台、营销归属、下单时间、可复台判定、在柜存酒提醒与精确分通道可退明细
             BarOrderDO ord = orderMap.get(r.getOrderId());
+            vo.setCleared(ord == null || ord.getOpenKey() == null);
             if (ord != null) {
                 vo.setTableId(ord.getTableId());
                 vo.setStaffId(ord.getStaffId());
@@ -902,21 +1778,10 @@ public class BarOrderController {
                     })
                     .toList());
             if (maskClosedAmt) {
-                vo.setAmountMasked(true);
-                vo.setPayAmount(0);
-                vo.setAmount(0);
-                vo.setRefundAmount(0);
-                vo.setCredit(0);
-                vo.setVoidedCredit(0);
-                vo.setVoucherOff(0);
-                vo.setMethodBreakdown(List.of());
-                vo.setPayDetails(List.of());
-                if (vo.getLines() != null) {
-                    vo.getLines().forEach(ln -> ln.setAmount(0));
-                }
+                maskClosedOrder(vo);
             }
             return vo;
-        }).toList());
+        }).toList();
     }
 
     @GetMapping("/day-log")
@@ -2526,6 +3391,73 @@ public class BarOrderController {
         private Boolean canRefundAll;
         private String refundBlockReason;
         private Boolean canEditAttribution;
+        /** v1.7.0 #2：是否已清台离桌（open_key == null）；false 表示虽已结清但仍留在桌上未清台 */
+        private Boolean cleared;
+    }
+
+    /** v1.7.0 #2：订单报表三栏（订单待收 / 订单已收 / 已清台）统一响应 */
+    @Data
+    public static class OrderReportTabsRespVO {
+        private String bizDate;
+        private String currentBizDate;
+        private Boolean isCurrentBizDay;
+        private List<ReportOrderItemVO> pendingItems;
+        private List<ReportOrderItemVO> paidItems;
+        private List<ClosedOrderRespVO> clearedOrders;
+    }
+
+    /** v1.7.0 #2：订单待收 / 订单已收 单笔订单（批次）明细行，金额单位均为整数分 */
+    @Data
+    public static class ReportOrderItemVO {
+        private String rowKey;
+        private String tab;
+        private Long orderId;
+        private Long batchId;
+        private Integer batchNo;
+        private Long settleId;
+        private Long tableId;
+        private String tableNo;
+        private Boolean quickOrder;
+        private Boolean cleared;
+        private Boolean onTable;
+        private Integer orderStatus;
+        private String orderNo5;
+        private String bizDate;
+        private Boolean isCurrentBizDay;
+        private LocalDateTime openedAt;
+        private LocalDateTime paidAt;
+        private Long staffId;
+        private String staffName;
+        private Long orderedBy;
+        private String orderedByName;
+        private Boolean selfOrder;
+        private Integer itemCount;
+        private Integer amount;
+        private Integer paidAmount;
+        private Integer revenueAmount;
+        private Integer unpaidAmount;
+        private Integer refundAmount;
+        private Integer creditAmount;
+        private Integer voidedCredit;
+        private Boolean creditUnpaid;
+        private Boolean creditRepaid;
+        private Boolean countedInRevenue;
+        private Integer voucherOff;
+        private Boolean reversed;
+        private Boolean prepayPending;
+        private Boolean cashCall;
+        private Integer pendingVoidCount;
+        private Integer reserveKind;
+        private String tag;
+        private List<Integer> methods;
+        private List<String> methodNames;
+        private String paySummary;
+        private List<PayDetailLineVO> payDetails;
+        private Boolean wholeOrderPay;
+        private Boolean canEditAttribution;
+        private Boolean amountMasked;
+        private Integer orderBatchCount;
+        private List<ClosedLine> lines;
     }
 
     @Data

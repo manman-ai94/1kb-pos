@@ -31,7 +31,7 @@ before(async () => {
   p.mojito = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '莫吉托', price: 6200 }), '建商品')
   p.negroni = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '尼格罗尼', price: 7800 }), '建商品')
   zhou = await addStaff(A, '小周', { canVoid: true, canGift: true, discountFloor: 10, canShift: true })
-  jie = await addStaff(A, '阿杰', {})
+  jie = await addStaff(A, '阿杰', { extPerms: { tableWineStoreOther: true } })
   lead = await addStaff(A, '店长', { canSeeSales: true })
 })
 after(async () => { await ctx.cleanup() })

@@ -21,8 +21,8 @@ before(async () => {
   const cat = ok(await post(A, '/bar/category/create', { name: '洋酒' }), '建分类')
   p.whisky = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '山崎12年', price: 158000 }), '建威士忌')
   p.beer = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '精酿白啤', price: 6800 }), '建啤酒')
-  waiter = await addStaff(A, '外场小吴', { canCash: false, canVoid: false, canAdmin: false })
-  manager = await addStaff(A, '店长老陈', { canCash: true, canVoid: true, canAdmin: true, canRefund: true })
+  waiter = await addStaff(A, '外场小吴', { canCash: false, canVoid: false, canAdmin: false, extPerms: { tableWineStoreOther: true } })
+  manager = await addStaff(A, '店长老陈', { canCash: true, canVoid: true, canAdmin: true, canRefund: true, extPerms: { tableWineStoreOther: true } })
   salesman = await addStaff(A, '营销阿敏', { canCash: true })
 })
 

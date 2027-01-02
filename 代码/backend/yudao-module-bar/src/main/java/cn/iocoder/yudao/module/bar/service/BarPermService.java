@@ -513,6 +513,19 @@ public class BarPermService {
         }
     }
 
+    /** v1.7.0 #5：是否拥有「其他存酒」权限（店主恒为 true；既有与新建非店主职位默认 false，需店主手动开启） */
+    public boolean canStoreOtherWine() {
+        Perms p = current();
+        return p != null && (p.isOwner() || (p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getTableWineStoreOther())));
+    }
+
+    /** v1.7.0 #5：强校验「其他存酒」权限（无权严禁无桌直存或存入非本桌可存范围酒水） */
+    public void requireStoreOtherWine() {
+        if (!canStoreOtherWine()) {
+            throw exception(PERM_DENIED, "其他存酒");
+        }
+    }
+
     /**
      * 能不能反结账一张单。shiftStillOpen：这张单最近那次结清所在的那一班还开着，而且被这次操作按住了
      * （所以必须在按住班次之后判断：先查后按的话，查完到按住之间那一班可能被交掉）。
@@ -746,6 +759,7 @@ public class BarPermService {
         if (on(t.getTableVerifyCoupon()) && !on(me.getTableVerifyCoupon())) return "验券";
         if (on(t.getTableTopup()) && !on(me.getTableTopup())) return "会员充值";
         if (on(t.getTableWineStore()) && !on(me.getTableWineStore())) return "存酒";
+        if (on(t.getTableWineStoreOther()) && !on(me.getTableWineStoreOther())) return "其他存酒";
         if (on(t.getTableWineTake()) && !on(me.getTableWineTake())) return "取酒";
         if (on(t.getTableCheckout()) && !on(me.getTableCheckout())) return "进入结账";
         if (on(t.getTableOps()) && !on(me.getTableOps())) return "台操作";
@@ -1085,6 +1099,8 @@ public class BarPermService {
         private Boolean tableVerifyCoupon;
         private Boolean tableTopup;
         private Boolean tableWineStore;
+        /** v1.7.0 #5：其他存酒权限（允许无桌直存或桌台存全店任意可存酒水；店主恒开，非店主默认 false） */
+        private Boolean tableWineStoreOther;
         private Boolean tableWineTake;
         private Boolean tableCheckout;
         private Boolean tableOps;
@@ -1114,7 +1130,7 @@ public class BarPermService {
             ExtPerms e = new ExtPerms();
             e.boardVisible = e.boardShowBizData = true;
             e.tableReserve = e.tableOpen = e.tableEdit = e.tableOrder = e.tablePostpay = true;
-            e.tableVerifyCoupon = e.tableTopup = e.tableWineStore = e.tableWineTake = true;
+            e.tableVerifyCoupon = e.tableTopup = e.tableWineStore = e.tableWineStoreOther = e.tableWineTake = true;
             e.tableCheckout = e.tableOps = e.tableChangeWaiter = e.tableTransferOrder = true;
             e.tableViewTurnover = e.tableCreditSign = e.tableWipe = e.tableDiscount = true;
             e.hideTableCardAmount = e.hideOrderAmount = e.hideTopupAmount = e.hideGiftAmount = false;
@@ -1128,7 +1144,7 @@ public class BarPermService {
             ExtPerms e = new ExtPerms();
             e.boardVisible = e.boardShowBizData = false;
             e.tableReserve = e.tableOpen = e.tableEdit = e.tableOrder = e.tablePostpay = false;
-            e.tableVerifyCoupon = e.tableTopup = e.tableWineStore = e.tableWineTake = false;
+            e.tableVerifyCoupon = e.tableTopup = e.tableWineStore = e.tableWineStoreOther = e.tableWineTake = false;
             e.tableCheckout = e.tableOps = e.tableChangeWaiter = e.tableTransferOrder = false;
             e.tableViewTurnover = e.tableCreditSign = e.tableWipe = e.tableDiscount = false;
             e.hideTableCardAmount = e.hideOrderAmount = e.hideTopupAmount = e.hideGiftAmount = false;
@@ -1154,6 +1170,7 @@ public class BarPermService {
             e.approveViewLogs = true;
             e.approveStock = admin;
             e.approveRecycle = admin;
+            e.tableWineStoreOther = false;
             return e;
         }
 
@@ -1163,6 +1180,7 @@ public class BarPermService {
             ExtPerms e = ownerAll();
             e.boardVisible = me.isCanSeeSales();
             e.boardShowBizData = me.isCanSeeSales();
+            e.tableWineStoreOther = false;
             e.approveVoid = me.isCanVoid();
             e.approveSwap = me.isCanVoid();
             e.approveOverGift = me.isCanAdmin();
@@ -1185,6 +1203,7 @@ public class BarPermService {
             e.tableVerifyCoupon = in.tableVerifyCoupon != null ? in.tableVerifyCoupon : base.tableVerifyCoupon;
             e.tableTopup = in.tableTopup != null ? in.tableTopup : base.tableTopup;
             e.tableWineStore = in.tableWineStore != null ? in.tableWineStore : base.tableWineStore;
+            e.tableWineStoreOther = in.tableWineStoreOther != null ? in.tableWineStoreOther : base.tableWineStoreOther;
             e.tableWineTake = in.tableWineTake != null ? in.tableWineTake : base.tableWineTake;
             e.tableCheckout = in.tableCheckout != null ? in.tableCheckout : base.tableCheckout;
             e.tableOps = in.tableOps != null ? in.tableOps : base.tableOps;

@@ -836,6 +836,9 @@ watch(() => state._wineDirtySeq, () => {
   else if (manageCanViewAll.value || qPhone.value.trim().length >= 4) fetchManage()
 })
 
+const canStoreOther = computed<boolean>(() =>
+  live.on ? !!(me.owner || (me.perms && me.perms.extPerms && me.perms.extPerms.tableWineStore !== false && me.perms.extPerms.tableWineStoreOther === true)) : state.role === 'boss',
+)
 onMounted(() => {
   stockStart.value = todayYmd()
   stockEnd.value = stockStart.value
@@ -854,7 +857,7 @@ onMounted(() => {
           <view class="text-[10px] text-[#8E93A4] truncate">订单 / 人员 / 酒水 · 批量取酒延期 · 库存明细</view>
         </view>
       </view>
-      <view v-if="!manageReadonly" class="lk-add-btn shrink-0" data-qa="lockers-add-btn" @click="openNewLockerModal('新存')">+ 存酒</view>
+      <view v-if="!manageReadonly && canStoreOther" class="lk-add-btn shrink-0" data-qa="lockers-add-btn" @click="openNewLockerModal('新存')">+ 存酒</view>
     </view>
 
     <!-- 0.9.0 #3 存酒到期唤醒条（有权查看全店存酒时展示） -->

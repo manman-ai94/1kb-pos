@@ -59,8 +59,8 @@ export function dropCurrentOrderDraftCache() {
 }
 
 // ==================== 2. Staff Ordering ====================
-// mode: 'order' 普通点单 | 'gift' 赠送点单（0.9.0 #5） | 'store' 存酒选品（0.9.0 #5）
-export function startOrdering(mode: 'order' | 'gift' | 'store' = 'order') {
+// mode: 'order' 普通点单 | 'gift' 赠送点单（0.9.0 #5） | 'store' 存酒选品（0.9.0 #5 / v1.7.0 #5 支持 table/other 双域）
+export function startOrdering(mode: 'order' | 'gift' | 'store' = 'order', opts?: { storeScope?: 'table' | 'other' }) {
   state._orderingReturn = {
     overlay: ui.overlay ? { name: ui.overlay.name, props: { ...(ui.overlay.props || {}) } } : null,
     subScreen: state.subScreen || null,
@@ -70,6 +70,11 @@ export function startOrdering(mode: 'order' | 'gift' | 'store' = 'order') {
   if (t && t.status === 'claim') claimTableResponsibility(t.id);
   closeOverlay();
   state.orderingMode = mode || 'order';
+  if (state.orderingMode === 'store') {
+    state.storeWineScope = (opts && opts.storeScope === 'other') ? 'other' : 'table';
+  } else {
+    state.storeWineScope = 'table';
+  }
   if (state.orderingMode === 'order') {
     const key = currentCartKey();
     const cached = key ? loadCartMap()[key] : null;
@@ -124,8 +129,17 @@ export function decMenuDraft(menuId) {
 }
 
 export const MAX_ORDER_QTY = 99999;
+export const MAX_STORE_QTY = 99;
 
-// 0.7.0 #10 购物车抽屉里调整单条数量（v1.4.0 #8 放开至 99999，保留估清余量 remainQty 约束）
+function totalStoreDraftBottles(excludeUid?: string): number {
+  return (state.orderDraft || []).reduce((s, x) => {
+    if (!x || (excludeUid && x.uid === excludeUid) || x._fromTake) return s;
+    const ratio = x._isTableStore ? 1 : Math.max(1, Number(x._unitRatio) || 1);
+    return s + Math.max(0, Number(x.qty) || 0) * ratio;
+  }, 0);
+}
+
+// 0.7.0 #10 购物车抽屉里调整单条数量（v1.4.0 #8 放开至 99999，保留估清余量 remainQty 与存酒 99 支封顶约束）
 export function changeDraftItemQty(draftUid, delta) {
   const idx = state.orderDraft.findIndex(d => d.uid === draftUid);
   if (idx === -1) return;
@@ -134,6 +148,22 @@ export function changeDraftItemQty(draftUid, delta) {
   if (next <= 0) {
     state.orderDraft.splice(idx, 1);
     return;
+  }
+  if (delta > 0 && state.orderingMode === 'store') {
+    if (d._maxQty != null) {
+      const cap = Math.max(1, Number(d._maxQty) || 1);
+      if (next > cap) {
+        showToast(d._fromTake ? '该瓶原瓶回存最多选 1 瓶' : `本桌该商品最多还可存 ${cap} 支`, true);
+        return;
+      }
+    }
+    if (!d._fromTake) {
+      const ratio = d._isTableStore ? 1 : Math.max(1, Number(d._unitRatio) || 1);
+      if (totalStoreDraftBottles(d.uid) + next * ratio > MAX_STORE_QTY) {
+        showToast(`单次批量存酒最多 ${MAX_STORE_QTY} 支`, true);
+        return;
+      }
+    }
   }
   if (delta > 0 && state.orderingMode !== 'store') {
     const m = (state.menu || []).find(x => x.id === d.menuId);
@@ -168,22 +198,46 @@ export function setMenuDraftQty(menuId, targetQty) {
     return;
   }
   // 将该商品数量直接汇总到最后一条（若存在多规格草稿，只调整最后一条使总数为 n 或归并）
+  const firstItem = state.orderDraft[idxs[0]];
+  let maxStoreCap = (state.orderingMode === 'store' && firstItem && firstItem._maxQty != null) ? Math.max(1, Number(firstItem._maxQty) || 1) : MAX_ORDER_QTY;
+  if (state.orderingMode === 'store' && firstItem && !firstItem._fromTake) {
+    const ratio = firstItem._isTableStore ? 1 : Math.max(1, Number(firstItem._unitRatio) || 1);
+    const otherMenuBottles = (state.orderDraft || []).reduce((s, x) => {
+      if (!x || x.menuId === menuId || x._fromTake) return s;
+      const r = x._isTableStore ? 1 : Math.max(1, Number(x._unitRatio) || 1);
+      return s + Math.max(0, Number(x.qty) || 0) * r;
+    }, 0);
+    const batchLeftQty = Math.max(0, Math.floor((MAX_STORE_QTY - otherMenuBottles) / ratio));
+    maxStoreCap = Math.min(maxStoreCap, batchLeftQty);
+  }
+  const clampedN = Math.min(maxStoreCap, n);
+  if (clampedN <= 0) {
+    state.orderDraft = state.orderDraft.filter(d => d.menuId !== menuId);
+    return;
+  }
   const others = idxs.slice(0, -1).reduce((s, i) => s + (Number(state.orderDraft[i].qty) || 1), 0);
-  if (n <= others) {
-    // 删掉多余旧条并保留首条设为 n
+  if (clampedN <= others) {
+    // 删掉多余旧条并保留首条设为 clampedN
     const keep = state.orderDraft[idxs[0]];
-    keep.qty = n;
+    keep.qty = clampedN;
     state.orderDraft = state.orderDraft.filter((d, i) => d.menuId !== menuId || i === idxs[0]);
   } else {
-    state.orderDraft[idxs[idxs.length - 1]].qty = n - others;
+    state.orderDraft[idxs[idxs.length - 1]].qty = clampedN - others;
   }
 }
 
-// 0.8.0 #10 & v1.4.0 #8 购物车抽屉里直接设定某一条的数量（上限 99999）
+// 0.8.0 #10 & v1.4.0 #8 购物车抽屉里直接设定某一条的数量（上限 99999；本桌存酒受 _maxQty 与单批 99 支封顶约束）
 export function setDraftItemQty(draftUid, targetQty) {
   const idx = state.orderDraft.findIndex(d => d.uid === draftUid);
   if (idx === -1) return;
-  const n = Math.max(0, Math.min(MAX_ORDER_QTY, Math.floor(Number(targetQty) || 0)));
+  const row = state.orderDraft[idx];
+  let cap = (state.orderingMode === 'store' && row && row._maxQty != null) ? Math.max(1, Number(row._maxQty) || 1) : MAX_ORDER_QTY;
+  if (state.orderingMode === 'store' && row && !row._fromTake) {
+    const ratio = row._isTableStore ? 1 : Math.max(1, Number(row._unitRatio) || 1);
+    const batchLeftQty = Math.max(0, Math.floor((MAX_STORE_QTY - totalStoreDraftBottles(row.uid)) / ratio));
+    cap = Math.min(cap, batchLeftQty);
+  }
+  const n = Math.max(0, Math.min(cap, Math.floor(Number(targetQty) || 0)));
   if (n <= 0) state.orderDraft.splice(idx, 1);
   else state.orderDraft[idx].qty = n;
 }
@@ -300,18 +354,41 @@ export function submitGiftDraft() {
   showToast(`已赠送 ${cnt} 份`);
 }
 
-// 0.9.0 #5 存酒选品页提交：把选中的酒带入存酒信息录入弹窗（填客人手机号/姓名/备注）
+// 0.9.0 #5 & v1.7.0 #5 存酒选品页提交：本桌可存模式带 fromOrder=true 与 maxQty/specText/取酒原瓶回存；其他存酒模式带 fromOrder=false
 export function submitStoreDraft() {
   if (!state.orderDraft.length) return showToast('请先选择要存的酒水', true);
   const tid = state.activeTableId;
-  const presetWines = state.orderDraft.map(d => ({
-    productId: d._pid || undefined,
-    name: d.name,
-    qty: Math.min(99, Math.max(1, Number(d.qty) || 1) * Math.max(1, Number(d._unitRatio) || 1)),
-    fromOrder: false,
-  }));
+  const isTableScope = state.storeWineScope !== 'other';
+  const presetWines = state.orderDraft.map(d => {
+    if (d._fromTake && Number(d._lockerId) > 0) {
+      return {
+        productId: d._pid || undefined,
+        name: d.name,
+        qty: 1,
+        maxQty: 1,
+        fromOrder: false,
+        fromTake: true,
+        lockerId: Number(d._lockerId),
+        remain: d._remain != null ? Number(d._remain) : 100,
+        origSlot: d._origSlot || undefined,
+        storagePolicy: d._storagePolicy != null ? Number(d._storagePolicy) : undefined,
+      };
+    }
+    const ratio = isTableScope ? 1 : Math.max(1, Number(d._unitRatio) || 1);
+    const maxCap = d._maxQty != null ? Math.min(99, Math.max(1, Number(d._maxQty) || 1)) : 99;
+    return {
+      productId: d._pid || undefined,
+      name: d.name,
+      specText: d._specText || undefined,
+      qty: Math.min(maxCap, Math.max(1, Number(d.qty) || 1) * ratio),
+      maxQty: isTableScope && d._maxQty != null ? maxCap : undefined,
+      fromOrder: isTableScope && !!d._isTableStore,
+      storagePolicy: d._storagePolicy != null ? Number(d._storagePolicy) : undefined,
+    };
+  });
   state.orderDraft = [];
   state.orderingMode = 'order';
+  state.storeWineScope = 'table';
   state.subScreen = null;
   quickBottleCheckInFromTable(tid, presetWines);
 }

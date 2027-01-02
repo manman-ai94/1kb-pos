@@ -5,14 +5,23 @@ import * as L from '../live'
 import { live } from '../live'
 import { state, tmp, ui, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
 
-export function openOrderDetailModal(oid) {
-  const o = (state.orders || []).find(x => x.id === oid) || (state.histOrders || []).find(x => x.id === oid);
+export function openOrderDetailModal(oid, opts?: { batchId?: number | null; wholeOrderOid?: string | null }) {
+  const tabs = state.orderReportTabs || {};
+  const o = (state.orders || []).find(x => x.id === oid)
+    || (state.histOrders || []).find(x => x.id === oid)
+    || (tabs.clearedOrders || []).find(x => x.id === oid)
+    || (tabs.paidItems || []).find(x => x.id === oid);
   if (!o) return;
   // 1.1.2 #6：记录来源弹层（例如桌台详情/翻台历史账单），左上角返回时恢复前一状态页面
   const prevOverlay = ui.overlay && ui.overlay.name && ui.overlay.name !== 'OrderDetailModal'
     ? { name: ui.overlay.name, props: { ...(ui.overlay.props || {}) } }
     : null;
-  openOverlay('OrderDetailModal', { oid, prevOverlay });
+  openOverlay('OrderDetailModal', {
+    oid,
+    prevOverlay,
+    batchId: opts && opts.batchId != null ? opts.batchId : null,
+    wholeOrderOid: opts && opts.wholeOrderOid ? opts.wholeOrderOid : null,
+  });
 }
 
 export function changeOrderChannel(oid, newCh, newLabel, payMethodId?, paymentId?) {

@@ -99,6 +99,7 @@ test('#3 (2A) 存酒入库审核权限下沉至员工与岗位：canStoreWineDir
     name: '实习外场', canVoid: false, canGift: false, giftLimited: false, discountFloor: 100,
     canRefund: false, canShift: false, canCash: false, canStoreWineDirect: false, canAuditWine: false,
     canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false,
+    extPerms: { tableWineStoreOther: true },
   }), '建实习外场岗位')
   const barLeadPosId = ok(await post(A, '/bar/staff/position-create', {
     name: '吧台主管', canVoid: false, canGift: false, giftLimited: false, discountFloor: 100,

@@ -85,7 +85,7 @@ before(async () => {
   voucherId = await addGroupon(A, { platform: 1, type: 2, name: '500 代 600', price: 50000, face: 60000 })
   // 收银：岗位只开了退款
   cashier = await addStaff(A, '收银', { canRefund: true })
-  jie = await addStaff(A, '阿杰', {})
+  jie = await addStaff(A, '阿杰', { extPerms: { tableWineStoreOther: true } })
 })
 after(async () => { await ctx.cleanup() })
 
@@ -289,8 +289,21 @@ test('⑦ 团购套餐里的那瓶存了：结清后退这张套餐券被拦（�
   ok(await send(), '作废以后原样再点能退券')
   assert.equal((await info(o)).refunded, 99900)
   assert.equal(await room(o, p.mac), 0, '退了券的那份套餐里的酒不能再存')
-  assert.deepEqual(await row(o, p.mac), { productId: p.mac, productName: '麦卡伦 12 年', specText: null, picUrl: null, quantity: 0, stored: 0, refunded: 1 },
-    '退了券的那杯照样列着，带着退款拿掉了 1 份（商家端写"已退款"）')
+  const refundedMac = await row(o, p.mac)
+  assert.deepEqual(
+    {
+      productId: refundedMac.productId,
+      productName: refundedMac.productName,
+      specText: refundedMac.specText,
+      picUrl: refundedMac.picUrl,
+      quantity: refundedMac.quantity,
+      stored: refundedMac.stored,
+      refunded: refundedMac.refunded,
+      left: refundedMac.left,
+    },
+    { productId: p.mac, productName: '麦卡伦 12 年', specText: null, picUrl: null, quantity: 0, stored: 0, refunded: 1, left: 0 },
+    '退了券的那杯照样列着，带着退款拿掉了 1 份（商家端写"已退款"）',
+  )
   failWith(await store(o, p.mac), WINE_ORDER_EXCEEDED, '退了券再存')
   // 套餐里那瓶存了、客人又取走了：退券报"退不了券"（取完的作废不了；券只能整张退，改不了金额）
   const o2 = await openWith([{ grouponId: setId, quantity: 1 }])

@@ -5,19 +5,23 @@ import cn.iocoder.yudao.framework.common.exception.ErrorCode;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPhotoDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPositionDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineLogDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineSettingDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarCategoryMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPositionMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarWineLogMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarWineMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarWineSettingMapper;
@@ -193,9 +197,13 @@ public class BarWineService implements BarVoidCheckHook {
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarProductSkuMapper productSkuMapper;
+    @Resource
     private BarCategoryMapper categoryMapper;
     @Resource
     private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
     @Resource
     private BarOrderItemMapper itemMapper;
     @Resource
@@ -272,8 +280,12 @@ public class BarWineService implements BarVoidCheckHook {
 
     /** 0.8.0 #11 批量存酒：单事务将多款酒水按整支（remain=100）入柜；支持关联桌台 orderId */
     public List<Long> storeBatch(List<StoreBatchItem> items, Long orderId, String customerName, String customerPhone, String locker, Integer days, String requestId) {
+        permService.requireTableExt(BarPermService.ExtPerms::getTableWineStore, "存酒");
         if (items == null || items.isEmpty()) {
             throw exception(WINE_COUNT_INVALID);
+        }
+        if (orderId == null) {
+            permService.requireStoreOtherWine();
         }
         String baseRid = StrUtil.blankToDefault(StrUtil.trim(requestId), null);
         if (baseRid != null && baseRid.length() > 30) {
@@ -300,7 +312,9 @@ public class BarWineService implements BarVoidCheckHook {
             }
             String subRid = ridPrefix == null ? null : ridPrefix + ":" + (idx++);
             Long bindOrderId = (orderId != null && it.fromOrder()) ? orderId : null;
-            if (bindOrderId != null) {
+            if (bindOrderId == null) {
+                permService.requireStoreOtherWine();
+            } else {
                 needOrderLock = true;
             }
             int initRemain = it.remain() == null ? 100 : it.remain();
@@ -317,8 +331,9 @@ public class BarWineService implements BarVoidCheckHook {
         try {
             return transactionTemplate.execute(tx -> {
                 // 锁序铁律：凡本批包含单上存酒，必须先锁 bar_order 再按班次锁，严禁先非单上存酒持班次锁后再锁订单引发 AB-BA 死锁
-                if (lockFirst) {
-                    lockOrder(orderId);
+                BarOrderDO lockedOrder = lockFirst ? lockOrder(orderId) : null;
+                if (lockFirst && lockedOrder == null) {
+                    throw exception(WINE_ORDER_INVALID);
                 }
                 // 1.0.10 今日-8（6A）：同一次存酒订单所有酒水共用同一个酒卡号与取酒号（保持一瓶一行，不物理合表，老单不变）
                 String batchCardNo = genCardNo();
@@ -327,7 +342,7 @@ public class BarWineService implements BarVoidCheckHook {
                 for (StoreCmd cmd : cmds) {
                     String rid = StrUtil.blankToDefault(StrUtil.trim(cmd.requestId()), null);
                     String sig = rid == null ? null : sigOf(cmd);
-                    allIds.addAll(doStore(cmd, rid, sig, userId, batchCardNo, batchTakeCode));
+                    allIds.addAll(doStore(cmd, rid, sig, userId, batchCardNo, batchTakeCode, cmd.orderId() != null ? lockedOrder : null));
                 }
                 return allIds;
             });
@@ -363,6 +378,10 @@ public class BarWineService implements BarVoidCheckHook {
 
     /** 存酒。返回新存的每一瓶的编号（同一个操作编号重复来的，回上次那几瓶） */
     public List<Long> store(StoreCmd c) {
+        permService.requireTableExt(BarPermService.ExtPerms::getTableWineStore, "存酒");
+        if (c.orderId() == null) {
+            permService.requireStoreOtherWine();
+        }
         validateStoreCmd(c);
         String rid = StrUtil.blankToDefault(StrUtil.trim(c.requestId()), null);
         String sig = rid == null ? null : sigOf(c);
@@ -383,14 +402,15 @@ public class BarWineService implements BarVoidCheckHook {
     }
 
     private List<Long> doStore(StoreCmd c, String rid, String sig, Long userId) {
-        return doStore(c, rid, sig, userId, null, null);
+        return doStore(c, rid, sig, userId, null, null, null);
     }
 
-    private List<Long> doStore(StoreCmd c, String rid, String sig, Long userId, String sharedCardNo, String sharedTakeCode) {
-        // ① 在单上存：先锁这张单，是这次在数据库里的第一件事
+    private List<Long> doStore(StoreCmd c, String rid, String sig, Long userId, String sharedCardNo, String sharedTakeCode, BarOrderDO preLockedOrder) {
+        // ① 在单上存：先锁这张单，是这次在数据库里的第一件事（storeBatch 已锁过则直接复用）
         BarOrderDO order = null;
         if (c.orderId() != null) {
-            order = lockOrder(c.orderId());
+            order = (preLockedOrder != null && Objects.equals(preLockedOrder.getId(), c.orderId()))
+                    ? preLockedOrder : lockOrder(c.orderId());
             if (order == null) {
                 throw exception(WINE_ORDER_INVALID);
             }
@@ -410,6 +430,10 @@ public class BarWineService implements BarVoidCheckHook {
         if (order != null && !orderService.isRecent(order)) {
             throw exception(WINE_ORDER_TOO_OLD, BarOrderService.DAY_LOG_MAX_DAYS);
         }
+        // v1.7.0 #5 (L3 Carbon P0-1)：无「其他存酒」权限严禁借用已清台历史单或吧台直点单补存，仅限当前已开台在桌订单
+        if (order != null && (order.getOpenKey() == null || order.isQuickOrder())) {
+            permService.requireStoreOtherWine();
+        }
         // 1.1.3 #14：校验商品存酒策略（仅整支可存严禁非整支入柜；兼容历史未显式设置策略的老商品）
         BarProductDO prodForPolicy = c.productId() != null ? productMapper.selectById(c.productId()) : null;
         if (prodForPolicy != null && Objects.equals(prodForPolicy.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY) && c.remain() != 100) {
@@ -421,7 +445,12 @@ public class BarWineService implements BarVoidCheckHook {
         String name;
         String pic = null;
         if (order != null) {
-            List<BarOrderItemDO> items = c.productId() == null ? List.of() : drinkItems(order.getId(), c.productId(), spec);
+            // v1.7.0 #5：严禁存入套餐父行；若本店已配置可存酒策略，从桌台订单存入时严禁将不可存商品（storagePolicy=0）存入柜中
+            if ((prodForPolicy != null && Objects.equals(prodForPolicy.getProductType(), BarProductDO.TYPE_COMBO))
+                    || (tenantHasConfiguredStorableProducts() && !isProductStorable(prodForPolicy))) {
+                throw exception(WINE_ORDER_PRODUCT_INVALID);
+            }
+            List<BarOrderItemDO> items = c.productId() == null ? List.of() : drinkItems(order.getId(), c.productId(), spec, prodForPolicy);
             if (items.isEmpty()) {
                 throw exception(WINE_ORDER_PRODUCT_INVALID);
             }
@@ -449,6 +478,11 @@ public class BarWineService implements BarVoidCheckHook {
             if (product == null) {
                 throw exception(PRODUCT_NOT_EXISTS);
             }
+            // v1.7.0 #5 (L3 Carbon P1-4)：其他存酒同样严禁存入套餐父行与显式不可存商品
+            if (Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO)
+                    || (tenantHasConfiguredStorableProducts() && !isProductStorable(product))) {
+                throw exception(WINE_ORDER_PRODUCT_INVALID);
+            }
             name = product.getName();
             pic = product.getPicUrl();
         } else {
@@ -461,13 +495,10 @@ public class BarWineService implements BarVoidCheckHook {
         String[] customer = customerOf(c, family);
         // 1.0.5 Batch 1：若未手工指定天数，优先取商品单品覆盖天数（storageDays），为空则跟随门店默认天数（90天），存入瞬间落死 expireAt
         Integer prodDays = null;
-        if (c.days() == null && c.productId() != null) {
-            BarProductDO prodForDays = productMapper.selectById(c.productId());
-            if (prodForDays != null
-                    && (prodForDays.getStoragePolicy() == null || prodForDays.getStoragePolicy() > BarProductDO.STORAGE_NONE)
-                    && prodForDays.getStorageDays() != null && prodForDays.getStorageDays() > 0) {
-                prodDays = prodForDays.getStorageDays();
-            }
+        if (c.days() == null && prodForPolicy != null
+                && (prodForPolicy.getStoragePolicy() == null || prodForPolicy.getStoragePolicy() > BarProductDO.STORAGE_NONE)
+                && prodForPolicy.getStorageDays() != null && prodForPolicy.getStorageDays() > 0) {
+            prodDays = prodForPolicy.getStorageDays();
         }
         int days = c.days() != null ? c.days() : (prodDays != null ? prodDays : defaultDays());
         // ⑤ 按住班次（有班记在这一班，没班不开），到期日 = 这一次的营业日 + 存几天
@@ -632,19 +663,96 @@ public class BarWineService implements BarVoidCheckHook {
      * 退过款、份数扣到 0 的照样列出来（商家端灰着写"已退款"，不让它从列表里消失、店员不知道为什么存不进）；全退单了的不列
      */
     public record OrderProduct(Long productId, String productName, String specText, String picUrl, int quantity, int stored,
-                               int refunded) {
+                               int refunded, int left, Integer storagePolicy, Long categoryId, String categoryName,
+                               String unitName, Integer price) {
+    }
+
+    /** v1.7.0 #5：本桌已取酒未归柜（在饮中）酒水，支持原瓶回存（脱敏仅回手机尾号） */
+    public record InUseWine(Long wineId, Long productId, String productName, String specText, String picUrl,
+                            int remain, String locker, String cardNo, String customerName, String phoneTail,
+                            Integer storagePolicy) {
     }
 
     /** 这张单上最近存过、还存着的那一位客人：那一瓶的编号、称呼、手机尾号（店员只拿得到尾号） */
     public record OrderCustomer(Long wineId, String customerName, String phoneTail) {
     }
 
-    /** 在单上存酒之前看的：这张单的桌号、单上能存的酒（单点的和套餐里的杯按酒款 + 规格合在一起）、能沿用的客人（没有是空） */
-    public record OrderItems(Long orderId, String tableNo, List<OrderProduct> products, OrderCustomer customer) {
+    /** 在单上存酒之前看的：这张单的桌号、单上能存的酒（单点的和套餐里的杯按酒款 + 规格合在一起）、本桌取酒未归柜酒水、能沿用的客人与权限状态 */
+    public record OrderItems(Long orderId, String tableNo, List<OrderProduct> products, OrderCustomer customer,
+                             List<InUseWine> inUseWines, boolean canStoreOther, boolean hasStorable) {
     }
 
     /** 单上的一样酒怎么分组：酒款 + 规格（没有规格是空） */
     private record DrinkKey(Long productId, String spec) {
+    }
+
+    /** v1.7.0 #5：本店是否显式配置过可存酒水（storagePolicy > 0 或 canStore = true） */
+    private boolean tenantHasConfiguredStorableProducts() {
+        return productMapper.selectCount(new LambdaQueryWrapperX<BarProductDO>()
+                .and(w -> w.gt(BarProductDO::getStoragePolicy, BarProductDO.STORAGE_NONE)
+                        .or().eq(BarProductDO::getCanStore, true))) > 0;
+    }
+
+    private static boolean isProductStorable(BarProductDO p) {
+        if (p == null) {
+            return false;
+        }
+        if (Objects.equals(p.getProductType(), BarProductDO.TYPE_COMBO)) {
+            return false;
+        }
+        return (p.getStoragePolicy() != null && p.getStoragePolicy() > BarProductDO.STORAGE_NONE)
+                || Boolean.TRUE.equals(p.getCanStore());
+    }
+
+    /** v1.7.0 #5：本单有效可存批次集合（含已付款与已出票后结单、赠送单；严格排除未出票先付 prepayPending 与已取消 prepayCanceled） */
+    private Set<Long> validStorableBatchIds(Long orderId) {
+        if (orderId == null) {
+            return Set.of();
+        }
+        List<BarOrderBatchDO> batches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getOrderId, orderId));
+        Set<Long> valid = new HashSet<>();
+        for (BarOrderBatchDO b : batches) {
+            if (b != null && b.getId() != null
+                    && !Boolean.TRUE.equals(b.getPrepayPending())
+                    && !Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                valid.add(b.getId());
+            }
+        }
+        return valid;
+    }
+
+    private Map<Long, BarProductSkuDO> loadSkuMap(List<BarOrderItemDO> items) {
+        Set<Long> skuIds = new HashSet<>();
+        for (BarOrderItemDO it : items) {
+            if (it != null && it.getSkuId() != null && it.getSkuId() > 0) {
+                skuIds.add(it.getSkuId());
+            }
+        }
+        Map<Long, BarProductSkuDO> map = new HashMap<>();
+        if (!skuIds.isEmpty()) {
+            for (BarProductSkuDO sk : productSkuMapper.selectBatchIds(skuIds)) {
+                if (sk != null && sk.getId() != null) {
+                    map.put(sk.getId(), sk);
+                }
+            }
+        }
+        return map;
+    }
+
+    /** v1.7.0 #5 (L3 Carbon P0-1)：仅整支可存(storagePolicy=1)商品按 SKU.isWholeBottle 判定，散杯(isWholeBottle=false 且 unitRatio<=1)不可兑存整支 */
+    private static boolean isItemSkuStorable(BarProductDO prod, BarOrderItemDO item, Map<Long, BarProductSkuDO> skuMap) {
+        if (prod == null || !Objects.equals(prod.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY)) {
+            return true;
+        }
+        if (item == null || item.getSkuId() == null) {
+            return true;
+        }
+        BarProductSkuDO sku = skuMap.get(item.getSkuId());
+        if (sku == null) {
+            return true;
+        }
+        return Boolean.TRUE.equals(sku.getIsWholeBottle()) || unitRatioOf(item) > 1;
     }
 
     public OrderItems orderItems(Long orderId) {
@@ -655,17 +763,70 @@ public class BarWineService implements BarVoidCheckHook {
         if (!orderService.isRecent(order)) {
             throw exception(WINE_ORDER_TOO_OLD, BarOrderService.DAY_LOG_MAX_DAYS);
         }
+        // v1.7.0 #5 (L3 Carbon P0-1)：非在桌开台订单（已清台历史单 / 吧台直点单）需具备「其他存酒」权限
+        if (order.getOpenKey() == null || order.isQuickOrder()) {
+            permService.requireStoreOtherWine();
+        }
         Set<Long> family = orderFamily(order.getId());
-        // 单上的酒，按酒款 + 规格合并（套餐那一行不算），按第一次点的先后排；份数扣掉结清后退款拿掉的（跟在单上存一个口径）。
-        // 每样记两个数：[0] 扣掉退款拿掉的以后还算客人的几份，[1] 点的 − 退的（还在单上的几份），两个之差就是退款拿掉的
+        Set<Long> validBatches = validStorableBatchIds(order.getId());
+        boolean strictStorable = tenantHasConfiguredStorableProducts();
+        // 单上的酒，按酒款 + 规格合并（套餐父行不算，仅算单点与套餐/团购拆出子杯）；严格排除未出票先付单、已取消批次与换品待补差项
         Map<DrinkKey, long[]> quantity = new LinkedHashMap<>();
         Map<DrinkKey, BarOrderItemDO> firstItem = new HashMap<>();
         boolean fullyRefunded = isOrderFullyRefunded(order);
         Map<Long, Integer> taken = fullyRefunded ? Map.of() : payService.refundTakenCups(order.getId());
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, order.getId()).orderByAsc(BarOrderItemDO::getId));
+        Map<Long, BarProductSkuDO> skuMap = loadSkuMap(items);
+        Set<Long> allProdIds = new HashSet<>();
+        for (BarOrderItemDO item : items) {
+            if (isDrink(item) && item.getProductId() != null && item.getProductId() > 0) {
+                allProdIds.add(item.getProductId());
+            }
+        }
+        // 本桌已取酒未归柜（在饮中）酒水，用于原瓶回存
+        List<BarWineDO> inUseRows = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                .eq(BarWineDO::getInUseOrderId, order.getId())
+                .orderByDesc(BarWineDO::getId));
+        for (BarWineDO iw : inUseRows) {
+            if (iw.getProductId() != null && iw.getProductId() > 0) {
+                allProdIds.add(iw.getProductId());
+            }
+        }
+        Map<Long, BarProductDO> prodMap = new HashMap<>();
+        if (!allProdIds.isEmpty()) {
+            for (BarProductDO pr : productMapper.selectBatchIds(allProdIds)) {
+                if (pr != null && pr.getId() != null) {
+                    prodMap.put(pr.getId(), pr);
+                }
+            }
+        }
+        Set<Long> catIds = prodMap.values().stream()
+                .map(BarProductDO::getCategoryId).filter(id -> id != null && id > 0).collect(Collectors.toSet());
+        Map<Long, String> catNameMap = new HashMap<>();
+        if (!catIds.isEmpty()) {
+            for (BarCategoryDO cat : categoryMapper.selectBatchIds(catIds)) {
+                if (cat != null && cat.getId() != null) {
+                    catNameMap.put(cat.getId(), cat.getName());
+                }
+            }
+        }
         for (BarOrderItemDO item : items) {
             if (!isDrink(item)) {
+                continue;
+            }
+            if (item.getBatchId() != null && !validBatches.contains(item.getBatchId())) {
+                continue;
+            }
+            if (Boolean.TRUE.equals(item.getSwapDiffPending())) {
+                continue;
+            }
+            BarProductDO prod = prodMap.get(item.getProductId());
+            if (strictStorable && !isProductStorable(prod)) {
+                continue;
+            }
+            if (!isItemSkuStorable(prod, item, skuMap)) {
                 continue;
             }
             DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
@@ -677,7 +838,7 @@ public class BarWineService implements BarVoidCheckHook {
                 firstItem.put(key, item);
             }
         }
-        // 从这张单（和并进来的单）存过的：每款每个规格几瓶（作废的不算），最近存的、还存着的那一瓶是谁
+        // 从这张单（和并进来的单）存过的：每款每个规格几瓶（作废与驳回的不算），最近存的、还存着的那一瓶是谁
         List<BarWineDO> wines = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
                 .in(BarWineDO::getOrderId, family).orderByDesc(BarWineDO::getId));
         Map<DrinkKey, Long> stored = wines.stream()
@@ -692,16 +853,41 @@ public class BarWineService implements BarVoidCheckHook {
                 return;
             }
             BarOrderItemDO item = firstItem.get(key);
-            products.add(new OrderProduct(key.productId(), item.getProductName(), key.spec(), item.getPicUrl(),
-                    (int) Math.min(Integer.MAX_VALUE, q[0]),
-                    stored.getOrDefault(key, 0L).intValue(),
-                    (int) Math.min(Integer.MAX_VALUE, Math.max(0L, q[1] - q[0]))));
+            BarProductDO prod = prodMap.get(key.productId());
+            int qtyInt = (int) Math.min(Integer.MAX_VALUE, q[0]);
+            int storedInt = stored.getOrDefault(key, 0L).intValue();
+            int leftInt = Math.max(0, qtyInt - storedInt);
+            Integer sp = prod == null ? BarProductDO.STORAGE_ALL
+                    : (prod.getStoragePolicy() != null ? prod.getStoragePolicy()
+                    : (Boolean.TRUE.equals(prod.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE));
+            Long catId = prod == null ? null : prod.getCategoryId();
+            String catName = catId == null ? null : catNameMap.get(catId);
+            String unitName = prod == null ? null : prod.getUnitName();
+            Integer price = prod != null && prod.getPrice() != null ? prod.getPrice() : item.getUnitPrice();
+            products.add(new OrderProduct(key.productId(), item.getProductName(), key.spec(),
+                    StrUtil.isNotBlank(item.getPicUrl()) ? item.getPicUrl() : (prod == null ? null : prod.getPicUrl()),
+                    qtyInt, storedInt,
+                    (int) Math.min(Integer.MAX_VALUE, Math.max(0L, q[1] - q[0])),
+                    leftInt, sp, catId, catName, unitName, price));
         });
+        List<InUseWine> inUseWines = inUseRows.stream().map(w -> {
+            BarProductDO prod = w.getProductId() == null ? null : prodMap.get(w.getProductId());
+            Integer sp = prod == null ? BarProductDO.STORAGE_ALL
+                    : (prod.getStoragePolicy() != null ? prod.getStoragePolicy()
+                    : (Boolean.TRUE.equals(prod.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE));
+            return new InUseWine(
+                    w.getId(), w.getProductId(), w.getProductName(), w.getSpecText(),
+                    StrUtil.isNotBlank(w.getPicUrl()) ? w.getPicUrl() : (prod == null ? null : prod.getPicUrl()),
+                    w.getRemain() == null ? 100 : w.getRemain(),
+                    w.getLocker(), w.getCardNo(), w.getCustomerName(), tailOf(w.getCustomerPhone()), sp);
+        }).toList();
         // 能沿用的客人只从还存着的那几瓶里挑（已取完、已作废的只给店主看，不从这里回它的客人）
         BarWineDO last = wines.stream().filter(w -> Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)).findFirst().orElse(null);
         OrderCustomer customer = last == null ? null
                 : new OrderCustomer(last.getId(), last.getCustomerName(), tailOf(last.getCustomerPhone()));
-        return new OrderItems(order.getId(), order.getTableNo(), products, customer);
+        boolean canStoreOther = permService.canStoreOtherWine();
+        boolean hasStorable = products.stream().anyMatch(p -> p.left() > 0) || !inUseWines.isEmpty();
+        return new OrderItems(order.getId(), order.getTableNo(), products, customer, inUseWines, canStoreOther, hasStorable);
     }
 
     /** 单子能不能存酒：进行中（含反结账中）、已结账的能；撤台、并走的不能 */
@@ -729,13 +915,26 @@ public class BarWineService implements BarVoidCheckHook {
         return family;
     }
 
-    /** 这张单上某一款酒某一个规格（spec 空是没有规格的那几行）的明细：单点的和套餐里的杯（套餐那一行没有酒款，不算） */
     private List<BarOrderItemDO> drinkItems(Long orderId, Long productId, String spec) {
-        return itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+        BarProductDO prod = productId == null ? null : productMapper.selectById(productId);
+        return drinkItems(orderId, productId, spec, prod);
+    }
+
+    /** 这张单上某一款酒某一个规格（spec 空是没有规格的那几行）的明细：单点的和套餐里的杯（排除未出票先付、已取消、换品待补差与仅整支商品的散杯 SKU） */
+    private List<BarOrderItemDO> drinkItems(Long orderId, Long productId, String spec, BarProductDO prod) {
+        Set<Long> validBatches = validStorableBatchIds(orderId);
+        List<BarOrderItemDO> raw = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getOrderId, orderId).eq(BarOrderItemDO::getProductId, productId)
                         .orderByAsc(BarOrderItemDO::getId))
                 .stream().filter(BarWineService::isDrink)
+                .filter(item -> item.getBatchId() == null || validBatches.contains(item.getBatchId()))
+                .filter(item -> !Boolean.TRUE.equals(item.getSwapDiffPending()))
                 .filter(item -> Objects.equals(specOf(item.getSpecText()), spec)).toList();
+        if (raw.isEmpty() || prod == null || !Objects.equals(prod.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY)) {
+            return raw;
+        }
+        Map<Long, BarProductSkuDO> skuMap = loadSkuMap(raw);
+        return raw.stream().filter(item -> isItemSkuStorable(prod, item, skuMap)).toList();
     }
 
     /** 规格怎么比：去掉首尾空格，空的（没有规格）一律当 null。单上那一行抄的、前端带回来的、存在这一瓶上的都照这个比 */
@@ -2175,6 +2374,12 @@ public class BarWineService implements BarVoidCheckHook {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long returnToLocker(Long wineId, Integer remain, String locker, String requestId) {
+        return returnToLocker(wineId, null, remain, locker, requestId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long returnToLocker(Long wineId, Long orderId, Integer remain, String locker, String requestId) {
+        permService.requireTableExt(BarPermService.ExtPerms::getTableWineStore, "存酒");
         if (wineId == null) {
             throw exception(WINE_NOT_EXISTS);
         }
@@ -2196,6 +2401,16 @@ public class BarWineService implements BarVoidCheckHook {
         }
         if (wine.getInUseOrderId() == null) {
             throw invalidParamException("这瓶酒已在存酒柜中，无需重复回存");
+        }
+        // v1.7.0 #5 (L3 Helium P1-7)：无「其他存酒」权限严禁跨桌回存，必须核验传入当前开台 orderId 与在饮订单一致
+        if (!permService.canStoreOtherWine()) {
+            if (orderId == null || !Objects.equals(orderId, wine.getInUseOrderId())) {
+                throw exception(PERM_DENIED, "跨桌回存存酒");
+            }
+            BarOrderDO inUseOrd = orderMapper.selectById(orderId);
+            if (inUseOrd == null || inUseOrd.getOpenKey() == null || inUseOrd.isQuickOrder()) {
+                throw exception(PERM_DENIED, "跨桌回存存酒");
+            }
         }
         int curRemain = wine.getRemain() == null ? 100 : wine.getRemain();
         int nextRemain = remain == null ? curRemain : remain;

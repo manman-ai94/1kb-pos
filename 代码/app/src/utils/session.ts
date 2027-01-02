@@ -66,6 +66,9 @@ export interface Perms {
   extPerms?: {
     boardVisible?: boolean
     boardShowBizData?: boolean
+    tableWineStore?: boolean
+    tableWineStoreOther?: boolean
+    tableWineTake?: boolean
     hideTableCardAmount?: boolean
     hideOrderAmount?: boolean
     hideTopupAmount?: boolean

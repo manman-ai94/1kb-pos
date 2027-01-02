@@ -8,7 +8,8 @@ defineOptions({ options: { virtualHost: true } })
 // - 右下角并排「落单出吧台票」+ 绯红「结账付款」（#17）
 import { live, submitQuickOrderAndCheckout } from '../live'
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { state as coreState, fmt, showToast, openOverlay, closeOverlay } from '../core'
+import { me } from '@/utils/session'
+import { state as coreState, uid, fmt, showToast, openOverlay, closeOverlay } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
 
@@ -37,7 +38,25 @@ function confirmQtyEdit() {
   const n = Math.max(0, Math.min(99999, parseInt(qtyInput.value || '0', 10) || 0))
   if (n > 0) {
     if (qm.mode === 'menu') {
-      const m = (state.menu || []).find((x: any) => x.id === qm.id)
+      const m = (mode.value === 'store' && storeScope.value === 'table' ? tableStoreMenu.value : (state.menu || [])).find((x: any) => x.id === qm.id)
+      if (mode.value === 'store' && m) {
+        if (m._maxQty != null && n > Number(m._maxQty)) {
+          showToast(m._fromTake ? '原瓶回存每瓶最多选 1 瓶' : `本桌该商品最多还可存 ${m._maxQty} 支`, true)
+          return
+        }
+        if (!m._fromTake) {
+          const ratio = m._isTableStore ? 1 : Math.max(1, Number(defaultStoreRatioOf(m)) || 1)
+          const otherBottles = (state.orderDraft || []).reduce((s: number, x: any) => {
+            if (!x || x.menuId === m.id || x._fromTake) return s
+            const r = x._isTableStore ? 1 : Math.max(1, Number(x._unitRatio) || 1)
+            return s + Math.max(0, Number(x.qty) || 0) * r
+          }, 0)
+          if (otherBottles + n * ratio > 99) {
+            showToast('单次批量存酒最多 99 支', true)
+            return
+          }
+        }
+      }
       const lim = tableLimitOf(m)
       if (lim > 0 && n > lim) {
         showToast(`本桌限点 ${lim} 份`, true)
@@ -61,6 +80,24 @@ function confirmQtyEdit() {
     } else {
       const d = (state.orderDraft || []).find((x: any) => x.uid === qm.id)
       if (d) {
+        if (mode.value === 'store') {
+          if (d._maxQty != null && n > Number(d._maxQty)) {
+            showToast(d._fromTake ? '原瓶回存每瓶最多选 1 瓶' : `本桌该商品最多还可存 ${d._maxQty} 支`, true)
+            return
+          }
+          if (!d._fromTake) {
+            const ratio = d._isTableStore ? 1 : Math.max(1, Number(d._unitRatio) || 1)
+            const otherBottles = (state.orderDraft || []).reduce((s: number, x: any) => {
+              if (!x || x.uid === d.uid || x._fromTake) return s
+              const r = x._isTableStore ? 1 : Math.max(1, Number(x._unitRatio) || 1)
+              return s + Math.max(0, Number(x.qty) || 0) * r
+            }, 0)
+            if (otherBottles + n * ratio > 99) {
+              showToast('单次批量存酒最多 99 支', true)
+              return
+            }
+          }
+        }
         const m = (state.menu || []).find((x: any) => x.id === d.menuId)
         const lim = tableLimitOf(m)
         const otherMenuQty = (state.orderDraft || [])
@@ -97,16 +134,120 @@ function confirmQtyEdit() {
 const t = computed<any>(() => (isQuickMode.value ? null : state.tables.find((x: any) => x.id === state.activeTableId)))
 // 0.9.0 #5 三模式：order 正常点单 | gift 赠送点单 | store 存酒选品（仅点单模式恒定为 order，不污染物理桌规则与草稿）
 const mode = computed<'order' | 'gift' | 'store'>(() => (isQuickMode.value ? 'order' : (state.orderingMode === 'gift' || state.orderingMode === 'store' ? state.orderingMode : 'order')))
-const modeTitle = computed(() => (isQuickMode.value ? '点单' : mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? '选择存酒商品' : '点单'))
+const canStoreOtherWine = computed<boolean>(() =>
+  live.on ? !!(me.owner || (me.perms && me.perms.extPerms && me.perms.extPerms.tableWineStore !== false && me.perms.extPerms.tableWineStoreOther === true)) : state.role === 'boss',
+)
+function defaultStoreRatioOf(m: any): number {
+  if (!m || m._isTableStore) return 1
+  const skus: any[] = Array.isArray(m._skus) ? m._skus : []
+  const picked = skus.find((s: any) => s.isDefault && !s.soldOut) || skus.find((s: any) => !s.soldOut) || skus[0]
+  return picked && Number(picked.unitRatio) > 1 ? Number(picked.unitRatio) : 1
+}
+const storeDraftBottles = computed<number>(() =>
+  (state.orderDraft || []).reduce((s: number, d: any) => {
+    if (!d) return s
+    if (d._fromTake) return s + 1
+    const r = d._isTableStore ? 1 : Math.max(1, Number(d._unitRatio) || 1)
+    return s + Math.max(1, Number(d.qty) || 1) * r
+  }, 0),
+)
+const storeScope = computed<'table' | 'other'>(() =>
+  mode.value === 'store' && state.storeWineScope === 'other' && canStoreOtherWine.value ? 'other' : 'table',
+)
+const tableStoreMenu = computed<any[]>(() => {
+  if (mode.value !== 'store') return []
+  const box = state.tableStoreItems
+  if (!box) return []
+  const out: any[] = []
+  const menuList: any[] = Array.isArray(state.menu) ? state.menu : []
+  const inUse: any[] = Array.isArray(box.inUseWines) ? box.inUseWines : []
+  inUse.forEach((w: any, idx: number) => {
+    if (!w || !w.wineId) return
+    const rem = w.remain != null ? Number(w.remain) : 100
+    const remTxt = rem >= 100 ? '整瓶' : `余 ${rem}%`
+    out.push({
+      id: `take-${w.wineId}`,
+      _id: Number(w.productId || 0),
+      _pid: Number(w.productId || 0),
+      name: w.productName || '存酒',
+      desc: `原瓶回存 · ${remTxt}${w.locker ? ' · 原' + w.locker : ''}${w.phoneTail ? ' · 尾号' + w.phoneTail : ''}`,
+      cat: '本桌取酒回存',
+      price: 0,
+      picUrl: w.picUrl || '',
+      canStore: true,
+      storagePolicy: w.storagePolicy != null ? Number(w.storagePolicy) : 2,
+      tone: (idx % 5) + 1,
+      _isTableStore: true,
+      _fromTake: true,
+      _lockerId: Number(w.wineId),
+      _remain: rem,
+      _origSlot: w.locker || '',
+      _maxQty: 1,
+      _stored: 0,
+      _specText: w.specText || '',
+      _storagePolicy: w.storagePolicy != null ? Number(w.storagePolicy) : 2,
+    })
+  })
+  const prods: any[] = Array.isArray(box.products) ? box.products : []
+  prods.forEach((p: any, idx: number) => {
+    const left = p.left != null ? Number(p.left) : Math.max(0, (Number(p.quantity) || 0) - (Number(p.stored) || 0))
+    if (!p || left <= 0) return
+    const matched = menuList.find((m: any) => m && Number(m._id) === Number(p.productId))
+    const catNm = String(p.categoryName || (matched && matched.cat) || '本桌可存酒水')
+    const specTxt = String(p.specText || '').trim()
+    out.push({
+      id: `tbl-${p.productId}-${specTxt || 'def'}`,
+      _id: Number(p.productId || 0),
+      _pid: Number(p.productId || 0),
+      name: p.productName || (matched && matched.name) || '酒水',
+      desc: `${specTxt ? specTxt + ' · ' : ''}本桌可存 ${left} 支${Number(p.stored) > 0 ? '（已存 ' + p.stored + ' 支）' : ''}`,
+      cat: catNm,
+      price: p.price != null ? Number(p.price) / 100 : (matched ? Number(matched.price) || 0 : 0),
+      picUrl: p.picUrl || (matched && matched.picUrl) || '',
+      canStore: true,
+      storagePolicy: p.storagePolicy != null ? Number(p.storagePolicy) : (matched && matched.storagePolicy != null ? Number(matched.storagePolicy) : 2),
+      tone: (idx % 5) + 1,
+      _isTableStore: true,
+      _fromTake: false,
+      _maxQty: left,
+      _stored: Number(p.stored) || 0,
+      _specText: specTxt,
+      _storagePolicy: p.storagePolicy != null ? Number(p.storagePolicy) : (matched && matched.storagePolicy != null ? Number(matched.storagePolicy) : 2),
+    })
+  })
+  return out
+})
+const hasTableStoreItems = computed<boolean>(() => tableStoreMenu.value.length > 0)
+function switchStoreScope(next: 'table' | 'other') {
+  if (next === 'other' && !canStoreOtherWine.value) {
+    showToast('当前职位未开通「其他存酒」权限', true)
+    return
+  }
+  if (next === 'table' && !hasTableStoreItems.value) {
+    showToast('当前桌台暂无可存酒水', true)
+    return
+  }
+  state.orderDraft = []
+  state.storeWineScope = next
+  nextTick(() => {
+    if (cats.value.length) state.orderMenuCat = cats.value[0]
+    scheduleMeasureSections()
+  })
+}
+const modeTitle = computed(() => (isQuickMode.value ? '点单' : mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? (storeScope.value === 'other' ? '其他存酒（全店）' : '本桌可存酒水') : '点单'))
 const modeSub = computed(() => {
   if (isQuickMode.value) return '仅点单模式 · 选完商品直接点击右下角「去结账」'
   if (mode.value === 'gift') return '仅展示当前职位可赠送商品 · 选完点击右下角「赠送」'
-  if (mode.value === 'store') return '仅展示可存酒商品 · 选完点击右下角「存酒」录入客人信息'
+  if (mode.value === 'store') {
+    return storeScope.value === 'other'
+      ? '全店可存酒水 · 选完点击右下角「存酒」录入客人信息'
+      : '仅展示本桌订单可存酒水与在桌取用酒 · 选完点右下角「存酒」'
+  }
   return ((t.value && t.value.subBills[state.activeSubBillIdx] && t.value.subBills[state.activeSubBillIdx].label) || '主单') + ' · 点图选规格与数量'
 })
 
 const storeFallback = computed<boolean>(() => {
-  if (mode.value !== 'store') return false
+  if (mode.value !== 'store' || storeScope.value !== 'other') return false
   const all = (state.menu || []).filter((m: any) => !m.isGroupPkg && !m.isCombo)
   return all.length > 0 && !all.some((m: any) => !!m.canStore)
 })
@@ -149,8 +290,11 @@ const filteredMenu = computed<any[]>(() => {
     })
   }
   if (mode.value === 'store') {
+    if (storeScope.value === 'table') {
+      return tableStoreMenu.value
+    }
     const nonGrp = all.filter((m: any) => !m.isGroupPkg && !m.isCombo)
-    const marked = nonGrp.filter((m: any) => !!m.canStore)
+    const marked = nonGrp.filter((m: any) => Number(m.storagePolicy) > 0 || !!m.canStore)
     return marked.length ? marked : nonGrp
   }
   // 1.0.9 #3：普通点单隐藏所有规格均不勾选“为售卖”的商品；赠送与存酒照常展示
@@ -201,7 +345,14 @@ function catMetaOf(cat: string): { iconUrl: string; displayMode: number } {
   return { iconUrl: '', displayMode: live.on ? 1 : 3 }
 }
 
-const rawCats = computed<string[]>(() => (live.on ? state.menuCats : ['特调', '整瓶', '小食', '团购']))
+const rawCats = computed<string[]>(() => {
+  if (mode.value === 'store' && storeScope.value === 'table') {
+    const set = new Set<string>()
+    tableStoreMenu.value.forEach((m: any) => { if (m && m.cat) set.add(String(m.cat)) })
+    return Array.from(set)
+  }
+  return live.on ? state.menuCats : ['特调', '整瓶', '小食', '团购']
+})
 // 0.9.0 #8 & 1.5.0 #14/#15：点单页右侧全分类纵向顺滑排列，每分类独立透传图标与 4 种展示布局（1=小图 2=商品大图 3=两列图 4=无图）
 const catSections = computed(() =>
   rawCats.value
@@ -312,6 +463,8 @@ onUnmounted(() => {
   if (measureTimer) { clearTimeout(measureTimer); measureTimer = null }
   if (!isQuickMode.value && enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
   if (state.orderingMode !== 'order') state.orderingMode = 'order'
+  state.storeWineScope = 'table'
+  state.tableStoreItems = null
   state._orderingReturn = null
 })
 watch(() => [sectionsLayoutSig.value, mode.value], () => {
@@ -380,6 +533,50 @@ function needsSpecModal(m: any): boolean {
 }
 function quickAddItem(m: any) {
   if (!m) return
+  if (mode.value === 'store' && m._isTableStore) {
+    const cur = qtyOf(m.id)
+    const maxCap = Math.max(1, Number(m._maxQty) || 1)
+    if (cur + 1 > maxCap) {
+      showToast(m._fromTake ? '该瓶原瓶回存已选中' : `本桌该商品最多还可存 ${maxCap} 支`, true)
+      return
+    }
+    if (!m._fromTake) {
+      const nonTakeBottles = (state.orderDraft || []).reduce((s: number, x: any) => (x && !x._fromTake ? s + Math.max(0, Number(x.qty) || 0) : s), 0)
+      if (nonTakeBottles + 1 > 99) {
+        showToast('单次批量存酒最多 99 支', true)
+        return
+      }
+    }
+    const exist = (state.orderDraft || []).find((d: any) => d.menuId === m.id)
+    if (exist) {
+      exist.qty = Math.min(maxCap, (Number(exist.qty) || 1) + 1)
+      return
+    }
+    state.orderDraft.push({
+      uid: uid(),
+      menuId: m.id,
+      _pid: m._pid || 0,
+      name: m.name,
+      spec: m._specText || (m._fromTake ? '原瓶回存' : '本桌可存'),
+      qty: 1,
+      price: Number(m.price) || 0,
+      state: 'served',
+      gifted: false,
+      paidOnline: false,
+      isBottle: true,
+      isGroupPkg: false,
+      rushed: false,
+      _isTableStore: true,
+      _fromTake: !!m._fromTake,
+      _lockerId: m._lockerId || 0,
+      _remain: m._remain != null ? Number(m._remain) : 100,
+      _origSlot: m._origSlot || '',
+      _specText: m._specText || '',
+      _maxQty: maxCap,
+      _storagePolicy: m._storagePolicy != null ? Number(m._storagePolicy) : 2,
+    })
+    return
+  }
   const mq = mode.value === 'order' && m.minQty != null && Number(m.minQty) > 1 ? Number(m.minQty) : 1
   const cur = qtyOf(m.id)
   const addStep = cur === 0 ? mq : 1
@@ -392,12 +589,24 @@ function quickAddItem(m: any) {
     showToast(`「${m.name}」今日仅剩 ${m.remainQty} 份`, true)
     return
   }
+  if (mode.value === 'store') {
+    const ratio = defaultStoreRatioOf(m)
+    const nonTakeBottles = (state.orderDraft || []).reduce((s: number, x: any) => {
+      if (!x || x._fromTake) return s
+      const r = x._isTableStore ? 1 : Math.max(1, Number(x._unitRatio) || 1)
+      return s + Math.max(0, Number(x.qty) || 0) * r
+    }, 0)
+    if (nonTakeBottles + addStep * ratio > 99) {
+      showToast('单次批量存酒最多 99 支', true)
+      return
+    }
+  }
   quickAddDraft(m.id, undefined, false, addStep)
 }
 function onTapCard(m: any) {
   if (isUnavailable(m)) return
   if (mode.value === 'store') {
-    quickAddDraft(m.id)
+    quickAddItem(m)
     return
   }
   openOrderSpecModal(m.id)
@@ -470,6 +679,10 @@ function itemTypeTag(m: any): string {
 
 function itemBadgeText(m: any): string {
   if (!m) return ''
+  if (mode.value === 'store' && m._isTableStore) {
+    if (m._fromTake) return m._remain >= 100 ? '原瓶回存' : `回存·余${m._remain}%`
+    return `可存${m._maxQty}支`
+  }
   if (isUnavailable(m)) {
     return (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已沽清'
   }
@@ -509,8 +722,24 @@ function toggleCartDrawer() {
       <text class="text-[11px] font-medium" :class="giftQuotaInfo.over ? 'text-[#E06478]' : 'text-[#CFD6E6]'">{{ giftQuotaInfo.text }}</text>
       <text v-if="draftTotal > 0" class="text-[11px] font-mono-num shrink-0" :class="giftQuotaInfo.over ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">已选 {{ fmt(draftTotal) }}{{ giftQuotaInfo.over ? '（超额）' : '' }}</text>
     </view>
-    <view v-else-if="mode === 'store' && storeFallback" class="px-3.5 py-1.5 border-b border-white/[0.06] bg-[#101016]">
-      <text class="text-[10.5px] text-[#8E95A8]">酒单暂未单独勾选「可存酒」标签，已展示全店非团购酒水供选择</text>
+    <!-- v1.7.0 #5：存酒选品最上方操作条（仅店主或拥有「其他存酒」权限员工可见/可点「其他存酒」按钮进入全店可存酒水） -->
+    <view v-else-if="mode === 'store'" class="px-3.5 py-2 border-b border-white/[0.06] bg-[#101016] flex items-center justify-between gap-2" data-qa="ord-store-scope-bar">
+      <text class="text-[11px] text-[#9DA4B8] truncate">
+        {{ storeScope === 'other' ? (storeFallback ? '其他存酒 · 全店酒水（暂未单独标可存）' : '其他存酒 · 全店可存酒水') : '当前仅展示本桌订单可存酒水与取用酒' }}
+      </text>
+      <view
+        v-if="canStoreOtherWine && storeScope === 'table'"
+        class="as-btn px-3 py-1 rounded-full text-[11px] font-medium shrink-0"
+        style="background:rgba(196,37,61,0.22);border:0.5px solid rgba(224,100,120,0.52);color:#FFF5F7;"
+        data-qa="ord-store-other-btn"
+        @click="switchStoreScope('other')"
+      >其他存酒 ›</view>
+      <view
+        v-else-if="storeScope === 'other' && hasTableStoreItems"
+        class="as-btn px-3 py-1 rounded-full btn-dark text-[11px] text-[#CFD6E6] shrink-0"
+        data-qa="ord-store-table-btn"
+        @click="switchStoreScope('table')"
+      >‹ 本桌可存</view>
     </view>
 
     <!-- 主体：左竖分类（含图标）+ 右按分类独立布局渲染（1小图/2大图/3两列图/4无图） -->
@@ -796,7 +1025,7 @@ function toggleCartDrawer() {
       <view class="k63-ord-cart-btn" data-qa="ord-cart-btn" @click="toggleCartDrawer()">
         <text class="k63-ord-cart-ico">🛒</text>
         <view v-if="draftCount > 0" class="k63-ord-badge font-mono-num">{{ draftCount > 999 ? '999+' : draftCount }}</view>
-        <text class="k63-ord-cart-amt font-mono-num">{{ mode === 'store' ? `${draftCount} 支` : fmt(draftTotal) }}</text>
+        <text class="k63-ord-cart-amt font-mono-num">{{ mode === 'store' ? `${storeDraftBottles} 支` : fmt(draftTotal) }}</text>
       </view>
       <view v-if="isQuickMode" class="flex-1 flex items-center justify-end">
         <view
@@ -823,7 +1052,7 @@ function toggleCartDrawer() {
           style="min-width:132px;padding:0 22px;"
           data-qa="ord-store-submit-btn"
           @click="cartOpen = false; submitStoreDraft()"
-        >存酒{{ draftCount > 0 ? `（${draftCount} 支）` : '' }}</view>
+        >存酒{{ storeDraftBottles > 0 ? `（${storeDraftBottles} 支）` : '' }}</view>
       </view>
       <view v-else class="k63-ord-cta-row">
         <view

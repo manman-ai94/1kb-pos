@@ -7,7 +7,8 @@ defineOptions({ options: { virtualHost: true } })
 // - 去掉「剩余成数」那一行，默认整支入柜；
 // - 「口味备注」改为「备注」；手机号在前必填、姓名选填。
 import { computed, onMounted, ref } from 'vue'
-import { state as coreState, tmp as coreTmp, closeOverlay } from '../core'
+import { me } from '@/utils/session'
+import { state as coreState, tmp as coreTmp, closeOverlay, showToast } from '../core'
 import { commitNewLocker } from '../logic/lockers'
 import { live as liveOn, tableCustomerPhone } from '../live'
 
@@ -17,6 +18,9 @@ const state = coreState as any
 const tmp = coreTmp as any
 const val = (e: any) => e.detail.value
 const autoPhoneHint = ref<string>('')
+const canStoreOther = computed<boolean>(() =>
+  liveOn.on ? !!(me.owner || (me.perms && me.perms.extPerms && me.perms.extPerms.tableWineStore !== false && me.perms.extPerms.tableWineStoreOther === true)) : state.role === 'boss',
+)
 
 // 1.0.10 昨日-20：顶部桌台下拉框（默认不选桌台即吧台直存；若从桌台进入默认带入该桌）
 const pickedTable = ref<string>(props.fromTable || '')
@@ -88,7 +92,11 @@ const selectedItems = computed<any[]>(() => (Array.isArray(tmp.nlItems) ? tmp.nl
 const allFromTake = computed<boolean>(() => selectedItems.value.length > 0 && selectedItems.value.every((x: any) => !!(x && x.fromTake && Number(x.lockerId) > 0)))
 const hasTakeReturn = computed<boolean>(() => selectedItems.value.some((x: any) => !!(x && x.fromTake && Number(x.lockerId) > 0)))
 
-const menuProducts = computed<any[]>(() => (state.menu || []).filter((m: any) => m && !m.isGroupPkg && !m.isCombo))
+const menuProducts = computed<any[]>(() => {
+  const nonGrp = (state.menu || []).filter((m: any) => m && !m.isGroupPkg && !m.isCombo)
+  const marked = nonGrp.filter((m: any) => Number(m.storagePolicy) > 0 || !!m.canStore)
+  return marked.length ? marked : nonGrp
+})
 const menuCats = computed<string[]>(() => {
   const set = new Set<string>()
   menuProducts.value.forEach((m: any) => { if (m.cat) set.add(String(m.cat)) })
@@ -104,14 +112,23 @@ const filteredMenu = computed<any[]>(() => {
 })
 
 function isPicked(m: any): boolean {
-  return selectedItems.value.some((x: any) => !x.lockerId && ((m._id && x.productId === m._id) || x.name === m.name))
+  // L3 Carbon P1-4：仅匹配「其他存酒」自由补选项，绝不把本桌 fromOrder 项误判为补选项而点击删除
+  return selectedItems.value.some((x: any) => !x.lockerId && !x.fromOrder && ((m._id && x.productId === m._id) || x.name === m.name))
 }
 
 function toggleMenuPick(m: any) {
   const list = [...selectedItems.value]
-  const idx = list.findIndex((x: any) => !x.lockerId && ((m._id && x.productId === m._id) || x.name === m.name))
-  if (idx >= 0) list.splice(idx, 1)
-  else list.push({ productId: m._id || undefined, name: m.name, qty: 1, remain: 100, storagePolicy: m.storagePolicy != null ? Number(m.storagePolicy) : 2 })
+  const idx = list.findIndex((x: any) => !x.lockerId && !x.fromOrder && ((m._id && x.productId === m._id) || x.name === m.name))
+  if (idx >= 0) {
+    list.splice(idx, 1)
+  } else {
+    const curBottles = list.filter((x: any) => !(x && x.fromTake && x.lockerId)).reduce((s: number, x: any) => s + (Number(x.qty) || 0), 0)
+    if (curBottles + 1 > 99) {
+      showToast('单次批量存酒最多 99 支', true)
+      return
+    }
+    list.push({ productId: m._id || undefined, name: m.name, qty: 1, remain: 100, fromOrder: false, storagePolicy: m.storagePolicy != null ? Number(m.storagePolicy) : 2 })
+  }
   tmp.nlItems = list
   tmp.nlWine = list.map((x: any) => x.name).join('、')
 }
@@ -165,17 +182,33 @@ function setItemRemain(idx: number, v: number) {
   if (!cur) return
   if (isWholeOnlyItem(cur) && v !== 100) return
   if (cur.fromTake && cur.lockerId && v > remainCapOf(cur)) return
-  list[idx] = { ...cur, remain: v }
+  // L3 Carbon P1-4：开封余瓶(remain < 100)后端严格限定单瓶登记，数量>1时自动收敛为1并提示防提交报错
+  if (v < 100 && Number(cur.qty) > 1) {
+    list[idx] = { ...cur, remain: v, qty: 1 }
+    showToast('开封余瓶需按单瓶登记，已自动调整为 1 支')
+  } else {
+    list[idx] = { ...cur, remain: v }
+  }
   tmp.nlItems = list
 }
 
 function stepItemQty(idx: number, delta: number) {
   const list = [...selectedItems.value]
   if (!list[idx]) return
-  const cap = list[idx].maxQty != null ? Math.max(1, Number(list[idx].maxQty) || 1) : 99
+  if (delta > 0 && Number(list[idx].remain != null ? list[idx].remain : 100) < 100) {
+    showToast('开封余瓶每次只能存 1 瓶，请按单瓶分别登记', true)
+    return
+  }
+  const otherBottles = list.reduce((s: number, x: any, i: number) => (i === idx || (x && x.fromTake && x.lockerId) ? s : s + (Number(x.qty) || 0)), 0)
+  const cap = Math.min(list[idx].maxQty != null ? Math.max(1, Number(list[idx].maxQty) || 1) : 99, Math.max(1, 99 - otherBottles))
   const next = (Number(list[idx].qty) || 1) + delta
   if (next <= 0) list.splice(idx, 1)
-  else list[idx] = { ...list[idx], qty: Math.min(cap, next) }
+  else if (delta > 0 && next > cap) {
+    showToast(list[idx].maxQty != null && next > Number(list[idx].maxQty) ? `本桌该款最多还可存 ${list[idx].maxQty} 支` : '单次批量存酒最多 99 支', true)
+    return
+  } else {
+    list[idx] = { ...list[idx], qty: Math.min(cap, next) }
+  }
   tmp.nlItems = list
   tmp.nlWine = list.map((x: any) => x.name).join('、')
 }
@@ -208,19 +241,24 @@ function removeItem(idx: number) {
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0">
         <view class="p-5 space-y-3">
 
-      <!-- 1.0.10 昨日-20：桌台下拉框（默认不选桌台，支持吧台无桌直存） -->
+      <!-- 1.0.10 昨日-20 & v1.7.0 #5：无「其他存酒」权限锁定当前桌台，禁止切为无桌直存 -->
       <view v-if="!allFromTake">
-        <picker mode="selector" :range="tablePickerLabels" :value="tablePickerIdx" @change="onPickStoreTable">
+        <picker v-if="canStoreOther" mode="selector" :range="tablePickerLabels" :value="tablePickerIdx" @change="onPickStoreTable">
           <view class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] flex items-center justify-between text-xs" data-qa="nl-table-picker">
             <text class="text-[#8E95A8]">关联桌台（可选）</text>
             <text class="font-mono-num text-[#F3F4F8]">{{ pickedTable || '不选桌台（吧台直存）' }} ▾</text>
           </view>
         </picker>
+        <view v-else class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] flex items-center justify-between text-xs" data-qa="nl-table-locked">
+          <text class="text-[#8E95A8]">关联桌台</text>
+          <text class="font-mono-num text-[#CFD6E6]">{{ pickedTable || '当前桌台' }} · 仅限本桌可存酒水</text>
+        </view>
       </view>
 
-      <!-- #11 存酒商品选择区（不可手动输入，点击从酒水单多选） -->
+      <!-- #11 & v1.7.0 #5：无「其他存酒」权限时隐藏全店酒水单补选入口，严防绕过本桌可存范围 -->
       <view class="space-y-2">
         <view
+          v-if="canStoreOther"
           class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.14] flex items-center justify-between text-xs"
           data-qa="nl-wine-picker-trigger"
           @click="pickerOpen = !pickerOpen"
@@ -265,8 +303,8 @@ function removeItem(idx: number) {
           </view>
         </view>
 
-        <!-- 酒水单多选下拉区 -->
-        <view v-if="pickerOpen" class="p-3 rounded-2xl bg-[#09090D] border border-white/[0.12] space-y-2" data-qa="nl-menu-picker">
+        <!-- 酒水单多选下拉区（仅拥有「其他存酒」权限可展开） -->
+        <view v-if="canStoreOther && pickerOpen" class="p-3 rounded-2xl bg-[#09090D] border border-white/[0.12] space-y-2" data-qa="nl-menu-picker">
           <input
             :value="pickQuery"
             placeholder="搜酒水名称"

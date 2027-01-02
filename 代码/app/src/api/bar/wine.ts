@@ -331,10 +331,11 @@ export const storeWineBatch = (b: {
     locker: b.locker || undefined,
     requestId: b.requestId || undefined,
   })
-/** 1.0.1 PM-Bug#1 取酒回存原柜：锁定原存酒记录清空在桌饮用态，保持/调低余量，绝不新建重复酒卡 */
-export const returnWineToLocker = (b: { id: number; remain?: number; locker?: string; requestId?: string }) =>
+/** 1.0.1 PM-Bug#1 & v1.7.0 #5 取酒回存原柜：锁定原存酒记录清空在桌饮用态，传 orderId 防跨桌越权，绝不新建重复酒卡 */
+export const returnWineToLocker = (b: { id: number; orderId?: number; remain?: number; locker?: string; requestId?: string }) =>
   request<number>('POST', '/bar/wine/return-locker', {
     id: b.id,
+    orderId: b.orderId || undefined,
     remain: b.remain != null ? b.remain : undefined,
     locker: b.locker || undefined,
     requestId: b.requestId || undefined,
@@ -426,6 +427,28 @@ export interface WineOrderProduct {
    * 还能存 0 瓶、是因为退了款（不扣它就还能存）的灰着写"已退款"，不写"已存满"。老的后端没有这一项
    */
   refunded?: number
+  /** v1.7.0 #5：本桌剩余可存份数（quantity − stored，后端精确计算） */
+  left?: number
+  /** v1.7.0 #5：存酒策略 0=不可存 1=仅整瓶/支 2=整瓶+余瓶 */
+  storagePolicy?: number
+  categoryId?: number | null
+  categoryName?: string | null
+  unitName?: string | null
+  /** 单价（整数分） */
+  price?: number | null
+}
+/** v1.7.0 #5：本桌当前取出在饮的存酒（支持原瓶回存） */
+export interface WineInUseRow {
+  wineId: number
+  productId: number
+  productName: string
+  specText?: string | null
+  picUrl?: string | null
+  remain: number
+  locker?: string | null
+  customerName?: string | null
+  phoneTail?: string | null
+  storagePolicy?: number
 }
 /** 这张单上最近存过的那一位客人（沿用时只看得到尾号） */
 export interface WineOrderCustomer {
@@ -444,6 +467,12 @@ export interface WineOrderItems {
    * 没存过、存过的都取完或作废了是空，要现填
    */
   customer: WineOrderCustomer | null
+  /** v1.7.0 #5：本桌已取出在饮的存酒（可原瓶回存） */
+  inUseWines?: WineInUseRow[]
+  /** v1.7.0 #5：当前员工是否具备「其他存酒」权限 */
+  canStoreOther?: boolean
+  /** v1.7.0 #5：本桌是否至少存在 1 项可存酒水（含本桌订单可存或本桌取酒回存） */
+  hasStorable?: boolean
 }
 /**
  * 在单上存酒之前：这张单上能存的酒、每款还能存几瓶、能沿用的客人。单子撤台、并走的报"这张单不能存酒"。

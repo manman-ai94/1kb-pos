@@ -10,10 +10,15 @@ import { me } from '@/utils/session'
 import { state as coreState, fmt, showToast, openOverlay, closeOverlay } from '../core'
 import { itemUnitQty } from '../fmt'
 import { live, fetchPayMethods, loadOrderDetailExtra, reopenClosedOrderFromDetail, updateOrderAttributionNow, refreshStaff } from '../live'
-import { changeOrderChannel, reverseOrderInPlace } from '../logic/orders'
+import { changeOrderChannel, openOrderDetailModal, reverseOrderInPlace } from '../logic/orders'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
-const props = defineProps<{ oid: string; prevOverlay?: { name: string; props?: any } | null }>()
+const props = defineProps<{
+  oid: string
+  prevOverlay?: { name: string; props?: any } | null
+  batchId?: number | null
+  wholeOrderOid?: string | null
+}>()
 const state = coreState as any
 const hideGiftAmt = computed(() => !!(live.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideGiftAmount))
 const hideOrderAmt = computed(() => !!(live.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
@@ -27,15 +32,30 @@ function goBackPrev() {
   closeOverlay()
 }
 
-const o = computed<any>(() =>
-  (state.orders || []).find((x: any) => x.id === props.oid)
-  || (state.histOrders || []).find((x: any) => x.id === props.oid),
-)
+function findOrderAny(id: string | null | undefined) {
+  if (!id) return null
+  const tabs: any = state.orderReportTabs || {}
+  return (state.orders || []).find((x: any) => x.id === id)
+    || (state.histOrders || []).find((x: any) => x.id === id)
+    || (tabs.clearedOrders || []).find((x: any) => x.id === id)
+    || (tabs.paidItems || []).find((x: any) => x.id === id)
+    || null
+}
+
+const o = computed<any>(() => findOrderAny(props.oid))
+const linkedWholeOrder = computed<any>(() => (props.wholeOrderOid && props.wholeOrderOid !== props.oid ? findOrderAny(props.wholeOrderOid) : null))
+const isSingleBatchView = computed<boolean>(() => !!(o.value && (o.value.tab === 'paid' || o.value._batchId || o.value.onTable)))
+const isOnTableOpen = computed<boolean>(() => !!(o.value && o.value.onTable && o.value.orderStatus === 0))
 const isHistoricalOrder = computed<boolean>(() => !!(live.on && o.value && o.value.isCurrentBizDay === false))
-const canEditAttr = computed<boolean>(() =>
-  !!(o.value && !o.value.reversed && o.value.tag !== '没收定金' && (!live.on || o.value.canEditAttribution)),
-)
+const canEditAttr = computed<boolean>(() => {
+  if (!o.value || o.value.reversed || o.value.tag === '没收定金' || isOnTableOpen.value) return false
+  if (!live.on) return true
+  if (o.value.canEditAttribution != null) return !!o.value.canEditAttribution
+  if (linkedWholeOrder.value && linkedWholeOrder.value.canEditAttribution != null) return !!linkedWholeOrder.value.canEditAttribution
+  return false
+})
 const canSwitchChannel = computed(() => {
+  if (isSingleBatchView.value) return false
   if (!o.value || o.value.reversed || (o.value._refunded > 0) || isHistoricalOrder.value) return false
   if (o.value.tag === '签单' || o.value.tag === '签单已回' || o.value.tag === '签单已作废' || o.value.tag === '没收定金') return false
   if (live.on && !me.owner && !((me.perms as any) && (me.perms as any).canRefund)) return false
@@ -45,11 +65,46 @@ const canSwitchChannel = computed(() => {
   return ms.length > 0 && ms.every((m) => m === 3 || m === 90)
 })
 const canRefundAll = computed(() =>
-  !isHistoricalOrder.value
+  !isSingleBatchView.value
+  && !isHistoricalOrder.value
   && (!live.on || (o.value && o.value.canRefundAll !== false))
   && (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
   && (!live.on || totalRefundableYuan.value > 0 || hasCreditVoidLine.value || hasVoucherReleaseLine.value),
 )
+
+function goWholeOrderDetail() {
+  if (!props.wholeOrderOid) return
+  openOrderDetailModal(props.wholeOrderOid)
+}
+
+function goOnTableDetail() {
+  if (!o.value) return
+  const oid = Number(o.value._orderId || 0)
+  const tables: any[] = Array.isArray(state.tables) ? state.tables : []
+  let hitTable: any = null
+  let hitSubIdx = 0
+  if (oid > 0) {
+    for (const tb of tables) {
+      if (!tb) continue
+      const subs: any[] = Array.isArray(tb.subBills) ? tb.subBills : []
+      const idx = subs.findIndex((sb: any) => Number(sb && sb._orderId) === oid)
+      if (idx >= 0) { hitTable = tb; hitSubIdx = idx; break }
+      if (Number(tb._orderId || 0) === oid) { hitTable = tb; hitSubIdx = 0; break }
+    }
+  }
+  if (!hitTable) hitTable = tables.find((tb: any) => tb && tb.id === o.value.table)
+  if (!hitTable || (hitTable.status !== 'occupied' && hitTable.status !== 'precheck' && hitTable.status !== 'claim' && hitTable.status !== 'pending_clear')) {
+    showToast('该桌台当前状态已变更', true)
+    return
+  }
+  closeOverlay()
+  state.subScreen = null
+  state.tab = 'tables'
+  state.activeTableId = hitTable.id
+  state.activeSubBillIdx = hitSubIdx
+  state.selectedItemUid = null
+  openOverlay('TableDetailSheet', {})
+}
 const channels = ref<{ k: string; l: string; id?: number }[]>([
   { k: 'cash', l: '现金' },
 ])
@@ -219,12 +274,18 @@ function openAttrEditor(mode: 'staff' | 'orderedBy') {
   }
   attrMode.value = mode
   attrQuery.value = ''
-  attrBatchId.value = null
+  attrBatchId.value = (mode === 'orderedBy' && props.batchId && editableBatches.value.some((b: any) => Number(b.id) === Number(props.batchId)))
+    ? Number(props.batchId)
+    : null
   if (mode === 'staff') {
     attrPickedId.value = o.value.staffId != null ? Number(o.value.staffId) : null
     attrPickedName.value = marketingName.value || '自来客'
   } else {
-    if (o.value.openedBy != null) {
+    if (attrBatchId.value != null) {
+      const hit = editableBatches.value.find((b: any) => Number(b.id) === Number(attrBatchId.value))
+      attrPickedId.value = hit && hit.orderedById ? Number(hit.orderedById) : null
+      attrPickedName.value = (hit && hit.orderedBy) || o.value.staff || ''
+    } else if (o.value.openedBy != null) {
       attrPickedId.value = Number(o.value.openedBy)
       attrPickedName.value = o.value.staff || ''
     } else if (editableBatches.value.length === 1 && editableBatches.value[0].orderedById) {
@@ -323,7 +384,10 @@ const extra = computed<any>(() => {
 })
 const topups = computed<any[]>(() => extra.value.topups || [])
 const gifts = computed<any[]>(() => {
-  const raw: any[] = extra.value.gifts || []
+  const rawAll: any[] = extra.value.gifts || []
+  // L3 Helium P1-2 & Carbon P1-2：单批次视角仅列该批次赠品，避免同桌其他轮次串单
+  const batchFilterId = isSingleBatchView.value && o.value && o.value._batchId ? Number(o.value._batchId) : 0
+  const raw: any[] = batchFilterId > 0 ? rawAll.filter((g: any) => g && Number(g.batchId || 0) === batchFilterId) : rawAll
   const out: any[] = []
   const couponMap: Record<string, any> = {}
   for (const g of raw) {
@@ -426,9 +490,15 @@ const hasCreditVoidLine = computed<boolean>(() =>
   breakdownRows.value.some((b: any) => !!b.credit && Number(b.refundableYuan) > 0),
 )
 
-// 1.5.0 #1：订单结构化支付方式详情（优先取最新 /get 详情，兜底取 closed-list 列表；严守 hideOrderAmount 脱敏）
+// 1.5.0 #1 & L3 Helium/Carbon P1-2：单笔/单轮视角优先使用本轮 o.payDetails，防被整桌 /get payDetails 覆盖串染
 const payDetailLines = computed<any[]>(() => {
   if (isOrdMasked.value) return []
+  if (isSingleBatchView.value) {
+    if (o.value && Array.isArray(o.value.payDetails) && o.value.payDetails.length) {
+      return o.value.payDetails
+    }
+    return []
+  }
   if (extra.value && Array.isArray(extra.value.payDetails) && extra.value.payDetails.length) {
     return extra.value.payDetails
   }
@@ -452,10 +522,12 @@ function channelModeHint(b: any): string {
   return '原渠道退回（线下记账款请人工核对退还）'
 }
 
-// 0.9.6 #17 历史订单已核销团购券码汇总（从 extra.batches 里的团购明细提取）
+// 0.9.6 #17 & L3 Helium/Carbon P1-2：历史订单已核销团购券码汇总（单笔视角仅取本轮批次券码）
 const verifiedCouponCodes = computed<string[]>(() => {
   const out: string[] = []
+  const batchFilterId = isSingleBatchView.value && o.value && o.value._batchId ? Number(o.value._batchId) : 0
   ;((extra.value && extra.value.batches) || []).forEach((b: any) => {
+    if (batchFilterId > 0 && Number(b && b.id) !== batchFilterId) return
     ;(b.items || []).forEach((it: any) => {
       if (Array.isArray(it.couponCodes)) {
         it.couponCodes.forEach((c: string) => {
@@ -546,34 +618,37 @@ async function confirmRefundAllFinal() {
         <view class="min-w-0 flex-1 space-y-1.5">
           <view class="flex items-baseline gap-2.5 flex-wrap">
             <text class="font-display text-[24px] font-bold text-[#F4F6FA] leading-none">{{ o.table }}</text>
-            <text class="text-xs font-medium text-[#CFD6E6]">订单详情</text>
+            <text class="text-xs font-medium text-[#CFD6E6]">{{ isSingleBatchView ? (o._batchNo ? '第' + o._batchNo + '轮单笔详情' : '单笔订单详情') : '订单详情' }}</text>
             <text v-if="orderNo5Text" class="text-[10.5px] font-mono-num text-[#9DA4B8]">单号 {{ orderNo5Text }}</text>
+            <text v-if="o.onTable" class="od-pill-silver">在桌已收</text>
             <text v-if="o.reversed" class="od-pill-red">已全退</text>
-            <text v-else-if="o.tag" class="od-pill-silver">{{ o.tag }}</text>
+            <text v-else-if="o.creditUnpaid" class="od-pill-red">挂账</text>
+            <text v-else-if="o.tag && o.tag !== '在桌已收' && o.tag !== '在桌已结'" class="od-pill-silver">{{ o.tag }}</text>
           </view>
-          <view class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <!-- v1.7.0 #2：放大营销与下单人字号与点击热区，「改」统一升级为「更改 ›」与下方支付方式详情对齐 -->
+          <view class="flex flex-wrap items-center gap-2 mt-0.5">
             <view
-              class="od-meta-pill"
+              class="od-meta-pill od-meta-pill-lg"
               :class="canEditAttr ? 'od-meta-editable' : ''"
               data-qa="od-edit-staff-btn"
               @click="canEditAttr && openAttrEditor('staff')"
             >
-              <text>营销：{{ marketingName }}</text>
-              <text v-if="canEditAttr" class="od-edit-tag">改</text>
+              <text class="od-meta-txt">营销：{{ marketingName }}</text>
+              <text v-if="canEditAttr" class="od-pd-edit-pill od-meta-edit-pill">更改 ›</text>
             </view>
-            <text class="od-meta-pill">支付：{{ o.pay }}</text>
             <view
-              class="od-meta-pill"
+              class="od-meta-pill od-meta-pill-lg"
               :class="canEditOrderedBy ? 'od-meta-editable' : ''"
               data-qa="od-edit-orderedby-btn"
               @click="canEditOrderedBy && openAttrEditor('orderedBy')"
             >
-              <text>下单：{{ o.staff || '—' }}</text>
-              <text v-if="canEditOrderedBy" class="od-edit-tag">改</text>
+              <text class="od-meta-txt">下单：{{ o.staff || '—' }}</text>
+              <text v-if="canEditOrderedBy" class="od-pd-edit-pill od-meta-edit-pill">更改 ›</text>
             </view>
           </view>
-          <view class="text-[10px] text-[#7D8498] font-mono-num">
-            {{ o.bizDate ? ('营业日 ' + o.bizDate + ' · ') : '' }}下单 {{ o.openedTime || o.time }} · 结清 {{ o.time }}
+          <view class="flex flex-wrap items-center gap-2 text-[11px] text-[#8E95A8] font-mono-num">
+            <text class="od-meta-pay">支付：{{ o.pay }}</text>
+            <text>{{ o.bizDate ? ('营业日 ' + o.bizDate + ' · ') : '' }}下单 {{ o.openedTime || o.time }} · {{ isSingleBatchView ? '收款 ' : '结清 ' }}{{ o.time }}</text>
           </view>
         </view>
       </view>
@@ -649,7 +724,7 @@ async function confirmRefundAllFinal() {
             <!-- 1.5.0 #1 & 1.6.0 #13：支付方式详情块（自定义/现金方式可点击直接更改为现金或其他自定义方式；代金券严守不计实收） -->
             <view v-if="payDetailLines.length" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-pay-details">
               <view class="flex items-center justify-between gap-2">
-                <text class="text-[11px] text-[#8E95A8] font-medium">支付方式详情</text>
+                <text class="text-[11px] text-[#8E95A8] font-medium">{{ isSingleBatchView && o.wholeOrderPay ? ('整桌合付渠道汇总（本轮分摊 ' + (isOrdMasked ? '--' : fmt(o.total)) + '）') : '支付方式详情' }}</text>
                 <text v-if="canSwitchChannel" class="text-[10px] text-[#CFD6E6]">点击自定义 / 现金方式可更改</text>
               </view>
               <view
@@ -709,8 +784,12 @@ async function confirmRefundAllFinal() {
               </view>
             </view>
 
-            <!-- 1.0.2 #6 & 1.6.0 #17：复台/反结账 + 整单退款（历史营业日硬禁反结与全退，支持点击上方营销/下单人改归属） -->
-            <view v-if="!o.reversed" class="space-y-2" style="padding-top:2px;">
+            <!-- v1.7.0 #2：单笔/在桌已收视角快捷跳转整桌汇总或桌台详情；已清台整单支持反结账与整单退款 -->
+            <view v-if="isSingleBatchView" class="space-y-2" style="padding-top:2px;">
+              <view v-if="o.onTable" class="as-btn w-full py-2.5 rounded-full od-btn-reopen text-xs font-semibold text-center" data-qa="od-goto-table-btn" @click="goOnTableDetail()">前往桌台 ›</view>
+              <view v-if="linkedWholeOrder" class="as-btn w-full py-2.5 rounded-full btn-dark text-xs font-medium text-center text-[#F4F6FA]" data-qa="od-goto-whole-btn" @click="goWholeOrderDetail()">查看整桌汇总（改方式 / 反结账 / 整单退款）›</view>
+            </view>
+            <view v-else-if="!o.reversed" class="space-y-2" style="padding-top:2px;">
               <view v-if="live.on && o.canReopenTable && !isHistoricalOrder" class="as-btn w-full py-2.5 rounded-full od-btn-reopen text-xs font-semibold text-center" data-qa="od-reopen-btn" @click="reopenAsk = true">反结账</view>
               <view v-else-if="live.on && (o.reopenBlockReason || isHistoricalOrder)" class="text-center text-[10.5px]" style="color:#6E7588;" data-qa="od-reopen-blocked">不可反结账：{{ o.reopenBlockReason || '历史营业日订单不可反结账' }}</view>
 
@@ -861,24 +940,37 @@ async function confirmRefundAllFinal() {
 .od-meta-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 2px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   border: 0.5px solid rgba(255, 255, 255, 0.09);
   color: #CFD6E6;
 }
-.od-meta-editable {
-  border-color: rgba(224, 100, 120, 0.36);
-  background: rgba(196, 37, 61, 0.10);
+.od-meta-pill-lg {
+  padding: 5px 11px;
+  border-radius: 10px;
 }
-.od-edit-tag {
-  padding: 0 4px;
-  border-radius: 4px;
-  background: rgba(196, 37, 61, 0.28);
-  color: #FF8DA3;
-  font-size: 9.5px;
-  font-weight: 600;
+.od-meta-txt {
+  font-size: 13px;
+  font-weight: 500;
+  color: #F4F6FA;
+  line-height: 1.25;
+}
+.od-meta-pay {
+  padding: 1.5px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #CFD6E6;
+  font-size: 10.5px;
+}
+.od-meta-editable {
+  border-color: rgba(224, 100, 120, 0.42);
+  background: rgba(196, 37, 61, 0.12);
+}
+.od-meta-edit-pill {
+  font-size: 11px;
+  padding: 1.5px 7px;
 }
 .od-attr-item {
   display: flex;

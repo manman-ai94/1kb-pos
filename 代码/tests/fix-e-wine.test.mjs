@@ -102,8 +102,8 @@ before(async () => {
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
   p.hibiki = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '响 17 年', price: 168000 }), '建商品')
   // 存、取不用特别的权限：两个什么都没开的店员
-  zhou = await addStaff(A, '小周', {})
-  jie = await addStaff(A, '阿杰', {})
+  zhou = await addStaff(A, '小周', { extPerms: { tableWineStoreOther: true } })
+  jie = await addStaff(A, '阿杰', { extPerms: { tableWineStoreOther: true } })
   owner = ok(await get(A, '/bar/shop/me'), '店主是谁').nickname
 })
 after(async () => { await ctx.cleanup() })
@@ -205,8 +205,21 @@ test('④ 在单上存：酒和桌号从单上来，不超过单上的份数；�
   ok(await post(A, '/bar/order/merge', { fromId: o4, toId: o5 }), '并台')
   failWith(await store(jie, { orderId: o4, productId: p.macallan }), WINE_ORDER_INVALID, '并走的单存酒')
   items = await orderItems(jie, o5)
-  assert.deepEqual(items.products.find((x) => x.productId === p.macallan),
-    { productId: p.macallan, productName: '麦卡伦 12 年', specText: null, picUrl: '/demo/x.jpg', quantity: 1, stored: 1, refunded: 0 }, '并进来的麦卡伦已经存过了')
+  const mergedMac = items.products.find((x) => x.productId === p.macallan)
+  assert.deepEqual(
+    {
+      productId: mergedMac.productId,
+      productName: mergedMac.productName,
+      specText: mergedMac.specText,
+      picUrl: mergedMac.picUrl,
+      quantity: mergedMac.quantity,
+      stored: mergedMac.stored,
+      refunded: mergedMac.refunded,
+      left: mergedMac.left,
+    },
+    { productId: p.macallan, productName: '麦卡伦 12 年', specText: null, picUrl: '/demo/x.jpg', quantity: 1, stored: 1, refunded: 0, left: 0 },
+    '并进来的麦卡伦已经存过了',
+  )
   assert.deepEqual(items.customer, { wineId: fromO4, customerName: '李先生', phoneTail: '2222' }, '并进来的单上存过的客人也能沿用')
   failWith(await store(jie, { orderId: o5, productId: p.macallan }), WINE_ORDER_EXCEEDED, '并进来的单上已经存过，不能再多存')
   ok(await store(jie, { orderId: o5, productId: p.gt, copyCustomerFrom: fromO4, ...NO_CUSTOMER }), '沿用并进来的单上的客人')
@@ -724,7 +737,7 @@ test('⑧ 编辑改余量要带上打开时看到的余量：打开以后有人�
 })
 
 test('⑪ 照片防乱传：一个人一天里传了没存的最多 30 张，挂上了的不算；一天以前没挂上的，再传时真删掉，挂上的留着', async () => {
-  const li = await addStaff(A, '小李', {})
+  const li = await addStaff(A, '小李', { extPerms: { tableWineStoreOther: true } })
   const ups = []
   for (let i = 0; i < 30; i++) ups.push(ok(await uploadPhoto(li, TINY_JPG), `传第 ${i + 1} 张`))
   failWith(await uploadPhoto(li, TINY_JPG), PHOTO_TOO_MANY, '第 31 张')

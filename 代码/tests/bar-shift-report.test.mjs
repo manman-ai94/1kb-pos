@@ -35,8 +35,8 @@ before(async () => {
   ids.forEach((id, i) => (t['a' + (i + 1)] = id))
   const cat = ok(await post(A, '/bar/category/create', { name: '招牌' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
-  cashier = await addStaff(A, '小周', { canVoid: true, canGift: true, discountFloor: 10, canRefund: true, canShift: true })
-  waiter = await addStaff(A, '阿杰', {})
+  cashier = await addStaff(A, '小周', { canVoid: true, canGift: true, discountFloor: 10, canRefund: true, canShift: true, extPerms: { tableWineStoreOther: true } })
+  waiter = await addStaff(A, '阿杰', { extPerms: { tableWineStoreOther: true } })
   lead = await addStaff(A, '店长', { canSeeSales: true })
   t.boss = ok(await get(A, '/bar/shop/me'), '店主是谁').nickname
   await setModules(ctx.root, A, ['wine'])

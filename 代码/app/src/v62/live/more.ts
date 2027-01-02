@@ -144,18 +144,27 @@ export async function commitAddExpense() {
 }
 
 export function openNewLockerModal(slot: string, fromTable?: string, presetWines?: any) {
+  const canStoreOther = live.on
+    ? !!(me.owner || (me.perms && me.perms.extPerms && me.perms.extPerms.tableWineStore !== false && me.perms.extPerms.tableWineStoreOther === true))
+    : state.role === 'boss'
+  if (!fromTable && !canStoreOther) {
+    return showToast('无「其他存酒」权限，请从已开台桌台操作存酒', true)
+  }
   ;(tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlPref = ''; (tmp as any).nlOrderId = 0
-  const initItems: { productId?: number; name: string; qty: number; maxQty?: number; specText?: string; fromOrder?: boolean; fromTake?: boolean; lockerId?: number; remain?: number; origRemain?: number; origSlot?: string }[] = []
+  const initItems: { productId?: number; name: string; qty: number; maxQty?: number; specText?: string; fromOrder?: boolean; fromTake?: boolean; lockerId?: number; remain?: number; origRemain?: number; origSlot?: string; storagePolicy?: number }[] = []
   if (Array.isArray(presetWines) && presetWines.length) {
     presetWines.forEach((w: any) => {
       if (!w || !w.name) return
       const addQty = Math.max(1, Number(w.qty) || 1)
       const addMax = w.maxQty != null ? Math.max(1, Number(w.maxQty) || 1) : undefined
       const lockerId = Number(w.lockerId || w._lockerId) || 0
-      // 取酒回存按原瓶 lockerId 独立成项，绝不与本桌新点同名酒合并
+      // 取酒回存按原瓶 lockerId 独立成项，绝不与本桌新点同名酒合并；同款酒水须严格按 specText 隔离防多规格错并（L3 Helium P1-4）
       const exist = lockerId > 0
         ? initItems.find((x) => x.lockerId === lockerId)
-        : initItems.find((x) => !x.lockerId && ((w.productId && x.productId === w.productId && (x.specText || '') === (w.specText || '') && !!x.fromOrder === !!w.fromOrder) || (x.name === w.name && !!x.fromOrder === !!w.fromOrder)))
+        : initItems.find((x) => !x.lockerId
+            && (x.specText || '') === (w.specText || '')
+            && !!x.fromOrder === !!w.fromOrder
+            && ((w.productId && x.productId === w.productId) || (!w.productId && x.name === w.name)))
       if (exist) {
         if (!lockerId) {
           if (exist.maxQty != null && addMax != null) exist.maxQty = Math.min(99, exist.maxQty + addMax)
@@ -178,6 +187,7 @@ export function openNewLockerModal(slot: string, fromTable?: string, presetWines
           remain: safePct,
           origRemain: safePct,
           origSlot: w.origSlot || w._lockerSlot || undefined,
+          storagePolicy: w.storagePolicy != null ? Number(w.storagePolicy) : undefined,
         })
       }
     })
@@ -255,6 +265,7 @@ export async function commitNewLocker(slot: string) {
       const rId = baseRid ? `${baseRid.slice(0, 20)}:w${lid}`.slice(0, 36) : undefined
       await Api.returnWineToLocker({
         id: lid,
+        orderId: orderId > 0 ? orderId : undefined,
         remain: tk.remain != null ? Number(tk.remain) : undefined,
         locker: lockerArg,
         requestId: rId,

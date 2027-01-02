@@ -80,6 +80,68 @@ export interface ClosedOrder {
   canRefundAll?: boolean | null
   refundBlockReason?: string | null
   canEditAttribution?: boolean | null
+  /** v1.7.0 #2：是否已清台离桌（open_key == null） */
+  cleared?: boolean | null
+}
+/** v1.7.0 #2：订单待收 / 订单已收 单笔订单（批次）明细，金额单位为整数分 */
+export interface ReportOrderItem {
+  rowKey: string
+  tab: 'pending' | 'paid'
+  orderId: number
+  batchId?: number | null
+  batchNo?: number | null
+  settleId?: number | null
+  tableId?: number | null
+  tableNo: string
+  quickOrder?: boolean
+  cleared?: boolean
+  onTable?: boolean
+  orderStatus?: number
+  orderNo5?: string
+  bizDate?: string
+  isCurrentBizDay?: boolean
+  openedAt?: number | null
+  paidAt?: number | null
+  staffId?: number | null
+  staffName?: string | null
+  orderedBy?: number | null
+  orderedByName?: string | null
+  selfOrder?: boolean
+  itemCount?: number
+  amount: number
+  paidAmount?: number
+  revenueAmount?: number
+  unpaidAmount?: number
+  refundAmount?: number
+  creditAmount?: number
+  voidedCredit?: number
+  creditUnpaid?: boolean
+  creditRepaid?: boolean
+  countedInRevenue?: boolean
+  voucherOff?: number
+  reversed?: boolean
+  prepayPending?: boolean
+  cashCall?: boolean
+  pendingVoidCount?: number
+  reserveKind?: number
+  tag?: string
+  methods?: number[]
+  methodNames?: string[]
+  paySummary?: string
+  payDetails?: PayDetailLine[]
+  wholeOrderPay?: boolean
+  canEditAttribution?: boolean
+  amountMasked?: boolean
+  orderBatchCount?: number
+  lines?: { name: string; quantity: number; amount: number; recipeText?: string; unitName?: string; skuName?: string; isCombo?: boolean; isGroupPkg?: boolean }[]
+}
+export interface OrderReportTabs {
+  bizDate: string
+  currentBizDate: string
+  isCurrentBizDay: boolean
+  pendingItems: ReportOrderItem[]
+  paidItems: ReportOrderItem[]
+  clearedOrders: ClosedOrder[]
 }
 /** 0.9.3 #13 订单详情「充值」栏的一行 */
 export interface OrderTopupRow { id?: number; cardName?: string | null; phoneTail?: string | null; principal?: number | null; gift?: number | null; amount?: number | null; payMethod?: number | null; staffName?: string | null; at?: number | null; undone?: boolean | null }
@@ -166,3 +228,6 @@ export const refundAll = (orderId: number, reason: string, requestId?: string) =
 /** 6.2 订单里原位改收款方式：已结清的单某一笔在现金、微信、支付宝之间改（method：1 微信 2 支付宝 3 现金）。要岗位能退款 */
 export const changePayMethod = (paymentId: number, method: number, requestId?: string, payMethodId?: number) =>
   request<boolean>('POST', '/bar/pay/change-method', { paymentId, method, payMethodId: payMethodId || undefined, requestId: requestId || undefined })
+/** v1.7.0 #2：订单报表三栏接口（订单待收 / 订单已收 / 已清台） */
+export const getOrderReportTabs = (date?: string) =>
+  request<OrderReportTabs>('GET', '/bar/order/report-tabs', date ? { date } : {})

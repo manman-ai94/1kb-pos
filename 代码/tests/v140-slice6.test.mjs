@@ -78,6 +78,7 @@ before(async () => {
     canRefund: false, canShift: false, canCash: true,
     canStoreWineDirect: false, canAuditWine: false, canViewAllWine: false,
     canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false,
+    extPerms: { tableWineStoreOther: true },
   }), '建服务员岗')
   const posMgrNoCash = ok(await post(A, '/bar/staff/position-create', {
     name: '值班经理无钱箱权',

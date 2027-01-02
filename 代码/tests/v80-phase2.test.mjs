@@ -25,7 +25,7 @@ before(async () => {
   p1 = ok(await post(A, '/bar/product/create', { categoryId: catId, name: '尊尼获加黑牌', price: 10000 }), '酒1-100元')
   p2 = ok(await post(A, '/bar/product/create', { categoryId: catId, name: '麦卡伦12年', price: 20000 }), '酒2-200元')
   cashier = await addStaff(A, '收银店长', { canCash: true, canRefund: true, canVoid: true, canShift: true })
-  waiter = await addStaff(A, '普通服务员', {})
+  waiter = await addStaff(A, '普通服务员', { extPerms: { tableWineStoreOther: true } })
 })
 after(async () => { await ctx.cleanup() })
 

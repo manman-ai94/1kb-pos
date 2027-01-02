@@ -25,7 +25,7 @@ before(async () => {
   const cat = ok(await post(A, '/bar/category/create', { name: '威士忌' }), '建分类')
   p.macallan = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '麦卡伦 12 年', price: 128000, picUrl: '/demo/x.jpg' }), '建商品')
   // 存酒、取酒不用特别的权限，什么都没开的员工也能做
-  staff = await addStaff(A, '小周', {})
+  staff = await addStaff(A, '小周', { extPerms: { tableWineStoreOther: true } })
 })
 after(async () => { await ctx.cleanup() })
 
