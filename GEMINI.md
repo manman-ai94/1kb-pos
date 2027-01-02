@@ -7,7 +7,7 @@
 |---|---|---|
 | 需求对齐 / 大架构 | `Gemini 4 Neon (High)` | **独立规划会话**；大项先 `/grill-me` → 1 页 `SPEC` → 单窗垂直切片票据（尽量 ≤15 文件/1,500 行） |
 | 日常全栈编码 | `Gemini 4 Neon (Medium)` 或 `Orchestrator (Neon)` | **独立执行会话**；单切片做完即提交清窗（`/compact` 或新窗）；**严禁同会话中途切 `thinking_level`**（会 100% 击穿前缀缓存） |
-| 切片与核心审计（SOP v1.3.0） | `Helium`（日常/前端钱与防重）+ 异步 `Carbon (High)`（核心 diff） | 切片核心 ≥300 行或动锁/SQL/权限/幂等 → 后台异步派 `Carbon (High)` 并 `--mark` 推游标；发版仅补审游标后增量 + 跨切片不变量，资金/锁/死锁/越权/幂等按类型复验并写 `<版本>-audit.md`（详规见 [工作流手册](文档/AI多模型协同开发工作流.md)） |
+| 切片与核心审计（SOP v1.3.0） | `Helium`（日常/前端钱与防重）+ 异步 `Carbon (High)`（核心 diff） | 切片核心 ≥300 行或动锁/SQL/权限/幂等 → 后台异步派 `Carbon (High)` 并 `--mark <sha>` 推游标入 git；发版仅补审游标后增量 + 跨切片不变量，资金/锁/死锁/越权/幂等按类型复验并写 `<版本>-audit.md`（详规见 [工作流手册](文档/AI多模型协同开发工作流.md)） |
 | L3+ 封板特批终审 | `Opus 5.5`（**仅老板/Nova 点名特批**） | 仅大版本封板/真支付直连由老板或 Nova 点名启动 1 轮背对背精准 diff 守门（**平时禁私自调用**；DeepSeek 暂不接） |
 | 自我递进与同步 | 活规程 + Google Drive 原地覆盖 | 每次复盘固化进脚本/门禁；发版或改规程必跑 `sync-notebooklm-drive.py`（固定 File ID 不建副本） |
 
@@ -19,7 +19,7 @@
 
 ## 3. 必跑门禁与常用命令
 - **开发快检（0-Token 静音）**：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe [--mp] <测试简称|all>`
-- **核心裁剪与游标（SOP v1.3.0）**：`bash 代码/scripts/core-diff.sh --stat` / `--since <sha> --chunk 800 --out <dir>` / `--mark`（完整分档与复验协议见 [AI多模型协同开发工作流.md](文档/AI多模型协同开发工作流.md)）
+- **核心裁剪与游标（SOP v1.3.0）**：`bash 代码/scripts/core-diff.sh --stat` / `--since <sha> --chunk 800 --out <dir>` / `--mark <sha>`（完整分档与复验协议见 [AI多模型协同开发工作流.md](文档/AI多模型协同开发工作流.md)）
 - **改库前置**：`bash 代码/scripts/backup-db.sh && bash 代码/scripts/restore-check.sh`
 - **预览与发版（点头发版即默认授权完整 5 步闭环）**：`sync-preview.sh` → `deploy-tiyan.sh` → `upload-mp-tiyan.sh <版本> "<备注>"` → 刷总账 + `sync-notebooklm-drive.py --version <v版本>` → `git push` + 打 tag（少一步不算发完，必跑 `1kb-release-tiyan` 末尾核对命令）
 - **提交前 4 道机械锁**：① 核对 `edit_file` 替换次数；② 改写接口/弹窗/权限全仓 `grep` 同类入口；③ 改资金/统计核对全链路消费端；④ 全量测试 + `--fe` + 小程序包 0 错（单包 ≤ 2 MB）。

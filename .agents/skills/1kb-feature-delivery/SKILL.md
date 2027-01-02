@@ -23,7 +23,7 @@ description: >-
 3. **切片提交门禁 & 异步核心审（SOP v1.3.0）**：
    - 每个切片跑 1 次：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all`（分包各 ≤ 2 MB / 总 ≤ 20 MB）；
    - **日常切片一审**：内置只读 `research` 子代理 `Gemini Helium`（L1 `Medium` / L2 `High`，0 额外 API 费）；
-   - **切片异步核心审**：切片核心 diff ≥300 行或动锁/SQL/权限/幂等时，提交后用 `bash 代码/scripts/core-diff.sh --since <上片sha> --chunk 800 --out /tmp/l3-sN` 后台异步派零上下文 `Carbon (High)`（主程不阻塞继续下一片；报 P0 且下片改同块先停修），清零后 `--mark` 推游标并记入 `文档/交接单/<版本>-audit.md`；提交后**立即 `/compact` 或开新窗口**防 Token 雪球（完整发版增量收口协议见 `文档/AI多模型协同开发工作流.md`）。
+   - **切片异步核心审**：切片核心 diff ≥300 行或动锁/SQL/权限/幂等时，提交后用 `bash 代码/scripts/core-diff.sh --since <上片sha> --chunk 800 --out /tmp/l3-sN` 后台异步派零上下文 `Carbon (High)`（主程不阻塞继续下一片；报 P0 且下片改同块先停修），清零后 `--mark <已审sha>` 推游标入 git 并记入 `文档/交接单/<版本>-audit.md`；提交后**立即 `/compact` 或开新窗口**防 Token 雪球（完整发版增量收口协议见 `文档/AI多模型协同开发工作流.md`）。
 
 ## 二、业务 → 源码 → 定向单测直达地图
 | 业务域 | 后端核心 (`.../module/bar/service/`) | 前端核心 (`代码/app/src/`) | 3 秒定向单测 |

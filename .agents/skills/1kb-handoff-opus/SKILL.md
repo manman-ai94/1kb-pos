@@ -12,10 +12,10 @@ description: >-
 
 ## 场景 A：L3 异步核心审与发版增量收口打包（默认 Carbon，SOP v1.3.0）
 1. **前置确认**：工作区已跟踪改动干净已提交，且已过本机 `fast-check.sh --fe [--mp] all`；运行 `bash 代码/scripts/core-diff.sh --stat`（退出码 `10` 表示未命中核心变更，无需派 Carbon）。
-2. **裁剪与按域分块（默认 `-W` 完整函数上下文，严禁泄题/扫全仓）**：
+2. **裁剪与按域分块（默认 `-U15` + 仅加锁方法完整函数，严禁泄题/扫全仓）**：
    - **切片异步审**（核心 diff ≥ 300 行或动锁/SQL/权限/幂等）：
-     `bash 代码/scripts/core-diff.sh --since <上片sha> --chunk 800 --out /tmp/l3-sN`
-     后台异步派发零上下文 `Carbon (High)` 只读审（不阻塞主程开下一片；若报 P0 且下一片改同块先停修）；清零后执行 `bash 代码/scripts/core-diff.sh --mark --model Carbon-High` 推进游标 `文档/交接单/.l3-audited-upto`。
+     `bash 代码/scripts/core-diff.sh --since <上片sha> --chunk 800 --out /tmp/l3-sN`（每块严格 ≤800 行）
+     后台异步派发零上下文 `Carbon (High)` 只读审（不阻塞主程开下一片；若报 P0 且下一片改同块先停修）；清零后执行 `bash 代码/scripts/core-diff.sh --mark <已审sha> --model Carbon-High` 推进游标 `文档/交接单/.l3-audited-upto` 并提交进 git。
    - **发版前增量收口**（整版核心 < 800 行的小版本可免切片异步，发版前一次性审完）：
      ① 对 `--since <游标sha>` 未审增量补审；
      ② 派 `Helium (High)` 专审 `core-diff.sh --only fe`（前端钱与防重）及测试断言变更段；
