@@ -5,11 +5,11 @@
 ## 1. 角色、模型路由与防破缓存（`GEMINI_NEON_OWNER`）
 | 环节 | 模型 / 工具 | 规则 |
 |---|---|---|
-| 需求对齐 / 大架构 | `Gemini 4 Neon (High)` | **独立规划会话**；大项先 `/grill-me` → 1 页 `SPEC` → 单窗垂直切片票据 |
-| 日常全栈编码 | `Gemini 4 Neon (Medium)` 或 `Orchestrator (Neon)` | **独立执行会话**；**严禁同会话中途切 `thinking_level`**（会 100% 击穿前缀缓存） |
-| L1/L2 一审红队 | 内置 `research` 只读子代理（`Gemini Helium`） | **0 额外 API 费**：L1 微改 `Medium`、L2 常规 `High`；`helium-audit.py` 仅作命令行备选 |
-| L3 核心双审+灰度 | `Helium (XHigh)` + `Carbon (High)` + **`DeepSeek`（灰度）** | 一审 `Helium XHigh`；零上下文 `Carbon High` 背对背终审 + `DeepSeek` 灰度跨厂商异构副审；**谁检出谁复验**，单模型独报高危先写测/`grep` 证伪 |
-| L3+ 封板特批终审 | `Opus 5.5`（**仅老板/Nova 点名特批**） | 仅大版本封板/钱袋子命根子由老板或 Nova 点名启动 1 轮背对背精准生产 diff 守门（**平时禁私自调用**） |
+| 需求对齐 / 大架构 | `Gemini 4 Neon (High)` | **独立规划会话**；大项先 `/grill-me` → 1 页 `SPEC` → 单窗垂直切片票据（尽量 ≤15 文件/1,500 行） |
+| 日常全栈编码 | `Gemini 4 Neon (Medium)` 或 `Orchestrator (Neon)` | **独立执行会话**；单切片做完即提交清窗（`/compact` 或新窗）；**严禁同会话中途切 `thinking_level`**（会 100% 击穿前缀缓存） |
+| 日常切片一审 | 内置 `research` 只读子代理（`Gemini Helium`） | **0 额外 API 费**：L1 微改 `Medium`、L2 常规 `High`；**日常切片不喊 Carbon**（`helium-audit.py` 仅作命令行备选） |
+| 发版前 L3 并行总审 | `Helium (High)` + `Carbon (High)` **并行单轮** | 仅整版发版前且 `core-diff.sh` 命中钱/锁/权限/SQL/状态机时触发；**只喂裁剪后的核心后端 diff**（不看彼此报告）；**仅 P0 原检出方增量复验，P1/P2 靠先红后绿单测闭环** |
+| L3+ 封板特批终审 | `Opus 5.5`（**仅老板/Nova 点名特批**） | 仅大版本封板/真支付直连由老板或 Nova 点名启动 1 轮背对背精准 diff 守门（**平时禁私自调用**）；`DeepSeek` 仅真支付前按需可选，日常不接 |
 | 自我递进与同步 | 活规程 + Google Drive 原地覆盖 | 每次复盘固化进脚本/门禁；发版或改规程必跑 `sync-notebooklm-drive.py`（固定 File ID 不建副本） |
 
 ## 2. 目录与真相源地图
@@ -20,7 +20,7 @@
 
 ## 3. 必跑门禁与常用命令
 - **开发快检（0-Token 静音）**：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe [--mp] <测试简称|all>`
-- **四档红队审计（0 额外费为主）**：L1 `Helium (Medium)`｜L2 `Helium (High)`｜L3 `Helium (XHigh)` 一审 + 零上下文 `Carbon (High)` 背对背终审 + `DeepSeek` 灰度异构副审（**谁检出谁复验**）｜L3+ 封板 `Opus 5.5` 仅老板/Nova 点名特批（`helium-audit.py` 作命令行备选）
+- **红队审计（SOP v1.2.0，0 额外费）**：日常切片 L1 `Helium (Medium)` / L2 `Helium (High)` 单审不喊 Carbon；发版前先跑 `bash 代码/scripts/core-diff.sh --stat [基准tag]`，命中核心后端变更时 `Helium (High)` + `Carbon (High)` **并行单轮**审精简核心 diff（仅 P0 原检出方增量复验，P1/P2 单测闭环）；L3+ `Opus 5.5` 仅老板/Nova 点名特批
 - **改库前置**：`bash 代码/scripts/backup-db.sh && bash 代码/scripts/restore-check.sh`
 - **预览与发版（点头发版即默认授权完整 5 步闭环）**：`sync-preview.sh` → `deploy-tiyan.sh` → `upload-mp-tiyan.sh <版本> "<备注>"` → 刷总账 + `sync-notebooklm-drive.py --version <v版本>` → `git push` + 打 tag（少一步不算发完，必跑 `1kb-release-tiyan` 末尾核对命令）
 - **提交前 4 道机械锁**：① 核对 `edit_file` 替换次数；② 改写接口/弹窗/权限全仓 `grep` 同类入口；③ 改资金/统计核对全链路消费端；④ 全量测试 + `--fe` + 小程序包 0 错（单包 ≤ 2 MB）。

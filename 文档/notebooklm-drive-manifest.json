@@ -118,6 +118,7 @@
         "代码/app/src/sub-report/**/*.vue",
         "代码/app/src/sub-report/**/*.ts",
         "代码/app/src/utils/**/*.ts",
+        "代码/scripts/core-diff.sh",
         "代码/scripts/helium-audit.py",
         "代码/scripts/sync-notebooklm-drive.py",
         ".agents/scripts/v62_ui_guard.py",

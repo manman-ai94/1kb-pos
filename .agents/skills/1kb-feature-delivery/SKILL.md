@@ -9,8 +9,8 @@ description: >-
 # 1Kb 极简省流全栈交付 SOP（垂直切片 + 0-Token 驱动）
 
 ## 一、标准交付流
-0. **大收尾项先垂直切片 + 防破缓存**：
-   - 复杂/模糊需求先用 `/grill-me`（1 问 1 答榨干边界）→ 写 1 页 `SPEC` → 拆成**单个新会话能闭环的垂直切片票据**（`DB + Java + API + Vue + 测试` 一条龙）；
+0. **大收尾项先拆小垂直切片 + 防破缓存**：
+   - 复杂/模糊需求先用 `/grill-me`（1 问 1 答榨干边界）→ 写 1 页 `SPEC` → 拆成**单个新会话能闭环的小垂直切片票据**（尽量 **≤ 15 文件 / 1,500 行**，`DB + Java + API + Vue + 测试` 一条龙）；
    - **规划会话固定 `High`，执行会话固定 `Medium` 或 `Orchestrator (Neon)`，严禁同会话中途切换 `thinking_level`**。
 1. **UI 基线与预览**：以 `代码/app/src/v62/` + `代码/app/src/sub-shop/` 为唯一主基线；先推 `bash 代码/deploy/tiyan/sync-preview.sh`（或本机 `start-web-studio.sh`）确认后再上小程序。
 2. **精准读段 + 3 秒静音单测**：
@@ -20,10 +20,10 @@ description: >-
      bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --build v63-member
      bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe
      ```
-3. **封版门禁 + Decision-2 自动定档审计 + 清窗**：
-   - 跑 1 次：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all`（分包各 ≤ 2 MB / 总 ≤ 20 MB）；
-   - 跑 1 次：`python3 代码/scripts/helium-audit.py`（自动先跑 `gemini-decision-2` 零输出 Token 判 L1=`medium` / L2=`high` / L3=`xhigh`；L3 发版前另加背对背只读异构终审）；
-   - 更新 `文档/协作总线.md` 并 `git commit` 后，**立即 `/compact` 或开新窗口**。
+3. **切片提交门禁 & 发版前 L3 并发总审（SOP v1.2.0）**：
+   - 每个切片跑 1 次：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all`（分包各 ≤ 2 MB / 总 ≤ 20 MB）；
+   - **日常切片单审**：内置只读 `research` 子代理 `Gemini Helium`（L1 `Medium` / L2 `High`，0 额外 API 费；**日常切片不喊 Carbon**；`helium-audit.py` 仅作命令行备选）；提交后**立即 `/compact` 或开新窗口**防 Token 雪球；
+   - **发版前 L3 并发总审**：整版写完发版前跑 `bash 代码/scripts/core-diff.sh --stat [基准tag]`，若命中后端资金/锁/权限/SQL/状态机核心变更，将裁剪后的精简核心 diff **并行**交由 `Helium (High)` + 零上下文 `Carbon (High)` 各审 1 轮（**仅 P0 增量复验，P1/P2 先红后绿单测闭环**）。
 
 ## 二、业务 → 源码 → 定向单测直达地图
 | 业务域 | 后端核心 (`.../module/bar/service/`) | 前端核心 (`代码/app/src/`) | 3 秒定向单测 |

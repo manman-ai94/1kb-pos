@@ -12,7 +12,7 @@ description: >-
 ## 发布前置硬门禁（少一条不准发）
 1. 已获得老板明确的发版授权（**老板只要点头「发版 / 发体验版」，即打包授权下方全部 5 步闭环，含 `git push --tags` 与 Google Drive 同步，禁止只发体验版却漏推 GitHub 或漏同步 Drive**）；
 2. 已通过 `bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all` 全量 0-Token 门禁（主包/各分包 ≤ 2 MB、总包 ≤ 20 MB、0 禁用语法/DOM）；
-3. 已通过内置 `research` 只读子代理红队审计（`Gemini Helium`）且 P0/P1 清零；**L3 核心大改动**已另过 1 轮背对背只读异构终审（内置 `Gemini Carbon (High)`，不看 Helium 报告；或按老板要求导脱敏 `.patch` 给 Gemini App 二审）；
+3. 日常切片已通过内置 `research` 只读子代理（`Gemini Helium`）单审；若 `bash 代码/scripts/core-diff.sh --stat [上版tag]` 命中后端资金/锁/权限/SQL/状态机 L3 核心变更，发版前已对裁剪后的核心 diff 跑完 1 轮 `Helium (High)` + 零上下文 `Carbon (High)` **并行背对背总审**（P0 增量复验清零，P1/P2 先红后绿单测闭环）；
 4. 代码已干净 `git commit`，无未跟踪临时垃圾文件。
 
 ## 发布禁区（铁律）
